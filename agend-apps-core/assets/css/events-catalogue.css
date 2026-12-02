@@ -732,6 +732,47 @@
   opacity: 0.7;
 }
 
+.agend-ev-reg__questions {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.75rem;
+  padding: 0.25rem 0 0.5rem;
+}
+
+@media (max-width: 640px) {
+  .agend-ev-reg__questions {
+    grid-template-columns: 1fr;
+  }
+}
+
+.agend-ev-reg__choices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem 1rem;
+}
+
+.agend-ev-reg__choice {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  font-size: 0.95rem;
+}
+
+.agend-ev-reg__field-help {
+  font-size: 0.8rem;
+  opacity: 0.7;
+}
+
+.agend-ev-reg__field-error {
+  font-size: 0.8rem;
+  color: #a11a1a;
+}
+
+.agend-ev-reg__question [aria-invalid="true"] {
+  border-color: #a11a1a;
+}
+
 .agend-ev-reg__grid {
   display: grid;
   grid-template-columns: 1fr 1fr;

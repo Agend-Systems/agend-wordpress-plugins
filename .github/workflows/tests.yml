@@ -99,6 +99,8 @@ jobs:
       - run: node --test agend-apps-core/tests/js/memberships-catalogue.test.cjs
       # My Account > Jobs: the credits panel, Current and Past groups, row actions.
       - run: node --test agend-apps-core/tests/js/member-jobs.test.cjs
+      # The Events widget's attendee questions, member pricing sign-in and unlimited tickets.
+      - run: node --test agend-apps-core/tests/js/events-attendee-fields.test.cjs
       - name: Committed build is up to date
         run: |
           git add -N agend-apps-core/build agend-apps-shop/build agend-content-access/build
