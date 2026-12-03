@@ -538,13 +538,16 @@ function agend_apps_records_ssr_enqueue_events(): void {
 }
 
 /**
- * Ensures the Courses catalogue stylesheet is present so the server-rendered
- * detail is styled. The course enrol CTA is a plain member sign-in link, so no
- * script hydration is required.
+ * Ensures the Courses catalogue assets are present so the server-rendered
+ * detail is styled and, for a signed-in member on a site with the shop cart,
+ * its Add to Cart button works.
  */
 function agend_apps_records_ssr_enqueue_courses(): void {
 	if ( ! wp_style_is( 'agend-apps-records-courses-catalogue', 'enqueued' ) ) {
 		wp_enqueue_style( 'agend-apps-records-courses-catalogue' );
+	}
+	if ( is_user_logged_in() && ! wp_script_is( 'agend-apps-records-courses-catalogue', 'enqueued' ) ) {
+		wp_enqueue_script( 'agend-apps-records-courses-catalogue' );
 	}
 }
 

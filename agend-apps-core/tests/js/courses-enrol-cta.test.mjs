@@ -112,6 +112,33 @@ test('should keep the sign-in gate for a signed-out visitor', async () => {
   assert.ok(gate.getAttribute('href').startsWith('/wp-login.php?redirect_to='));
 });
 
+test('should add the course to the cart from the server-rendered Add to Cart button', async () => {
+  const dom = new JSDOM(
+    '<!doctype html><body><div class="agend-courses-catalogue agend-courses-catalogue--ssr"><div class="agend-lms-detail__panel">'
+      + '<button type="button" class="agend-lms-detail__cta" data-agend-course-cart="' + COURSE.id + '">Add to Cart</button>'
+      + '</div></div></body>',
+    { url: 'https://site.example/courses/course/first-aid-basics/', runScripts: 'outside-only' },
+  );
+  const { window } = dom;
+  const posts = [];
+  window.fetch = (url, init) => {
+    posts.push({ url: String(url), method: init && init.method, body: init && init.body });
+    return Promise.resolve({ status: 200, json: () => Promise.resolve({ data: {} }) });
+  };
+  window.agendApps = { restUrl: 'https://site.example/wp-json/agend-apps/v1/', nonce: 'n', signedIn: true, loggedIn: false };
+  window.eval(source);
+  await settle(window);
+
+  const button = window.document.querySelector('[data-agend-course-cart]');
+  button.click();
+  await settle(window);
+
+  const add = posts.find((p) => p.method === 'POST' && p.url.endsWith('/cart/items'));
+  assert.ok(add);
+  assert.deepEqual(JSON.parse(add.body), { productType: 'courses', productId: COURSE.id, quantity: 1 });
+  assert.equal(button.textContent, 'Added to Cart ✓');
+});
+
 test('should keep the portal hand-off for a signed-in member in credentials mode without a cart', async () => {
   const { window, root, requests } = boot({
     page: { signedIn: true, loggedIn: true, memberAuthMode: 'credentials' },

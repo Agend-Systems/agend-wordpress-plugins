@@ -36,6 +36,7 @@ final class CourseEnrolmentLinkTest extends TestCase {
 	private function render(): string {
 		return agend_apps_records_fragment_course_enrolment(
 			array(
+				'id'         => 'c0ffee00-0000-4000-8000-000000000001',
 				'title'      => 'First Aid Basics',
 				'is_free'    => true,
 				'base_price' => 0,
@@ -112,11 +113,29 @@ final class CourseEnrolmentLinkTest extends TestCase {
 	}
 
 	#[Test]
-	public function should_leave_the_course_link_out_when_the_shop_cart_is_on(): void {
+	public function should_offer_add_to_cart_to_a_signed_in_member_when_the_shop_cart_is_on(): void {
 		$this->site( 'wordpress' );
 		wp_set_current_user( 7 );
 		add_filter( 'agend_apps_records_cart_mode', static fn(): bool => true );
 
-		self::assertStringNotContainsString( '/lms-course/', $this->render() );
+		$html = $this->render();
+
+		self::assertStringContainsString( 'data-agend-course-cart="c0ffee00-0000-4000-8000-000000000001"', $html );
+		self::assertStringContainsString( '>Add to Cart</button>', $html );
+		self::assertStringNotContainsString( 'wp-login.php', $html );
+		self::assertStringNotContainsString( '/lms-course/', $html );
+		self::assertStringNotContainsString( 'Sign in to enrol', $html );
+	}
+
+	#[Test]
+	public function should_send_a_signed_out_visitor_to_sign_in_when_the_shop_cart_is_on(): void {
+		$this->site( 'wordpress' );
+		add_filter( 'agend_apps_records_cart_mode', static fn(): bool => true );
+
+		$html = $this->render();
+
+		self::assertStringContainsString( 'wp-login.php', $html );
+		self::assertStringContainsString( 'Sign in to enrol', $html );
+		self::assertStringNotContainsString( 'data-agend-course-cart', $html );
 	}
 }

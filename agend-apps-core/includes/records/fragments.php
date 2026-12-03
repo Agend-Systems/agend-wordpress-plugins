@@ -395,12 +395,20 @@ function agend_apps_records_fragment_course_enrolment( array $item, string $slug
 	$detail_url  = trailingslashit( is_string( $host_url ) ? $host_url : '' ) . 'course/' . $slug . '/';
 	$sign_in_url = wp_login_url( $detail_url );
 
-	// A signed-in member is never sent to sign in again: in WordPress sign-in
-	// mode without the shop cart they enrol in Learn through the course link.
-	$member_url = ( is_user_logged_in() && ! agend_apps_records_shop_cart_enabled() )
-		? agend_apps_lms_member_course_link( $slug )
-		: '';
+	// A signed-in member is never sent to sign in again: with the shop cart
+	// they add the course to it here (the courses script makes the button
+	// work); without it, in WordPress sign-in mode, they enrol in Learn
+	// through the course link.
+	$signed_in  = is_user_logged_in();
+	$cart_on    = agend_apps_records_shop_cart_enabled();
+	$course_id  = isset( $item['id'] ) && is_scalar( $item['id'] ) ? (string) $item['id'] : '';
+	$cart_cta   = $signed_in && $cart_on && '' !== $course_id;
+	$member_url = ( $signed_in && ! $cart_on ) ? agend_apps_lms_member_course_link( $slug ) : '';
 	$enrol_url  = '' !== $member_url ? $member_url : $sign_in_url;
+
+	if ( $cart_cta && function_exists( 'wp_enqueue_script' ) ) {
+		wp_enqueue_script( 'agend-apps-records-courses-catalogue' );
+	}
 
 	ob_start();
 	?>
@@ -425,8 +433,12 @@ function agend_apps_records_fragment_course_enrolment( array $item, string $slug
 								<span class="agend-lms-detail__price-label"><?php esc_html_e( 'Price', 'agend-apps-core' ); ?></span>
 								<span class="agend-lms-detail__price-value<?php echo ( __( 'Free', 'agend-apps-core' ) === $price ) ? ' is-free' : ''; ?>"><?php echo esc_html( $price ); ?></span>
 							</div>
-							<a class="agend-lms-detail__cta" href="<?php echo esc_url( $enrol_url ); ?>"><?php esc_html_e( 'Enrol Now', 'agend-apps-core' ); ?></a>
-							<?php if ( '' === $member_url ) : ?>
+							<?php if ( $cart_cta ) : ?>
+								<button type="button" class="agend-lms-detail__cta" data-agend-course-cart="<?php echo esc_attr( $course_id ); ?>"><?php esc_html_e( 'Add to Cart', 'agend-apps-core' ); ?></button>
+							<?php else : ?>
+								<a class="agend-lms-detail__cta" href="<?php echo esc_url( $enrol_url ); ?>"><?php esc_html_e( 'Enrol Now', 'agend-apps-core' ); ?></a>
+							<?php endif; ?>
+							<?php if ( ! $signed_in ) : ?>
 								<p class="agend-lms-detail__note"><?php esc_html_e( 'Sign in to enrol and track your progress.', 'agend-apps-core' ); ?></p>
 							<?php endif; ?>
 						</div>
