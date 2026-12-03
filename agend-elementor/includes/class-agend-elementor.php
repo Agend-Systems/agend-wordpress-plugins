@@ -157,6 +157,11 @@ class Agend_Elementor {
 		}
 
 		// Each needs a core that ships its Resources surface (1.75.0).
+		if ( function_exists( 'agend_apps_records_render_survey' ) ) {
+			require_once AGEND_ELEMENTOR_DIR . 'includes/widgets/class-agend-elementor-survey.php';
+			$widgets_manager->register( new Agend_Elementor_Survey() );
+		}
+
 		if ( function_exists( 'agend_apps_records_render_resources_collections' ) ) {
 			require_once AGEND_ELEMENTOR_DIR . 'includes/widgets/class-agend-elementor-resources-collections.php';
 			$widgets_manager->register( new Agend_Elementor_Resources_Collections() );

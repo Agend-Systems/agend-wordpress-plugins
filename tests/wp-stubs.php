@@ -4031,3 +4031,15 @@ if ( ! function_exists( 'get_comment' ) ) {
 		);
 	}
 }
+
+if ( ! function_exists( 'is_preview' ) ) {
+	function is_preview(): bool {
+		return ! empty( $GLOBALS['agend_survey_test_preview'] );
+	}
+}
+
+if ( ! function_exists( 'is_customize_preview' ) ) {
+	function is_customize_preview(): bool {
+		return false;
+	}
+}

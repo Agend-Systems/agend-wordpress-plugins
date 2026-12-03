@@ -42,6 +42,7 @@ const AGEND_APPS_RECORDS_BLOCK_SURFACES = array(
 	'learning-paths',
 	'resources-collections',
 	'resources-search',
+	'survey',
 	'resources-ask',
 	'jobs-catalogue',
 	'community-announcements',

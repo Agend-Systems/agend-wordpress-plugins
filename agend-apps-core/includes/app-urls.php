@@ -31,6 +31,11 @@ if ( ! defined( 'ABSPATH' ) ) {
  */
 function agend_apps_app_directory(): array {
 	return array(
+		'crm'   => array(
+			'option'     => 'agend_apps_crm_url',
+			'subdomain'  => 'crm',
+			'local_port' => 3069,
+		),
 		'loop'  => array(
 			'option'     => 'agend_apps_loop_url',
 			'subdomain'  => 'loop',

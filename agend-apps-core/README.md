@@ -2553,3 +2553,10 @@ if ( function_exists( 'agend_apps_log_http' ) ) {
 ```
 
 There is deliberately no field for request headers.
+
+
+### Website surveys
+
+Give the connected site key the `crm.surveys.read` scope and use **Test connection** in Agend Apps settings. Insert the **Agend Survey** block or Elementor widget, follow **Create or manage surveys in Agend** to publish a survey for this website, then select it and choose Website or Conference appearance. The block's **Refresh survey list** button picks up newly published surveys while editing.
+
+You can also place `[agend_survey id="PUBLIC-SURVEY-UUID" appearance="website"]` on a page. Use the public survey ID from Agend. Agend hosts the questions and receives the answers. Each placement includes a full-page link for visitors whose browsers restrict embedded sign-in. Editor previews do not accept answers.

@@ -333,6 +333,10 @@ return array(
 		'app'    => 'crm',
 		'scopes' => array( array( 'crm.deals.browse' ) ),
 	),
+	'GET /crm/surveys' => array(
+		'app'    => 'crm',
+		'scopes' => array( array( 'crm.surveys.read' ) ),
+	),
 	'GET /crm/tasks' => array(
 		'app'    => 'crm',
 		'scopes' => array( array( 'crm.tasks.browse' ) ),
