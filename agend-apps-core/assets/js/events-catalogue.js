@@ -282,9 +282,26 @@
     try {
       text = new window.DOMParser().parseFromString(String(html), 'text/html').body.textContent;
     } catch (error) {
-      text = String(html).replace(/<[^>]*>/g, ' ');
+      text = dropTags(String(html));
     }
     return (text || '').replace(/\s+/g, ' ').trim();
+  }
+
+  // Replaces each `<...>` with a space in one pass. A `<` with no `>` after it
+  // stays as text, and so does everything after it, since no tag can close.
+  function dropTags(html) {
+    var out = '';
+    var from = 0;
+    while (from < html.length) {
+      var open = html.indexOf('<', from);
+      var close = open === -1 ? -1 : html.indexOf('>', open);
+      if (close === -1) {
+        return out + html.slice(from);
+      }
+      out += html.slice(from, open) + ' ';
+      from = close + 1;
+    }
+    return out;
   }
 
   // Render semi-trusted CMS rich text (event descriptions authored by
@@ -1532,6 +1549,32 @@
     return node;
   }
 
+  // Drops sentence punctuation from the end of a matched address in one
+  // backwards pass. A closing `)` or `]` stays when it balances an opening one
+  // inside the address, as in `.../Test_(medicine)`.
+  function trimWebAddress(raw) {
+    var unmatched = { ')': 0, ']': 0 };
+    for (var i = 0; i < raw.length; i += 1) {
+      var ch = raw.charAt(i);
+      if (ch === '(') unmatched[')'] -= 1;
+      else if (ch === '[') unmatched[']'] -= 1;
+      else if (ch === ')' || ch === ']') unmatched[ch] += 1;
+    }
+    var end = raw.length;
+    while (end > 0) {
+      var last = raw.charAt(end - 1);
+      if ('.,;:!?'.indexOf(last) !== -1) {
+        end -= 1;
+      } else if ((last === ')' || last === ']') && unmatched[last] > 0) {
+        unmatched[last] -= 1;
+        end -= 1;
+      } else {
+        break;
+      }
+    }
+    return raw.slice(0, end);
+  }
+
   // Wraps each bare http(s) address in a text node in a link, leaving text
   // already inside a link alone. Builds nodes, never markup.
   function linkWebAddresses(root) {
@@ -1549,7 +1592,7 @@
       var last = 0;
       var match;
       while ((match = pattern.exec(text)) !== null) {
-        var url = match[0].replace(/[.,;:!?)\]]+$/, '');
+        var url = trimWebAddress(match[0]);
         parts.appendChild(document.createTextNode(text.slice(last, match.index)));
         var link = el('a', 'agend-ev-reg__ticket-link', url);
         link.href = url;

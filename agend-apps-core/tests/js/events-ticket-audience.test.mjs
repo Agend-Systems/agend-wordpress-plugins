@@ -59,7 +59,7 @@ const refusals = {
   },
 };
 
-async function boot({ detail = event, tickets, page = {}, cfgExtra = {}, posts = {}, url = 'https://site.example/events/', storage = null, purify = true }) {
+async function boot({ detail = event, tickets, page = {}, cfgExtra = {}, posts = {}, url = 'https://site.example/events/', storage = null, purify = true, domParser = true }) {
   const dom = new JSDOM('<!doctype html><body></body>', { url, runScripts: 'outside-only' });
   const { window } = dom;
   window.document.body.innerHTML = markup;
@@ -102,6 +102,10 @@ async function boot({ detail = event, tickets, page = {}, cfgExtra = {}, posts =
   };
   if (purify) {
     window.eval(purifier);
+  }
+  if (!domParser) {
+    // Forces stripHtml onto its parser-free fallback.
+    window.DOMParser = undefined;
   }
   window.eval(source);
   await settle(window);
@@ -408,4 +412,54 @@ test('should not point at a description the refused ticket does not have', async
   } finally {
     window.close();
   }
+});
+
+async function descriptionLinks(description, extra = {}) {
+  const { window, root } = await boot({
+    detail: memberEvent,
+    tickets: [restricted({ label: LABEL, eligible: false }, description)],
+    page: { signedIn: true, memberAuthMode: 'wordpress' },
+    ...extra,
+  });
+  try {
+    const reg = await openRegistration(window, root);
+    const desc = ticketRow(reg, 'Course Place').querySelector('.agend-ev-reg__ticket-desc');
+    return { text: desc.textContent, links: Array.from(desc.querySelectorAll('a')).map((a) => a.getAttribute('href')) };
+  } finally {
+    window.close();
+  }
+}
+
+// Linear-time checks: each input took seconds under the old backtracking
+// patterns and takes milliseconds now, so the bound is far from flaky.
+const PATHOLOGICAL = 100000;
+const GENEROUS_MS = 1500;
+
+test('should link an address followed by a very long run of punctuation in linear time', async () => {
+  const url = 'https://forms.example.test/eligibility' + '.'.repeat(PATHOLOGICAL) + 'x';
+  const started = Date.now();
+  const { text, links } = await descriptionLinks('Apply at ' + url);
+  assert.ok(Date.now() - started < GENEROUS_MS, 'took ' + (Date.now() - started) + ' ms');
+  assert.deepEqual(links, [url]);
+  assert.equal(text, 'Apply at ' + url);
+});
+
+test('should strip tags without a sanitiser in linear time when many < have no >', async () => {
+  const description = '<p>Apply first</p>' + '<'.repeat(PATHOLOGICAL) + 'x';
+  const started = Date.now();
+  const { text } = await descriptionLinks(description, { purify: false, domParser: false });
+  assert.ok(Date.now() - started < GENEROUS_MS, 'took ' + (Date.now() - started) + ' ms');
+  assert.equal(text, 'Apply first ' + '<'.repeat(PATHOLOGICAL) + 'x');
+});
+
+test('should keep a closing bracket that balances one inside the address', async () => {
+  const { text, links } = await descriptionLinks('Read https://example.test/Test_(medicine). Then https://example.test/?x=[abc].');
+  assert.deepEqual(links, ['https://example.test/Test_(medicine)', 'https://example.test/?x=[abc]']);
+  assert.equal(text, 'Read https://example.test/Test_(medicine). Then https://example.test/?x=[abc].');
+});
+
+test('should leave a closing bracket outside the address when it has no partner inside it', async () => {
+  const { text, links } = await descriptionLinks('Eligibility rules (see https://example.test/page) apply.');
+  assert.deepEqual(links, ['https://example.test/page']);
+  assert.equal(text, 'Eligibility rules (see https://example.test/page) apply.');
 });
