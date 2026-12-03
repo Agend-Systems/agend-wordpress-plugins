@@ -32,6 +32,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 // agend_apps_records_gated_field_label(), which lives with the shared
 // formatters so the Agend Field surface can use it without loading this file.
 require_once __DIR__ . '/format.php';
+require_once __DIR__ . '/events-detail-settings.php';
 
 /**
  * The catalogue detail types eligible for server-side rendering.
@@ -1218,6 +1219,7 @@ function agend_apps_records_ssr_course_content( array $item, string $slug, WP_Po
 }
 
 function agend_apps_records_render_events_detail( array $item, string $slug, WP_Post $host, array $tickets = array() ): string {
+	$about_heading = agend_apps_records_events_about_heading( agend_apps_records_events_detail_settings( $host ) );
 	$name     = isset( $item['name'] ) ? (string) $item['name'] : '';
 	$host_url = get_permalink( $host->ID );
 	$style    = agend_apps_records_ssr_colour_style( 'agend-ev' );
@@ -1275,7 +1277,9 @@ function agend_apps_records_render_events_detail( array $item, string $slug, WP_
 				<div class="agend-ev-detail__main">
 					<?php if ( ! empty( $item['description'] ) ) : ?>
 						<section class="agend-ev-detail__section">
-							<h2 class="agend-ev-detail__section-title"><?php esc_html_e( 'About This Event', 'agend-apps-core' ); ?></h2>
+							<?php if ( $about_heading['show'] ) : ?>
+								<h2 class="agend-ev-detail__section-title"><?php echo esc_html( $about_heading['title'] ); ?></h2>
+							<?php endif; ?>
 							<div class="agend-ev-detail__body-text"><?php echo wp_kses_post( $item['description'] ); ?></div>
 						</section>
 					<?php endif; ?>
