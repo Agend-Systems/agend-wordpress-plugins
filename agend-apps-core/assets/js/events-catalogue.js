@@ -548,6 +548,9 @@
       if (tl) {
         pills.appendChild(el('span', 'agend-ev-pill agend-ev-pill--type', tl));
       }
+      if (event.member_only) {
+        pills.appendChild(el('span', 'agend-ev-pill agend-ev-pill--members', 'Members only'));
+      }
       body.appendChild(pills);
     }
 
@@ -676,6 +679,9 @@
     if (tl) {
       heroPills.appendChild(el('span', 'agend-ev-pill agend-ev-pill--type', tl));
     }
+    if (event.member_only) {
+      heroPills.appendChild(el('span', 'agend-ev-pill agend-ev-pill--members', 'Members only'));
+    }
     heroInner.appendChild(heroPills);
     heroInner.appendChild(el('h2', 'agend-ev-detail__title', event.name || ''));
     heroInner.appendChild(el('div', 'agend-ev-detail__meta', [dateRange(event.start_date, event.end_date, event.timezone), event.venue_name || (event.venue_type === 'virtual' ? 'Online' : 'TBA')].filter(Boolean).join(' · ')));
@@ -768,69 +774,76 @@
     var reg = el('div', 'agend-ev-detail__panel agend-ev-detail__panel--register');
     reg.appendChild(el('h3', 'agend-ev-detail__panel-title', 'Registration'));
 
-    // Signed-in member already registered: show the state and offer additional
-    // seats instead of the default CTA (SPEC-CORE-20260722 US-2.3).
-    var isRegistered = !!event.my_registration;
-    if (isRegistered) {
-      reg.appendChild(el('div', 'agend-ev-detail__registered', '✓ You’re registered for this event'));
-    }
-
-    var ctaLabel = event.sold_out
-      ? 'Sold Out'
-      : (isRegistered ? 'Register Another Attendee' : 'Register Now');
-    var registerBtn = el('button', 'agend-ev-detail__cta', ctaLabel);
-    if (event.sold_out) {
-      registerBtn.disabled = true;
-    }
-    registerBtn.setAttribute('data-agend-event-slug', event.slug);
-    registerBtn.addEventListener('click', function () {
-      if (!event.sold_out && typeof onRegister === 'function') {
-        onRegister(event);
-      }
-    });
-    reg.appendChild(registerBtn);
-    var calendar = el('a', 'agend-ev-detail__calendar', 'Add to Calendar');
-    calendar.href = restBase().replace(/\/$/, '') + '/events/' + encodeURIComponent(event.slug) + '/ical';
-    reg.appendChild(calendar);
-    var group = viewerGroup(event);
-    if (group === 'member' || group === 'corporate') {
-      reg.appendChild(el('p', 'agend-ev-detail__note', 'Your member or organisation rate is shown where available. Final pricing is confirmed at checkout.'));
+    // A members-only teaser has nothing to register for: the gateway withholds
+    // its tickets, so the panel says who the event is for instead.
+    if (isMemberOnlyTeaser(event)) {
+      reg.appendChild(renderMemberOnlyNotice(event, cfg));
+      side.appendChild(reg);
     } else {
-      reg.appendChild(el('p', 'agend-ev-detail__note', 'The non-member rate is shown where available. Final pricing is confirmed at checkout.'));
-    }
-    side.appendChild(reg);
+      // Signed-in member already registered: show the state and offer additional
+      // seats instead of the default CTA (SPEC-CORE-20260722 US-2.3).
+      var isRegistered = !!event.my_registration;
+      if (isRegistered) {
+        reg.appendChild(el('div', 'agend-ev-detail__registered', '✓ You’re registered for this event'));
+      }
 
-    // Tickets panel: all ticket types with the viewer's applicable price
-    // highlighted (SPEC-CORE-20260722 US-2.3). Fetched async; removed if the
-    // event has no purchasable tickets or the fetch fails.
-    var ticketsPanel = el('div', 'agend-ev-detail__panel agend-ev-detail__panel--tickets');
-    ticketsPanel.appendChild(el('h3', 'agend-ev-detail__panel-title', 'Tickets'));
-    var ticketsBody = el('div', 'agend-ev-detail__tickets');
-    ticketsBody.appendChild(el('div', 'agend-ev-status', 'Loading tickets…'));
-    ticketsPanel.appendChild(ticketsBody);
-    side.appendChild(ticketsPanel);
+      var ctaLabel = event.sold_out
+        ? 'Sold Out'
+        : (isRegistered ? 'Register Another Attendee' : 'Register Now');
+      var registerBtn = el('button', 'agend-ev-detail__cta', ctaLabel);
+      if (event.sold_out) {
+        registerBtn.disabled = true;
+      }
+      registerBtn.setAttribute('data-agend-event-slug', event.slug);
+      registerBtn.addEventListener('click', function () {
+        if (!event.sold_out && typeof onRegister === 'function') {
+          onRegister(event);
+        }
+      });
+      reg.appendChild(registerBtn);
+      var calendar = el('a', 'agend-ev-detail__calendar', 'Add to Calendar');
+      calendar.href = restBase().replace(/\/$/, '') + '/events/' + encodeURIComponent(event.slug) + '/ical';
+      reg.appendChild(calendar);
+      var group = viewerGroup(event);
+      if (group === 'member' || group === 'corporate') {
+        reg.appendChild(el('p', 'agend-ev-detail__note', 'Your member or organisation rate is shown where available. Final pricing is confirmed at checkout.'));
+      } else {
+        reg.appendChild(el('p', 'agend-ev-detail__note', 'The non-member rate is shown where available. Final pricing is confirmed at checkout.'));
+      }
+      side.appendChild(reg);
 
-    apiGet('/events/' + encodeURIComponent(event.slug) + '/tickets', {}).then(function (body) {
-      var items = unwrapList(body).items;
-      if (!items.length) {
+      // Tickets panel: all ticket types with the viewer's applicable price
+      // highlighted (SPEC-CORE-20260722 US-2.3). Fetched async; removed if the
+      // event has no purchasable tickets or the fetch fails.
+      var ticketsPanel = el('div', 'agend-ev-detail__panel agend-ev-detail__panel--tickets');
+      ticketsPanel.appendChild(el('h3', 'agend-ev-detail__panel-title', 'Tickets'));
+      var ticketsBody = el('div', 'agend-ev-detail__tickets');
+      ticketsBody.appendChild(el('div', 'agend-ev-status', 'Loading tickets…'));
+      ticketsPanel.appendChild(ticketsBody);
+      side.appendChild(ticketsPanel);
+
+      apiGet('/events/' + encodeURIComponent(event.slug) + '/tickets', {}).then(function (body) {
+        var items = unwrapList(body).items;
+        if (!items.length) {
+          if (ticketsPanel.parentNode) {
+            ticketsPanel.parentNode.removeChild(ticketsPanel);
+          }
+          return;
+        }
+        ticketsBody.innerHTML = '';
+        items.forEach(function (entry) {
+          var ticket = entry.ticket || entry;
+          var block = el('div', 'agend-ev-detail__ticket');
+          block.appendChild(el('span', 'agend-ev-detail__ticket-name', ticket.name || 'Ticket'));
+          block.appendChild(ticketPriceRows(entry, group));
+          ticketsBody.appendChild(block);
+        });
+      }).catch(function () {
         if (ticketsPanel.parentNode) {
           ticketsPanel.parentNode.removeChild(ticketsPanel);
         }
-        return;
-      }
-      ticketsBody.innerHTML = '';
-      items.forEach(function (entry) {
-        var ticket = entry.ticket || entry;
-        var block = el('div', 'agend-ev-detail__ticket');
-        block.appendChild(el('span', 'agend-ev-detail__ticket-name', ticket.name || 'Ticket'));
-        block.appendChild(ticketPriceRows(entry, group));
-        ticketsBody.appendChild(block);
       });
-    }).catch(function () {
-      if (ticketsPanel.parentNode) {
-        ticketsPanel.parentNode.removeChild(ticketsPanel);
-      }
-    });
+    }
 
     var facts = el('div', 'agend-ev-detail__panel');
     facts.appendChild(el('h3', 'agend-ev-detail__panel-title', 'Details'));
@@ -1318,7 +1331,7 @@
     return null;
   }
 
-  function eventCheckoutSignIn(cfg, slug, lines) {
+  function checkoutSignInDestination(cfg) {
     if (!cfg.checkoutSignInUrl) return null;
     var destination;
     try {
@@ -1328,8 +1341,12 @@
     }
     if (destination.origin !== window.location.origin || destination.username || destination.password) return null;
     destination.searchParams.set('agend_event_signin', '1');
-    var link = el('a', 'agend-ev-reg__signin', 'Sign in for member pricing');
-    link.href = destination.href;
+    return destination;
+  }
+
+  // Sends the visitor to the checkout sign-in page, remembering this event
+  // (and any ticket quantities already chosen) so they come back to book it.
+  function signInAndResume(link, slug, lines) {
     link.addEventListener('click', function (event) {
       var target = new URL(window.location.href);
       target.searchParams.set('agend_resume_booking', slug);
@@ -1349,7 +1366,65 @@
       event.preventDefault();
       window.location.assign(link.href);
     });
+  }
+
+  function eventCheckoutSignIn(cfg, slug, lines) {
+    var destination = checkoutSignInDestination(cfg);
+    if (!destination) return null;
+    var link = el('a', 'agend-ev-reg__signin', 'Sign in for member pricing');
+    link.href = destination.href;
+    signInAndResume(link, slug, lines);
     return link;
+  }
+
+  // -- Members-only events --------------------------------------------------
+
+  // A members-only event reaches a viewer who is not an entitled member as a
+  // teaser: its protected details are withheld and the gateway refuses its
+  // tickets, so there is nothing to register for.
+  function isMemberOnlyTeaser(event) {
+    return !!(event && event.teaser && event.teaser.access === 'member_only');
+  }
+
+  // Whether the viewer is signed in the way this site's member sign-in mode
+  // needs. In `credentials` mode only a stored member session reaches the
+  // gateway as a member; a WordPress login alone does not.
+  function memberSignedIn() {
+    var page = window.agendApps || {};
+    if (page.memberAuthMode === 'credentials') {
+      return page.loggedIn === true;
+    }
+    return page.signedIn === true || page.loggedIn === true;
+  }
+
+  function memberOnlySignInLink(cfg, slug) {
+    var link = el('a', 'agend-ev-detail__cta agend-ev-members-only__cta', 'Sign in to register');
+    var destination = checkoutSignInDestination(cfg);
+    if (destination) {
+      link.href = destination.href;
+      signInAndResume(link, slug, {});
+      return link;
+    }
+    var login;
+    try {
+      login = new URL(cfg.loginUrl || '/wp-login.php', window.location.href);
+      login.searchParams.set('redirect_to', window.location.href);
+    } catch (error) {
+      return link;
+    }
+    link.href = login.href;
+    return link;
+  }
+
+  function renderMemberOnlyNotice(event, cfg) {
+    var notice = el('div', 'agend-ev-members-only');
+    if (memberSignedIn()) {
+      notice.appendChild(el('p', 'agend-ev-members-only__text', 'This event is for members. We couldn’t find a current membership for your account, so registration isn’t available.'));
+      return notice;
+    }
+    notice.appendChild(el('p', 'agend-ev-members-only__text', 'This event is for members. Sign in to see the full details and register.'));
+    notice.appendChild(memberOnlySignInLink(cfg, event.slug));
+    return notice;
   }
 
   // Registration screen (US-EVT.9): ticket quantity selection, per-seat
@@ -1364,6 +1439,11 @@
 
     wrap.appendChild(el('h2', 'agend-ev-reg__title', 'Register: ' + (event.name || '')));
     wrap.appendChild(el('div', 'agend-ev-reg__meta', dateRange(event.start_date, event.end_date, event.timezone)));
+
+    if (isMemberOnlyTeaser(event)) {
+      wrap.appendChild(renderMemberOnlyNotice(event, cfg));
+      return wrap;
+    }
 
     var status = el('div', 'agend-ev-status', 'Loading tickets…');
     wrap.appendChild(status);
@@ -1875,6 +1955,10 @@
     var slug = cfg.deepLink || (btn ? btn.getAttribute('data-agend-event-slug') : '');
     if (!slug) {
       return;
+    }
+    var memberSignIn = detailEl.querySelector('[data-agend-event-member-signin]');
+    if (memberSignIn && checkoutSignInDestination(cfg)) {
+      signInAndResume(memberSignIn, slug, {});
     }
     // Wire the registration flow onto the "Register Now" button (absent/disabled
     // for sold-out events).

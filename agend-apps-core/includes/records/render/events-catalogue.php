@@ -165,6 +165,7 @@ function agend_apps_records_render_events_catalogue( array $settings ): string {
 	if ( '' !== $checkout_signin_url ) {
 		$config['checkoutSignInUrl'] = $checkout_signin_url;
 	}
+	$config['loginUrl'] = wp_login_url();
 
 	$style   = agend_apps_records_events_catalogue_inline_style( $config );
 	$columns = max( 1, (int) $config['layout']['desktop'] );
