@@ -340,6 +340,61 @@ function agend_apps_records_fragment_event_members_only( array $item, string $sl
 }
 
 /**
+ * How a ticket's audience restriction applies to this viewer, matching the
+ * events script's ticketAccess(): `open` (unrestricted), `eligible`, `locked`
+ * (known not eligible), `signin` (unknown and signed out, which the gateway
+ * always refuses) or `unknown` (signed in, but the gateway did not say).
+ * `audience.eligible` absent is unknown, never eligible or not eligible.
+ *
+ * @param array $entry Ticket entry (gateway shape).
+ * @return string
+ */
+function agend_apps_records_events_ticket_access( array $entry ): string {
+	$audience = isset( $entry['audience'] ) && is_array( $entry['audience'] ) ? $entry['audience'] : null;
+	if ( null === $audience ) {
+		return 'open';
+	}
+	$eligible = $audience['eligible'] ?? null;
+	if ( true === $eligible ) {
+		return 'eligible';
+	}
+	if ( false === $eligible ) {
+		return 'locked';
+	}
+
+	return agend_apps_records_events_member_signed_in() ? 'unknown' : 'signin';
+}
+
+/**
+ * The Tickets panel line naming who a restricted ticket is for, worded as the
+ * events script's audienceNote() words it.
+ *
+ * @param array $entry Ticket entry (gateway shape).
+ * @return string Note HTML, or '' for an unrestricted ticket.
+ */
+function agend_apps_records_events_ticket_audience_note( array $entry ): string {
+	$access = agend_apps_records_events_ticket_access( $entry );
+	if ( 'open' === $access ) {
+		return '';
+	}
+
+	$label = isset( $entry['audience']['label'] ) && is_string( $entry['audience']['label'] )
+		? rtrim( trim( $entry['audience']['label'] ), '.' )
+		: '';
+	if ( '' === $label ) {
+		$label = __( 'Restricted ticket', 'agend-apps-core' );
+	}
+
+	$reasons = array(
+		'locked' => __( 'You are not eligible for this ticket yet.', 'agend-apps-core' ),
+		'signin' => __( 'Sign in with an eligible account to buy this ticket.', 'agend-apps-core' ),
+	);
+	$reason  = isset( $reasons[ $access ] ) ? '. ' . $reasons[ $access ] : '';
+
+	return '<p class="agend-ev-audience agend-ev-audience--' . esc_attr( $access ) . '"><span class="agend-ev-audience__label">' . esc_html( $label ) . '</span>' . esc_html( $reason ) . '</p>';
+}
+
+/**
  * Renders the Events detail Tickets panel (member/non-member price rows per
  * ticket type, with the viewer's applicable price highlighted).
  *
@@ -382,6 +437,7 @@ function agend_apps_records_fragment_event_tickets( array $item, array $tickets 
 									<div class="agend-ev-detail__ticket">
 										<span class="agend-ev-detail__ticket-name"><?php echo esc_html( $ticket_name ); ?></span>
 										<div class="agend-ev-detail__ticket-prices"><?php echo $rows; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Rows escaped in agend_apps_records_ssr_ev_price_row(). ?></div>
+										<?php echo agend_apps_records_events_ticket_audience_note( $entry ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Escaped inside. ?>
 									</div>
 								<?php endforeach; ?>
 							</div>
