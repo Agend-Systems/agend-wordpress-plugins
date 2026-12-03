@@ -59,19 +59,33 @@ const refusals = {
   },
 };
 
-async function boot({ detail = event, tickets, page = {}, cfgExtra = {}, posts = {} }) {
-  const dom = new JSDOM('<!doctype html><body></body>', { url: 'https://site.example/events/', runScripts: 'outside-only' });
+async function boot({ detail = event, tickets, page = {}, cfgExtra = {}, posts = {}, url = 'https://site.example/events/', storage = null, purify = true }) {
+  const dom = new JSDOM('<!doctype html><body></body>', { url, runScripts: 'outside-only' });
   const { window } = dom;
   window.document.body.innerHTML = markup;
+  if (storage) {
+    window.sessionStorage.setItem('agend_event_checkout_selection', JSON.stringify(storage));
+  }
+  // Every markup string the script hands to innerHTML, so a test can prove API
+  // text never reaches it unsanitised.
+  const htmlAssigned = [];
+  const innerHTML = Object.getOwnPropertyDescriptor(window.Element.prototype, 'innerHTML');
+  Object.defineProperty(window.Element.prototype, 'innerHTML', {
+    configurable: true,
+    get() { return innerHTML.get.call(this); },
+    set(value) { htmlAssigned.push(String(value)); innerHTML.set.call(this, value); },
+  });
   const root = window.document.querySelector('.agend-events-catalogue');
   const cfg = JSON.parse(root.getAttribute('data-agend-events-config'));
   root.setAttribute('data-agend-events-config', JSON.stringify({ ...cfg, deepLink: SLUG, loginUrl: 'https://site.example/wp-login.php', ...cfgExtra }));
   window.agendApps = { restUrl: 'https://site.example/wp-json/agend-apps/v1/', ...page };
   const sent = [];
+  const payloads = [];
   window.fetch = (requestUrl, init = {}) => {
     const path = new URL(requestUrl).pathname;
     if ((init.method || 'GET') === 'POST') {
       sent.push(path);
+      payloads.push(JSON.parse(init.body || '{}'));
       const key = path.endsWith('/cart/items') ? 'cart' : (path.endsWith('/register') ? 'register' : null);
       const reply = (key && posts[key]) || { status: 200, body: { success: true, data: {} } };
       return Promise.resolve({ ok: reply.status === 200, status: reply.status, json: () => Promise.resolve(reply.body) });
@@ -86,10 +100,12 @@ async function boot({ detail = event, tickets, page = {}, cfgExtra = {}, posts =
     }
     return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(body) });
   };
-  window.eval(purifier);
+  if (purify) {
+    window.eval(purifier);
+  }
   window.eval(source);
   await settle(window);
-  return { window, root, sent };
+  return { window, root, sent, payloads, htmlAssigned };
 }
 
 async function settle(window) {
@@ -197,7 +213,7 @@ test('should leave an eligible viewer\'s ticket buyable with its label shown qui
     const row = ticketRow(reg, 'Course Place');
     assert.ok(row.querySelector('.agend-ev-reg__stepper'));
     assert.ok(row.querySelector('.agend-ev-audience--eligible'));
-    assert.equal(row.querySelector('.agend-ev-reg__ticket-desc'), null);
+    assert.ok(row.querySelector('.agend-ev-reg__ticket-desc'), 'every restricted ticket shows its description');
   } finally {
     window.close();
   }
@@ -215,7 +231,7 @@ test('should ask a signed-out visitor to sign in for a restricted ticket', async
     assert.equal(row.querySelector('.agend-ev-audience').textContent, LABEL + '. Sign in with an eligible account to buy this ticket.');
     const link = reg.querySelector('.agend-ev-audience-signin a.agend-ev-members-only__cta');
     assert.equal(link.textContent, 'Sign in to register');
-    assert.equal(new URL(link.href).searchParams.get('redirect_to'), window.location.href);
+    assert.equal(new URL(link.href).searchParams.get('redirect_to'), window.location.href + '?agend_resume_booking=' + SLUG);
     assert.equal(reg.querySelector('.agend-ev-reg__none-available').textContent, 'These tickets are only for eligible accounts. Sign in to buy one.');
   } finally {
     window.close();
@@ -223,7 +239,7 @@ test('should ask a signed-out visitor to sign in for a restricted ticket', async
 });
 
 test('should name the ticket when the cart refuses it as audience_restricted', async () => {
-  const { window, root, sent } = await boot({
+  const { window, root, sent, payloads } = await boot({
     detail: memberEvent,
     tickets: [restricted({ label: LABEL })],
     page: { signedIn: true, memberAuthMode: 'wordpress' },
@@ -232,10 +248,13 @@ test('should name the ticket when the cart refuses it as audience_restricted', a
   });
   try {
     const reg = await openRegistration(window, root);
-    ticketRow(reg, 'Course Place').querySelectorAll('.agend-ev-reg__step')[1].click();
+    const row = ticketRow(reg, 'Course Place');
+    row.querySelectorAll('.agend-ev-reg__step')[1].click();
     reg.querySelector('.agend-ev-reg__submit').click();
     await settle(window);
     assert.deepEqual(sent, ['/wp-json/agend-apps/v1/cart/items']);
+    assert.deepEqual(payloads, [{ productType: 'event_tickets', productId: 't-course', quantity: 1 }]);
+    assert.ok(row.querySelector('.agend-ev-reg__ticket-desc a'), 'the description the message points at is on screen');
     assert.equal(
       reg.querySelector('.agend-ev-reg__error').textContent,
       'Your account is not eligible for Course Place yet (' + LABEL + '). The ticket description explains how to become eligible.'
@@ -246,9 +265,9 @@ test('should name the ticket when the cart refuses it as audience_restricted', a
 });
 
 test('should name the ticket when registration is refused as AUDIENCE_RESTRICTED', async () => {
-  const { window, root, sent } = await boot({
+  const { window, root, sent, payloads } = await boot({
     detail: memberEvent,
-    tickets: [restricted(undefined)],
+    tickets: [restricted({ label: LABEL })],
     page: { signedIn: true, memberAuthMode: 'wordpress' },
     posts: { register: refusals.register },
   });
@@ -260,24 +279,132 @@ test('should name the ticket when registration is refused as AUDIENCE_RESTRICTED
     reg.querySelector('.agend-ev-reg__submit').click();
     await settle(window);
     assert.deepEqual(sent, ['/wp-json/agend-apps/v1/events/' + SLUG + '/register']);
+    assert.equal(payloads[0].ticket_id, 't-course');
+    assert.deepEqual(payloads[0].beneficiaries.map((b) => b.beneficiary_name), ['Alex Placeholder']);
+    assert.ok(ticketRow(reg, 'Course Place').querySelector('.agend-ev-reg__ticket-desc'));
     assert.equal(
       reg.querySelector('.agend-ev-reg__error').textContent,
-      'Your account is not eligible for Course Place yet. The ticket description explains how to become eligible.'
+      'Your account is not eligible for Course Place yet (' + LABEL + '). The ticket description explains how to become eligible.'
     );
   } finally {
     window.close();
   }
 });
 
-test('should mark restricted tickets in the detail Tickets panel', async () => {
+test('should name who a restricted ticket is for in the detail Tickets panel, the same for every viewer', async () => {
+  const seen = [];
+  for (const [page, eligible] of [[{ signedIn: true }, false], [{ signedIn: true }, true], [{ signedIn: false }, null], [{ signedIn: false }, undefined]]) {
+    const audience = { label: LABEL };
+    if (eligible !== undefined) audience.eligible = eligible;
+    const { window, root } = await boot({ detail: memberEvent, tickets: [openTicket, restricted(audience)], page: { ...page, memberAuthMode: 'wordpress' } });
+    try {
+      seen.push(Array.from(root.querySelectorAll('.agend-ev-detail__panel--tickets .agend-ev-audience')).map((node) => node.outerHTML));
+    } finally {
+      window.close();
+    }
+  }
+  const expected = ['<p class="agend-ev-audience agend-ev-audience--label"><span class="agend-ev-audience__label">' + LABEL + '</span></p>'];
+  seen.forEach((notes) => assert.deepEqual(notes, expected));
+});
+
+test('should render a handler-bearing description as text when DOMPurify is missing', async () => {
+  const hostile = '<p>Apply via ' + FORM_URL + '</p><img src=x onerror="window.__pwned = true">';
+  const { window, root, htmlAssigned } = await boot({
+    detail: memberEvent,
+    tickets: [restricted({ label: LABEL, eligible: false }, hostile)],
+    page: { signedIn: true, memberAuthMode: 'wordpress' },
+    purify: false,
+  });
+  try {
+    const reg = await openRegistration(window, root);
+    window.document.querySelectorAll('img').forEach((img) => img.dispatchEvent(new window.Event('error')));
+    const desc = ticketRow(reg, 'Course Place').querySelector('.agend-ev-reg__ticket-desc');
+    assert.equal(desc.querySelector('img'), null);
+    assert.equal(desc.textContent, 'Apply via ' + FORM_URL);
+    assert.equal(desc.querySelector('a').getAttribute('href'), FORM_URL);
+    assert.equal(window.__pwned, undefined);
+    assert.deepEqual(htmlAssigned.filter((html) => html.includes('onerror')), [], 'API markup never reaches innerHTML unsanitised');
+  } finally {
+    window.close();
+  }
+});
+
+test('should link a bare web address inside a rich description without wrapping an existing link', async () => {
+  const rich = '<p>Complete ' + FORM_URL + ' first, or read <a href="https://help.example.test/">the guide</a>.</p>';
   const { window, root } = await boot({
     detail: memberEvent,
-    tickets: [openTicket, restricted({ label: LABEL, eligible: false })],
+    tickets: [restricted({ label: LABEL, eligible: false }, rich)],
     page: { signedIn: true, memberAuthMode: 'wordpress' },
   });
   try {
-    const notes = Array.from(root.querySelectorAll('.agend-ev-detail__panel--tickets .agend-ev-audience')).map((node) => node.textContent);
-    assert.deepEqual(notes, [LABEL + '. You are not eligible for this ticket yet.']);
+    const reg = await openRegistration(window, root);
+    const links = Array.from(ticketRow(reg, 'Course Place').querySelectorAll('.agend-ev-reg__ticket-desc a'));
+    assert.deepEqual(links.map((a) => a.getAttribute('href')), [FORM_URL, 'https://help.example.test/']);
+    assert.equal(links[0].getAttribute('target'), '_blank');
+    assert.equal(links[0].getAttribute('rel'), 'noopener noreferrer');
+    assert.equal(links[1].querySelector('a'), null);
+  } finally {
+    window.close();
+  }
+});
+
+test('should keep the chosen quantities when a signed-out visitor signs in from a restricted ticket', async () => {
+  const { window, root } = await boot({
+    tickets: [openTicket, restricted({ label: LABEL, eligible: null })],
+    page: { signedIn: false, memberAuthMode: 'wordpress' },
+  });
+  try {
+    const reg = await openRegistration(window, root);
+    const plus = ticketRow(reg, 'Observer').querySelectorAll('.agend-ev-reg__step')[1];
+    plus.click();
+    plus.click();
+    const link = reg.querySelector('.agend-ev-audience-signin a.agend-ev-members-only__cta');
+    link.dispatchEvent(new window.MouseEvent('click', { bubbles: true, cancelable: true }));
+    const saved = JSON.parse(window.sessionStorage.getItem('agend_event_checkout_selection'));
+    assert.deepEqual(saved.quantities, { 't-open': 2 });
+    assert.equal(new URL(link.href).searchParams.get('redirect_to'), saved.target, 'the login returns to the page that resumes the booking');
+    assert.equal(new URL(saved.target).searchParams.get('agend_resume_booking'), SLUG);
+  } finally {
+    window.close();
+  }
+});
+
+test('should drop a resumed quantity for a ticket that is now locked', async () => {
+  const url = 'https://site.example/events/?agend_resume_booking=' + SLUG;
+  const { window, root, payloads } = await boot({
+    detail: memberEvent,
+    tickets: [openTicket, restricted({ label: LABEL, eligible: false })],
+    page: { signedIn: true, memberAuthMode: 'wordpress' },
+    cfgExtra: { cartEnabled: true },
+    url,
+    storage: { target: url, expires: Date.now() + 60000, quantities: { 't-open': 1, 't-course': 2 } },
+  });
+  try {
+    const reg = root.querySelector('.agend-ev-reg');
+    assert.ok(reg, 'the resumed booking opens the registration view');
+    assert.equal(ticketRow(reg, 'Course Place').querySelector('.agend-ev-reg__qty'), null);
+    reg.querySelector('.agend-ev-reg__submit').click();
+    await settle(window);
+    assert.deepEqual(payloads, [{ productType: 'event_tickets', productId: 't-open', quantity: 1 }]);
+  } finally {
+    window.close();
+  }
+});
+
+test('should not point at a description the refused ticket does not have', async () => {
+  const { window, root } = await boot({
+    detail: memberEvent,
+    tickets: [restricted({ label: LABEL }, null)],
+    page: { signedIn: true, memberAuthMode: 'wordpress' },
+    cfgExtra: { cartEnabled: true },
+    posts: { cart: refusals.cart },
+  });
+  try {
+    const reg = await openRegistration(window, root);
+    ticketRow(reg, 'Course Place').querySelectorAll('.agend-ev-reg__step')[1].click();
+    reg.querySelector('.agend-ev-reg__submit').click();
+    await settle(window);
+    assert.equal(reg.querySelector('.agend-ev-reg__error').textContent, 'Your account is not eligible for Course Place yet (' + LABEL + ').');
   } finally {
     window.close();
   }

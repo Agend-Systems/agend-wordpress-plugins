@@ -271,13 +271,20 @@
   }
 
   // Reduce (possibly HTML) rich text to plain text for card excerpts.
+  // Parsed in a DOMParser document, which has no browsing context: its scripts
+  // never run and its images never load, so an onerror handler in API text
+  // cannot fire. innerHTML on an element of this document would run it.
   function stripHtml(html) {
     if (!html) {
       return '';
     }
-    var tmp = document.createElement('div');
-    tmp.innerHTML = html;
-    return (tmp.textContent || tmp.innerText || '').replace(/\s+/g, ' ').trim();
+    var text;
+    try {
+      text = new window.DOMParser().parseFromString(String(html), 'text/html').body.textContent;
+    } catch (error) {
+      text = String(html).replace(/<[^>]*>/g, ' ');
+    }
+    return (text || '').replace(/\s+/g, ' ').trim();
   }
 
   // Render semi-trusted CMS rich text (event descriptions authored by
@@ -841,9 +848,11 @@
           var block = el('div', 'agend-ev-detail__ticket');
           block.appendChild(el('span', 'agend-ev-detail__ticket-name', ticket.name || 'Ticket'));
           block.appendChild(ticketPriceRows(entry, group));
-          var access = ticketAccess(entry);
-          if (access !== 'open') {
-            block.appendChild(audienceNote(entry, access));
+          // The same for every viewer, as the server-rendered panel must be
+          // (its HTML can sit in a shared object cache); the registration view
+          // says what the restriction means for this viewer.
+          if (ticketAudience(entry)) {
+            block.appendChild(audienceNote(entry, 'label'));
           }
           ticketsBody.appendChild(block);
         });
@@ -1406,22 +1415,32 @@
     return page.signedIn === true || page.loggedIn === true;
   }
 
-  function memberOnlySignInLink(cfg, slug) {
+  // From the registration view, `lines` carries the chosen quantities, and the
+  // visitor comes back to the registration view with them, through the
+  // WordPress login as well as the checkout sign-in page.
+  function memberOnlySignInLink(cfg, slug, lines) {
     var link = el('a', 'agend-ev-detail__cta agend-ev-members-only__cta', 'Sign in to register');
     var destination = checkoutSignInDestination(cfg);
     if (destination) {
       link.href = destination.href;
-      signInAndResume(link, slug, {});
+      signInAndResume(link, slug, lines || {});
       return link;
     }
     var login;
     try {
       login = new URL(cfg.loginUrl || '/wp-login.php', window.location.href);
-      login.searchParams.set('redirect_to', window.location.href);
+      var back = new URL(window.location.href);
+      if (lines) {
+        back.searchParams.set('agend_resume_booking', slug);
+      }
+      login.searchParams.set('redirect_to', back.href);
     } catch (error) {
       return link;
     }
     link.href = login.href;
+    if (lines) {
+      signInAndResume(link, slug, lines);
+    }
     return link;
   }
 
@@ -1490,34 +1509,62 @@
   }
 
   // The ticket's own description, where the organisation explains how to
-  // become eligible. Plain text gets its web addresses linked; rich text goes
-  // through the same DOMPurify pass as event descriptions.
-  function ticketDescription(ticket) {
-    var text = ticket && typeof ticket.description === 'string' ? ticket.description.trim() : '';
+  // become eligible. Rich text goes through the same DOMPurify pass as event
+  // descriptions (and becomes plain text without it); plain text is set as
+  // text. Either way its bare web addresses are then linked.
+  function ticketDescriptionText(entry) {
+    var ticket = entry && entry.ticket;
+    return ticket && typeof ticket.description === 'string' ? ticket.description.trim() : '';
+  }
+
+  function ticketDescription(entry) {
+    var text = ticketDescriptionText(entry);
     if (!text) {
       return null;
     }
     var node = el('div', 'agend-ev-reg__ticket-desc');
     if (/<[a-z][^>]*>/i.test(text)) {
       setSafeHtml(node, text);
-      return node;
+    } else {
+      node.textContent = text;
     }
-    var pattern = /https?:\/\/[^\s<>"']+/g;
-    var last = 0;
-    var match;
-    while ((match = pattern.exec(text)) !== null) {
-      var url = match[0].replace(/[.,;:!?)\]]+$/, '');
-      node.appendChild(document.createTextNode(text.slice(last, match.index)));
-      var link = el('a', 'agend-ev-reg__ticket-link', url);
-      link.href = url;
-      link.target = '_blank';
-      link.rel = 'noopener noreferrer';
-      node.appendChild(link);
-      last = match.index + url.length;
-      pattern.lastIndex = last;
-    }
-    node.appendChild(document.createTextNode(text.slice(last)));
+    linkWebAddresses(node);
     return node;
+  }
+
+  // Wraps each bare http(s) address in a text node in a link, leaving text
+  // already inside a link alone. Builds nodes, never markup.
+  function linkWebAddresses(root) {
+    var walker = document.createTreeWalker(root, window.NodeFilter.SHOW_TEXT, null);
+    var textNodes = [];
+    while (walker.nextNode()) {
+      if (!(walker.currentNode.parentNode && walker.currentNode.parentNode.closest && walker.currentNode.parentNode.closest('a'))) {
+        textNodes.push(walker.currentNode);
+      }
+    }
+    textNodes.forEach(function (textNode) {
+      var text = textNode.nodeValue;
+      var pattern = /https?:\/\/[^\s<>"']+/g;
+      var parts = document.createDocumentFragment();
+      var last = 0;
+      var match;
+      while ((match = pattern.exec(text)) !== null) {
+        var url = match[0].replace(/[.,;:!?)\]]+$/, '');
+        parts.appendChild(document.createTextNode(text.slice(last, match.index)));
+        var link = el('a', 'agend-ev-reg__ticket-link', url);
+        link.href = url;
+        link.target = '_blank';
+        link.rel = 'noopener noreferrer';
+        parts.appendChild(link);
+        last = match.index + url.length;
+        pattern.lastIndex = last;
+      }
+      if (last === 0) {
+        return;
+      }
+      parts.appendChild(document.createTextNode(text.slice(last)));
+      textNode.parentNode.replaceChild(parts, textNode);
+    });
   }
 
   // The gateway's error from a proxied response: the WordPress proxy wraps it
@@ -1546,7 +1593,9 @@
     var message = memberSignedIn()
       ? 'Your account is not eligible for ' + name + ' yet' + forWhom + '.'
       : name + ' is only for eligible accounts' + forWhom + '. Sign in with an eligible account to buy it.';
-    if (ticket.description) {
+    if (audience && ticketDescriptionText(entry)) {
+      // Every restricted ticket shows its description, so this points at
+      // something on screen.
       message += ' The ticket description explains how to become eligible.';
     }
     return message;
@@ -1723,18 +1772,18 @@
         if (typeof cap === 'number') {
           info.appendChild(el('span', 'agend-ev-reg__ticket-cap', cap + ' remaining'));
         }
+        var description = access !== 'open' ? ticketDescription(entry) : null;
         if (access !== 'open') {
           info.appendChild(audienceNote(entry, access));
+        }
+        if (description) {
+          info.appendChild(description);
         }
         row.appendChild(info);
 
         if (!ticketBuyable(access)) {
           row.className += ' agend-ev-reg__ticket--locked';
-          var description = ticketDescription(ticket);
-          if (description) {
-            info.appendChild(description);
-            anyDescription = true;
-          }
+          anyDescription = anyDescription || !!description;
           needsSignIn = needsSignIn || access === 'signin';
           ticketsSection.appendChild(row);
           return;
@@ -1779,7 +1828,7 @@
       });
       if (needsSignIn) {
         var audienceSignIn = el('div', 'agend-ev-audience-signin');
-        audienceSignIn.appendChild(memberOnlySignInLink(cfg, event.slug));
+        audienceSignIn.appendChild(memberOnlySignInLink(cfg, event.slug, lines));
         ticketsSection.appendChild(audienceSignIn);
       }
       if (!buyableCount) {

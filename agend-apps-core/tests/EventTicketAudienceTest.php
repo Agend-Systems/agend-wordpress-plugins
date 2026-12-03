@@ -17,7 +17,8 @@ require_once AGEND_TESTS_ROOT . '/agend-apps-core/includes/records/fragments.php
 
 /**
  * A ticket restricted to a group carries `audience: { label, eligible }`. The
- * server-rendered Tickets panel words it as the events script does, and a
+ * server-rendered Tickets panel names who it is for, the same for every
+ * viewer, and a
  * member's own eligibility never reaches the ticket list shared by visitors
  * without a member token.
  */
@@ -55,34 +56,43 @@ final class EventTicketAudienceTest extends TestCase {
 		return agend_apps_records_render_events_detail( $this->event(), self::SLUG, new WP_Post( array( 'ID' => 1, 'post_content' => '' ) ), $tickets );
 	}
 
+	/**
+	 * The server-rendered detail is stored in the shared `posts` object cache,
+	 * so its Tickets panel must not differ by viewer or by eligibility.
+	 */
 	#[Test]
-	public function should_mark_a_ticket_the_viewer_is_not_eligible_for(): void {
-		$GLOBALS['agend_test_current_user_id'] = 7;
+	public function should_show_the_same_label_only_line_to_every_viewer(): void {
+		update_option( 'agend_apps_member_auth_mode', 'wordpress' );
+		$panels = array();
+		foreach ( array( 0, 7 ) as $user_id ) {
+			$GLOBALS['agend_test_current_user_id'] = $user_id;
+			foreach ( array( false, true, null, 'absent' ) as $eligible ) {
+				$audience = array( 'label' => self::LABEL . '.' );
+				if ( 'absent' !== $eligible ) {
+					$audience['eligible'] = $eligible;
+				}
+				$panels[] = agend_apps_records_fragment_event_tickets( $this->event(), array( $this->ticket( 'Course Place', $audience ) ) );
+			}
+		}
 
-		$html = $this->render( array( $this->ticket( 'Course Place', array( 'label' => self::LABEL, 'eligible' => false ) ) ) );
-
+		self::assertCount( 1, array_unique( $panels ) );
 		self::assertStringContainsString(
-			'<p class="agend-ev-audience agend-ev-audience--locked"><span class="agend-ev-audience__label">' . self::LABEL . '</span>. You are not eligible for this ticket yet.</p>',
-			$html
+			'<p class="agend-ev-audience agend-ev-audience--label"><span class="agend-ev-audience__label">' . self::LABEL . '</span></p>',
+			$panels[0]
 		);
+		self::assertStringNotContainsString( 'eligible', strtolower( str_replace( self::LABEL, '', $panels[0] ) ) );
+		self::assertStringNotContainsString( 'Sign in', $panels[0] );
 	}
 
 	#[Test]
-	public function should_not_lock_a_ticket_when_the_eligibility_field_is_absent(): void {
-		$GLOBALS['agend_test_current_user_id'] = 7;
+	public function should_never_print_a_ticket_description_in_the_server_rendered_panel(): void {
+		$entry                          = $this->ticket( 'Course Place', array( 'label' => self::LABEL, 'eligible' => false ) );
+		$entry['ticket']['description'] = '<img src=x onerror="alert(1)">Complete the form at https://forms.example.test/eligibility';
 
-		$html = $this->render( array( $this->ticket( 'Course Place', array( 'label' => self::LABEL ) ) ) );
+		$html = $this->render( array( $entry ) );
 
-		self::assertStringContainsString( 'agend-ev-audience--unknown', $html );
-		self::assertStringNotContainsString( 'You are not eligible', $html );
-		self::assertStringNotContainsString( 'Sign in with an eligible account', $html );
-	}
-
-	#[Test]
-	public function should_ask_a_signed_out_visitor_to_sign_in_for_a_restricted_ticket(): void {
-		$html = $this->render( array( $this->ticket( 'Course Place', array( 'label' => self::LABEL, 'eligible' => null ) ) ) );
-
-		self::assertStringContainsString( '. Sign in with an eligible account to buy this ticket.', $html );
+		self::assertStringNotContainsString( 'onerror', $html );
+		self::assertStringNotContainsString( 'Complete the form', $html );
 	}
 
 	#[Test]

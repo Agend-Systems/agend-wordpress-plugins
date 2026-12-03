@@ -340,41 +340,18 @@ function agend_apps_records_fragment_event_members_only( array $item, string $sl
 }
 
 /**
- * How a ticket's audience restriction applies to this viewer, matching the
- * events script's ticketAccess(): `open` (unrestricted), `eligible`, `locked`
- * (known not eligible), `signin` (unknown and signed out, which the gateway
- * always refuses) or `unknown` (signed in, but the gateway did not say).
- * `audience.eligible` absent is unknown, never eligible or not eligible.
- *
- * @param array $entry Ticket entry (gateway shape).
- * @return string
- */
-function agend_apps_records_events_ticket_access( array $entry ): string {
-	$audience = isset( $entry['audience'] ) && is_array( $entry['audience'] ) ? $entry['audience'] : null;
-	if ( null === $audience ) {
-		return 'open';
-	}
-	$eligible = $audience['eligible'] ?? null;
-	if ( true === $eligible ) {
-		return 'eligible';
-	}
-	if ( false === $eligible ) {
-		return 'locked';
-	}
-
-	return agend_apps_records_events_member_signed_in() ? 'unknown' : 'signin';
-}
-
-/**
- * The Tickets panel line naming who a restricted ticket is for, worded as the
- * events script's audienceNote() words it.
+ * The Tickets panel line naming who a restricted ticket is for, as the events
+ * script's detail panel shows it. It is the label alone, the same for every
+ * viewer: the server-rendered detail is stored as the synthetic post's
+ * content in the `posts` object cache, which a persistent object cache shares
+ * between requests, so nothing about this viewer's eligibility goes in it. The
+ * registration view says what the restriction means for the viewer.
  *
  * @param array $entry Ticket entry (gateway shape).
  * @return string Note HTML, or '' for an unrestricted ticket.
  */
 function agend_apps_records_events_ticket_audience_note( array $entry ): string {
-	$access = agend_apps_records_events_ticket_access( $entry );
-	if ( 'open' === $access ) {
+	if ( ! isset( $entry['audience'] ) || ! is_array( $entry['audience'] ) ) {
 		return '';
 	}
 
@@ -385,13 +362,7 @@ function agend_apps_records_events_ticket_audience_note( array $entry ): string 
 		$label = __( 'Restricted ticket', 'agend-apps-core' );
 	}
 
-	$reasons = array(
-		'locked' => __( 'You are not eligible for this ticket yet.', 'agend-apps-core' ),
-		'signin' => __( 'Sign in with an eligible account to buy this ticket.', 'agend-apps-core' ),
-	);
-	$reason  = isset( $reasons[ $access ] ) ? '. ' . $reasons[ $access ] : '';
-
-	return '<p class="agend-ev-audience agend-ev-audience--' . esc_attr( $access ) . '"><span class="agend-ev-audience__label">' . esc_html( $label ) . '</span>' . esc_html( $reason ) . '</p>';
+	return '<p class="agend-ev-audience agend-ev-audience--label"><span class="agend-ev-audience__label">' . esc_html( $label ) . '</span></p>';
 }
 
 /**
