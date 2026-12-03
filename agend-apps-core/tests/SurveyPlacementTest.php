@@ -24,7 +24,7 @@ final class SurveyPlacementTest extends TestCase {
 	}
 
 	protected function tearDown(): void {
-		unset( $GLOBALS['wp']->query_vars['rest_route'], $GLOBALS['agend_survey_test_preview'] );
+		unset( $GLOBALS['wp']->query_vars['rest_route'], $GLOBALS['agend_survey_test_preview'], $GLOBALS['agend_test_home_url'] );
 		parent::tearDown();
 	}
 
@@ -75,6 +75,50 @@ final class SurveyPlacementTest extends TestCase {
 		}
 		self::assertSame( '', agend_apps_records_render_survey( array( 'survey_id' => 'https://foreign.invalid/' ) ) );
 		self::assertCount( 2, Agend_Test_WP::$requests );
+	}
+
+	#[Test]
+	public function should_use_the_sites_canonical_origin_for_every_page_and_isolate_cached_permissions_between_sites(): void {
+		$first  = 'abcdef00-0000-4000-8000-000000000001';
+		$second = 'abcdef00-0000-4000-8000-000000000002';
+		$GLOBALS['wp'] = (object) array( 'query_vars' => array( 'rest_route' => '/agend-apps/v1/surfaces/survey/schema' ) );
+		$GLOBALS['agend_test_home_url'] = 'https://FIRST.example.test:443/chapters/local';
+		Agend_Test_WP::queue_response( 200, array( 'data' => array( $this->publication( $first ) ) ) );
+		self::assertSame( array( '', $first ), array_keys( agend_apps_survey_options() ) );
+		Agend_Test_WP::queue_response( 200, array( 'data' => array( $this->publication( $first ) ) ) );
+		unset( $GLOBALS['wp']->query_vars['rest_route'] );
+		$html = agend_apps_records_render_survey( array( 'survey_id' => strtoupper( $first ) ) );
+		self::assertStringContainsString( '/s/' . $first . '?', $html );
+		self::assertSame( $html, agend_apps_records_render_survey( array( 'survey_id' => $first ) ) );
+
+		$GLOBALS['agend_test_home_url'] = 'https://second.example.test:8443/news';
+		$GLOBALS['wp']->query_vars['rest_route'] = '/agend-apps/v1/surfaces/survey/schema';
+		Agend_Test_WP::queue_response( 200, array( 'data' => array( $this->publication( $second ) ) ) );
+		self::assertSame( array( '', $second ), array_keys( agend_apps_survey_options() ) );
+		unset( $GLOBALS['wp']->query_vars['rest_route'] );
+		Agend_Test_WP::queue_response( 200, array( 'data' => array() ) );
+		self::assertSame( '', agend_apps_records_render_survey( array( 'survey_id' => $first ) ) );
+
+		$origins = array();
+		foreach ( Agend_Test_WP::$requests as $request ) {
+			parse_str( wp_parse_url( $request['url'], PHP_URL_QUERY ), $query );
+			$origins[] = $query['origin'];
+			if ( isset( $query['id'] ) ) {
+				self::assertSame( $first, $query['id'] );
+			}
+		}
+		self::assertSame( array( 'https://first.example.test', 'https://first.example.test', 'https://second.example.test:8443', 'https://second.example.test:8443' ), $origins );
+	}
+
+	#[Test]
+	public function should_withhold_discovery_and_placements_for_an_invalid_site_origin(): void {
+		foreach ( array( 'http://example.test', 'https://bad_host.test', 'https://user:pass@example.test', 'https://example.test:0', 'https://example.test./', 'https://example.test?profile=1' ) as $home ) {
+			$GLOBALS['agend_test_home_url'] = $home;
+			self::assertSame( '', agend_apps_survey_site_origin() );
+			self::assertTrue( is_wp_error( agend_apps_survey_page( array( 'origin' => 'https://spoof.test' ) ) ) );
+			self::assertSame( '', agend_apps_records_render_survey( array( 'survey_id' => self::ID ) ) );
+		}
+		self::assertSame( array(), Agend_Test_WP::$requests );
 	}
 
 	#[Test]

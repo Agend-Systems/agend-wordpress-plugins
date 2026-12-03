@@ -20,7 +20,7 @@ function agend_apps_records_render_survey( array $settings ): string {
 			esc_html__( 'Survey preview. Responses are collected on the published page.', 'agend-apps-core' )
 		);
 	}
-	if ( ! agend_apps_survey_valid_id( $id ) || ! in_array( $appearance, array( 'website', 'conference' ), true ) ) {
+	if ( ! is_string( $id ) || ! in_array( $appearance, array( 'website', 'conference' ), true ) ) {
 		return '';
 	}
 	$portal      = rtrim( Agend_Apps_Settings::get_portal_url(), '/' );
@@ -29,8 +29,8 @@ function agend_apps_records_render_survey( array $settings ): string {
 		return '';
 	}
 
-	$frame  = add_query_arg( 'appearance', $appearance, $portal . '/embed/surveys/' . $id );
-	$hosted = add_query_arg( 'appearance', $appearance, $portal . '/s/' . $id );
+	$frame  = add_query_arg( 'appearance', $appearance, $portal . '/embed/surveys/' . $publication['id'] );
+	$hosted = add_query_arg( 'appearance', $appearance, $portal . '/s/' . $publication['id'] );
 	return sprintf(
 		'<div class="agend-survey"><iframe src="%s" title="%s" loading="lazy" style="width:100%%;height:80vh;min-height:24rem;border:0"></iframe><p><a href="%s">%s</a></p></div>',
 		esc_url( $frame ),
