@@ -17,6 +17,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 
 // Phone links share agend_apps_records_tel_href() with the Agend Field.
 require_once __DIR__ . '/format.php';
+require_once __DIR__ . '/../app-urls.php';
 
 /**
  * Reads a ticket's first pricing-tier value for a group key.
@@ -394,6 +395,13 @@ function agend_apps_records_fragment_course_enrolment( array $item, string $slug
 	$detail_url  = trailingslashit( is_string( $host_url ) ? $host_url : '' ) . 'course/' . $slug . '/';
 	$sign_in_url = wp_login_url( $detail_url );
 
+	// A signed-in member is never sent to sign in again: in WordPress sign-in
+	// mode without the shop cart they enrol in Learn through the course link.
+	$member_url = ( is_user_logged_in() && ! agend_apps_records_shop_cart_enabled() )
+		? agend_apps_lms_member_course_link( $slug )
+		: '';
+	$enrol_url  = '' !== $member_url ? $member_url : $sign_in_url;
+
 	ob_start();
 	?>
 					<?php
@@ -417,8 +425,10 @@ function agend_apps_records_fragment_course_enrolment( array $item, string $slug
 								<span class="agend-lms-detail__price-label"><?php esc_html_e( 'Price', 'agend-apps-core' ); ?></span>
 								<span class="agend-lms-detail__price-value<?php echo ( __( 'Free', 'agend-apps-core' ) === $price ) ? ' is-free' : ''; ?>"><?php echo esc_html( $price ); ?></span>
 							</div>
-							<a class="agend-lms-detail__cta" href="<?php echo esc_url( $sign_in_url ); ?>"><?php esc_html_e( 'Enrol Now', 'agend-apps-core' ); ?></a>
-							<p class="agend-lms-detail__note"><?php esc_html_e( 'Sign in to enrol and track your progress.', 'agend-apps-core' ); ?></p>
+							<a class="agend-lms-detail__cta" href="<?php echo esc_url( $enrol_url ); ?>"><?php esc_html_e( 'Enrol Now', 'agend-apps-core' ); ?></a>
+							<?php if ( '' === $member_url ) : ?>
+								<p class="agend-lms-detail__note"><?php esc_html_e( 'Sign in to enrol and track your progress.', 'agend-apps-core' ); ?></p>
+							<?php endif; ?>
 						</div>
 						<?php
 					}

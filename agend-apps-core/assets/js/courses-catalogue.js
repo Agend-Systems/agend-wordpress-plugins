@@ -15,6 +15,7 @@
   'use strict';
 
   var DEEP_LINK_PARAM = 'agend_course';
+  var COURSE_SLUG_TOKEN = '__AGEND_COURSE_SLUG__';
 
   var DIFFICULTY_LABELS = {
     beginner: 'Beginner',
@@ -521,7 +522,7 @@
 
       // Signed-in member, not yet enrolled: let them act in place instead of
       // the anonymous sign-in wall (SPEC-CORE-20260722 US-2.4).
-      if (window.agendApps && window.agendApps.loggedIn) {
+      if (memberSignedIn()) {
         renderMemberEnrolCta(pricing, course, cfg);
       } else {
         var cta = el('button', 'agend-lms-detail__cta', 'Enrol Now');
@@ -645,6 +646,16 @@
       return;
     }
 
+    // No shop cart, and WordPress is the members' identity provider: the
+    // course link signs them in to Learn through this site and opens the
+    // course, where they enrol.
+    if (cfg.memberCourseUrl) {
+      var courseLink = el('a', 'agend-lms-detail__cta', 'Enrol Now');
+      courseLink.href = cfg.memberCourseUrl.replace(COURSE_SLUG_TOKEN, encodeURIComponent(course.slug));
+      panel.appendChild(courseLink);
+      return;
+    }
+
     // No shop cart: a configured "sign in" URL doubles as the member's
     // account/enrolment link when they are already signed in.
     var linkUrl = (cfg.enrol && cfg.enrol.signInUrl) || (window.agendApps && window.agendApps.loginUrl) || '';
@@ -681,6 +692,15 @@
   }
 
   // -- Enrolment gate -------------------------------------------------------
+
+  // Whether a WordPress user is signed in, in every member sign-in mode.
+  // `loggedIn` is true only in `credentials` mode (a stored credential
+  // session), so reading it alone sends every `wordpress` and `sso` member
+  // round the sign-in gate and back.
+  function memberSignedIn() {
+    var page = window.agendApps;
+    return !!(page && (page.signedIn === true || page.loggedIn === true));
+  }
 
   // A course enrolment grants a specific learner login-gated access, so unlike
   // an event ticket it cannot be completed anonymously: it needs a member

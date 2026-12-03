@@ -16,6 +16,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 // Every renderer asks the surface gate before it fetches or draws anything;
 // callers that load one renderer on its own (the unit tests) need it present.
 require_once __DIR__ . '/../surface-gate.php';
+require_once __DIR__ . '/../../app-urls.php';
 
 /**
  * Normalises a SELECT2 multiple value to a clean string list.
@@ -137,6 +138,10 @@ function agend_apps_records_render_courses_catalogue( array $settings ): string 
 	// setting, so it is injected here rather than in build_config().
 	$config['cartEnabled'] = agend_apps_records_shop_cart_enabled();
 	$config['cartPageUrl'] = agend_apps_records_shop_cart_page_url();
+
+	// Without the shop cart, a signed-in member in WordPress sign-in mode
+	// enrols in Learn through the course link. The script puts the slug in.
+	$config['memberCourseUrl'] = agend_apps_lms_member_course_link( '__AGEND_COURSE_SLUG__' );
 
 	$style   = agend_apps_records_courses_catalogue_inline_style( $config );
 	$columns = max( 1, (int) $config['layout']['desktop'] );
