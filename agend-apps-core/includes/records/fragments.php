@@ -17,6 +17,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 
 // Phone links share agend_apps_records_tel_href() with the Agend Field.
 require_once __DIR__ . '/format.php';
+require_once __DIR__ . '/../app-urls.php';
 
 /**
  * Reads a ticket's first pricing-tier value for a group key.
@@ -203,6 +204,10 @@ function agend_apps_records_fragment_event_sponsors( array $item ): string {
  * @return string Panel HTML.
  */
 function agend_apps_records_fragment_event_registration( array $item, string $slug, array $extra = array() ): string {
+	if ( agend_apps_records_events_is_member_only_teaser( $item ) ) {
+		return agend_apps_records_fragment_event_members_only( $item, $slug, $extra );
+	}
+
 	$sold_out = ! empty( $item['sold_out'] );
 	$ical_url = rest_url( 'agend-apps/v1/events/' . rawurlencode( $slug ) . '/ical' );
 
@@ -241,6 +246,126 @@ function agend_apps_records_fragment_event_registration( array $item, string $sl
 }
 
 /**
+ * Whether an event is the members-only teaser the gateway returns to a viewer
+ * who is not an entitled member. A teaser withholds the protected details and
+ * the gateway refuses its tickets, so there is nothing to register for.
+ *
+ * @param array $item Event detail (gateway shape).
+ * @return bool
+ */
+function agend_apps_records_events_is_member_only_teaser( array $item ): bool {
+	return isset( $item['teaser'] ) && is_array( $item['teaser'] )
+		&& isset( $item['teaser']['access'] ) && 'member_only' === $item['teaser']['access'];
+}
+
+/**
+ * Whether the viewer is signed in the way this site's member sign-in mode
+ * needs. In `credentials` mode only a stored member session reaches the
+ * gateway as a member; a WordPress login alone does not.
+ *
+ * @return bool
+ */
+function agend_apps_records_events_member_signed_in(): bool {
+	if ( class_exists( 'Agend_Apps_Settings' ) && Agend_Apps_Settings::credential_login_enabled() ) {
+		$user_id = get_current_user_id();
+		return $user_id > 0
+			&& class_exists( 'Agend_Apps_Member_Session' )
+			&& Agend_Apps_Member_Session::has_session( $user_id );
+	}
+
+	return is_user_logged_in();
+}
+
+/**
+ * Where a signed-out visitor signs in to register for a members-only event:
+ * the configured checkout sign-in page when there is one (the events script
+ * brings them back to the booking), otherwise the WordPress login with a
+ * return to the event's detail page.
+ *
+ * @param string $slug  Event slug.
+ * @param array  $extra { host?: WP_Post, host_page_id?: int } The catalogue
+ *                      (host) page, for the return URL.
+ * @return string
+ */
+function agend_apps_records_events_member_only_signin_url( string $slug, array $extra = array() ): string {
+	$checkout = agend_apps_records_events_checkout_signin_url();
+	if ( '' !== $checkout ) {
+		return add_query_arg( 'agend_event_signin', '1', $checkout );
+	}
+
+	$host_id = 0;
+	if ( isset( $extra['host'] ) && $extra['host'] instanceof WP_Post ) {
+		$host_id = (int) $extra['host']->ID;
+	} elseif ( ! empty( $extra['host_page_id'] ) ) {
+		$host_id = (int) $extra['host_page_id'];
+	}
+	$detail_url = class_exists( 'Agend_Apps_Records_Pages' )
+		? Agend_Apps_Records_Pages::detail_url( 'event', $slug, $host_id )
+		: '';
+
+	return wp_login_url( $detail_url );
+}
+
+/**
+ * Renders the Events detail registration panel for a members-only teaser: who
+ * the event is for and, for a signed-out visitor, a sign-in link. There is no
+ * Register button, because the gateway refuses the teaser's tickets.
+ *
+ * @param array  $item  Event detail (the members-only teaser).
+ * @param string $slug  Event slug.
+ * @param array  $extra Render context; see agend_apps_records_events_member_only_signin_url().
+ * @return string Panel HTML.
+ */
+function agend_apps_records_fragment_event_members_only( array $item, string $slug, array $extra = array() ): string {
+	$signed_in = agend_apps_records_events_member_signed_in();
+	$ical_url  = rest_url( 'agend-apps/v1/events/' . rawurlencode( $slug ) . '/ical' );
+
+	ob_start();
+	?>
+					<div class="agend-ev-detail__panel agend-ev-detail__panel--register">
+						<h2 class="agend-ev-detail__panel-title"><?php esc_html_e( 'Registration', 'agend-apps-core' ); ?></h2>
+						<div class="agend-ev-members-only">
+							<?php if ( $signed_in ) : ?>
+								<p class="agend-ev-members-only__text"><?php esc_html_e( 'This event is for members. We couldn’t find a current membership for your account, so registration isn’t available.', 'agend-apps-core' ); ?></p>
+							<?php else : ?>
+								<p class="agend-ev-members-only__text"><?php esc_html_e( 'This event is for members. Sign in to see the full details and register.', 'agend-apps-core' ); ?></p>
+								<a class="agend-ev-detail__cta agend-ev-members-only__cta" data-agend-event-member-signin href="<?php echo esc_url( agend_apps_records_events_member_only_signin_url( $slug, $extra ) ); ?>"><?php esc_html_e( 'Sign in to register', 'agend-apps-core' ); ?></a>
+							<?php endif; ?>
+						</div>
+						<a class="agend-ev-detail__calendar" href="<?php echo esc_url( $ical_url ); ?>"><?php esc_html_e( 'Add to Calendar', 'agend-apps-core' ); ?></a>
+					</div>
+
+	<?php
+	return (string) ob_get_clean();
+}
+
+/**
+ * The Tickets panel line naming who a restricted ticket is for, as the events
+ * script's detail panel shows it. It is the label alone, the same for every
+ * viewer: the server-rendered detail is stored as the synthetic post's
+ * content in the `posts` object cache, which a persistent object cache shares
+ * between requests, so nothing about this viewer's eligibility goes in it. The
+ * registration view says what the restriction means for the viewer.
+ *
+ * @param array $entry Ticket entry (gateway shape).
+ * @return string Note HTML, or '' for an unrestricted ticket.
+ */
+function agend_apps_records_events_ticket_audience_note( array $entry ): string {
+	if ( ! isset( $entry['audience'] ) || ! is_array( $entry['audience'] ) ) {
+		return '';
+	}
+
+	$label = isset( $entry['audience']['label'] ) && is_string( $entry['audience']['label'] )
+		? rtrim( trim( $entry['audience']['label'] ), '.' )
+		: '';
+	if ( '' === $label ) {
+		$label = __( 'Restricted ticket', 'agend-apps-core' );
+	}
+
+	return '<p class="agend-ev-audience agend-ev-audience--label"><span class="agend-ev-audience__label">' . esc_html( $label ) . '</span></p>';
+}
+
+/**
  * Renders the Events detail Tickets panel (member/non-member price rows per
  * ticket type, with the viewer's applicable price highlighted).
  *
@@ -249,6 +374,10 @@ function agend_apps_records_fragment_event_registration( array $item, string $sl
  * @return string Panel HTML, or empty string when there are no priced tickets.
  */
 function agend_apps_records_fragment_event_tickets( array $item, array $tickets ): string {
+	if ( agend_apps_records_events_is_member_only_teaser( $item ) ) {
+		return '';
+	}
+
 	$viewer_group = isset( $item['viewer_price_group'] ) ? (string) $item['viewer_price_group'] : '';
 	$is_member    = ( 'member' === $viewer_group || 'corporate' === $viewer_group );
 
@@ -279,6 +408,7 @@ function agend_apps_records_fragment_event_tickets( array $item, array $tickets 
 									<div class="agend-ev-detail__ticket">
 										<span class="agend-ev-detail__ticket-name"><?php echo esc_html( $ticket_name ); ?></span>
 										<div class="agend-ev-detail__ticket-prices"><?php echo $rows; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Rows escaped in agend_apps_records_ssr_ev_price_row(). ?></div>
+										<?php echo agend_apps_records_events_ticket_audience_note( $entry ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Escaped inside. ?>
 									</div>
 								<?php endforeach; ?>
 							</div>
@@ -394,6 +524,21 @@ function agend_apps_records_fragment_course_enrolment( array $item, string $slug
 	$detail_url  = trailingslashit( is_string( $host_url ) ? $host_url : '' ) . 'course/' . $slug . '/';
 	$sign_in_url = wp_login_url( $detail_url );
 
+	// A signed-in member is never sent to sign in again: with the shop cart
+	// they add the course to it here (the courses script makes the button
+	// work); without it, in WordPress sign-in mode, they enrol in Learn
+	// through the course link.
+	$signed_in  = is_user_logged_in();
+	$cart_on    = agend_apps_records_shop_cart_enabled();
+	$course_id  = isset( $item['id'] ) && is_scalar( $item['id'] ) ? (string) $item['id'] : '';
+	$cart_cta   = $signed_in && $cart_on && '' !== $course_id;
+	$member_url = ( $signed_in && ! $cart_on ) ? agend_apps_lms_member_course_link( $slug ) : '';
+	$enrol_url  = '' !== $member_url ? $member_url : $sign_in_url;
+
+	if ( $cart_cta && function_exists( 'wp_enqueue_script' ) ) {
+		wp_enqueue_script( 'agend-apps-records-courses-catalogue' );
+	}
+
 	ob_start();
 	?>
 					<?php
@@ -417,8 +562,14 @@ function agend_apps_records_fragment_course_enrolment( array $item, string $slug
 								<span class="agend-lms-detail__price-label"><?php esc_html_e( 'Price', 'agend-apps-core' ); ?></span>
 								<span class="agend-lms-detail__price-value<?php echo ( __( 'Free', 'agend-apps-core' ) === $price ) ? ' is-free' : ''; ?>"><?php echo esc_html( $price ); ?></span>
 							</div>
-							<a class="agend-lms-detail__cta" href="<?php echo esc_url( $sign_in_url ); ?>"><?php esc_html_e( 'Enrol Now', 'agend-apps-core' ); ?></a>
-							<p class="agend-lms-detail__note"><?php esc_html_e( 'Sign in to enrol and track your progress.', 'agend-apps-core' ); ?></p>
+							<?php if ( $cart_cta ) : ?>
+								<button type="button" class="agend-lms-detail__cta" data-agend-course-cart="<?php echo esc_attr( $course_id ); ?>"><?php esc_html_e( 'Add to Cart', 'agend-apps-core' ); ?></button>
+							<?php else : ?>
+								<a class="agend-lms-detail__cta" href="<?php echo esc_url( $enrol_url ); ?>"><?php esc_html_e( 'Enrol Now', 'agend-apps-core' ); ?></a>
+							<?php endif; ?>
+							<?php if ( ! $signed_in ) : ?>
+								<p class="agend-lms-detail__note"><?php esc_html_e( 'Sign in to enrol and track your progress.', 'agend-apps-core' ); ?></p>
+							<?php endif; ?>
 						</div>
 						<?php
 					}

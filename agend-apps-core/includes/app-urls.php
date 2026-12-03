@@ -75,6 +75,37 @@ function agend_apps_app_derive_url( string $app, string $root ): string {
 }
 
 /**
+ * The address that signs a member in to Learn through this site and opens a
+ * course, for a site that is its members' identity provider (WordPress
+ * sign-in mode).
+ *
+ * It is the platform's course link, the same kind Loop channel links use:
+ * the platform starts the SAML sign-in against this site, which answers for a
+ * member who is already signed in, and lands them on the course. In any other
+ * mode Agend holds no connection to this site, so there is no such link.
+ *
+ * @param string $course_slug The course slug, or a placeholder a script replaces.
+ * @return string '' outside WordPress sign-in mode, or when the API root or
+ *                the account slug is not set.
+ */
+function agend_apps_lms_member_course_link( string $course_slug ): string {
+	$course_slug = trim( $course_slug );
+
+	if ( '' === $course_slug || ! class_exists( 'Agend_Apps_Settings' ) || ! Agend_Apps_Settings::wordpress_idp_enabled() ) {
+		return '';
+	}
+
+	$account = Agend_Apps_Settings::get_account_slug();
+	$root    = rtrim( Agend_Apps_Settings::get_root_url(), '/' );
+
+	if ( '' === $account || '' === $root ) {
+		return '';
+	}
+
+	return $root . '/sso/' . rawurlencode( $account ) . '/lms-course/' . rawurlencode( $course_slug );
+}
+
+/**
  * The root URL of an Agend app, without a trailing slash.
  *
  * @param string $app The app: `loop` or `atlas`.

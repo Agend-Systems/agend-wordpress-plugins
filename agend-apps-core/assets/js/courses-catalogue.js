@@ -15,6 +15,7 @@
   'use strict';
 
   var DEEP_LINK_PARAM = 'agend_course';
+  var COURSE_SLUG_TOKEN = '__AGEND_COURSE_SLUG__';
 
   var DIFFICULTY_LABELS = {
     beginner: 'Beginner',
@@ -521,7 +522,7 @@
 
       // Signed-in member, not yet enrolled: let them act in place instead of
       // the anonymous sign-in wall (SPEC-CORE-20260722 US-2.4).
-      if (window.agendApps && window.agendApps.loggedIn) {
+      if (memberSignedIn()) {
         renderMemberEnrolCta(pricing, course, cfg);
       } else {
         var cta = el('button', 'agend-lms-detail__cta', 'Enrol Now');
@@ -627,21 +628,19 @@
     // Cart mode: same product line the shop's own Add to Cart widget uses.
     if (cfg.cartEnabled) {
       var addBtn = el('button', 'agend-lms-detail__cta', 'Add to Cart');
-      addBtn.addEventListener('click', function () {
-        addBtn.disabled = true;
-        addBtn.textContent = 'Adding…';
-        error.style.display = 'none';
-        cartAddItem('courses', course.id, 1).then(function () {
-          document.dispatchEvent(new CustomEvent('agend:cart:updated'));
-          addBtn.textContent = 'Added to Cart ✓';
-        }).catch(function (err) {
-          addBtn.disabled = false;
-          addBtn.textContent = 'Add to Cart';
-          showError((err && err.message) || 'Unable to add to cart. Please try again.');
-        });
-      });
+      bindCartButton(addBtn, course.id, error);
       panel.appendChild(addBtn);
       panel.appendChild(error);
+      return;
+    }
+
+    // No shop cart, and WordPress is the members' identity provider: the
+    // course link signs them in to Learn through this site and opens the
+    // course, where they enrol.
+    if (cfg.memberCourseUrl) {
+      var courseLink = el('a', 'agend-lms-detail__cta', 'Enrol Now');
+      courseLink.href = cfg.memberCourseUrl.replace(COURSE_SLUG_TOKEN, encodeURIComponent(course.slug));
+      panel.appendChild(courseLink);
       return;
     }
 
@@ -680,7 +679,52 @@
     panel.appendChild(error);
   }
 
+  // Adds the course to the shop cart when the button is pressed, showing a
+  // failure in `error` beside it.
+  function bindCartButton(button, courseId, error) {
+    button.addEventListener('click', function () {
+      button.disabled = true;
+      button.textContent = 'Adding…';
+      error.style.display = 'none';
+      cartAddItem('courses', courseId, 1).then(function () {
+        document.dispatchEvent(new CustomEvent('agend:cart:updated'));
+        button.textContent = 'Added to Cart ✓';
+      }).catch(function (err) {
+        button.disabled = false;
+        button.textContent = 'Add to Cart';
+        error.style.display = '';
+        error.textContent = (err && err.message) || 'Unable to add to cart. Please try again.';
+      });
+    });
+  }
+
+  // The server-rendered course pricing panel (course detail page and the
+  // record block field) renders Add to Cart for a signed-in member when the
+  // shop cart is on; this makes those buttons work.
+  function hydrateServerCartButtons() {
+    var buttons = document.querySelectorAll('[data-agend-course-cart]');
+    Array.prototype.forEach.call(buttons, function (button) {
+      if (button.getAttribute('data-agend-course-cart-ready')) {
+        return;
+      }
+      button.setAttribute('data-agend-course-cart-ready', '1');
+      var error = el('p', 'agend-lms-detail__note is-error');
+      error.style.display = 'none';
+      button.parentNode.insertBefore(error, button.nextSibling);
+      bindCartButton(button, button.getAttribute('data-agend-course-cart'), error);
+    });
+  }
+
   // -- Enrolment gate -------------------------------------------------------
+
+  // Whether a WordPress user is signed in, in every member sign-in mode.
+  // `loggedIn` is true only in `credentials` mode (a stored credential
+  // session), so reading it alone sends every `wordpress` and `sso` member
+  // round the sign-in gate and back.
+  function memberSignedIn() {
+    var page = window.agendApps;
+    return !!(page && (page.signedIn === true || page.loggedIn === true));
+  }
 
   // A course enrolment grants a specific learner login-gated access, so unlike
   // an event ticket it cannot be completed anonymously: it needs a member
@@ -1193,6 +1237,7 @@
   }
 
   function initAll() {
+    hydrateServerCartButtons();
     var nodes = document.querySelectorAll('.agend-courses-catalogue[data-agend-courses-config]');
     Array.prototype.forEach.call(nodes, function (root, index) {
       initWidget(root, index === 0);

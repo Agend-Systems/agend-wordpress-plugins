@@ -82,6 +82,12 @@ jobs:
       - run: node --test agend-apps-core/tests/js/directory-bridge.test.mjs
       # The jobs board's Region added to a typed place before the geocode lookup.
       - run: node --test agend-apps-core/tests/js/jobs-place-query.test.mjs
+      # The Courses detail enrol button for a member signed in to WordPress.
+      - run: node --test agend-apps-core/tests/js/courses-enrol-cta.test.mjs
+      # The Events detail for a members-only event a viewer is not entitled to.
+      - run: node --test agend-apps-core/tests/js/events-member-only.test.mjs
+      # The Events registration view for a ticket restricted to a group.
+      - run: node --test agend-apps-core/tests/js/events-ticket-audience.test.mjs
       # The Agend Access panels' logic (the block panel's and the page panel's)
       # and the once-per-session loader, all free of WordPress imports so they
       # run here.

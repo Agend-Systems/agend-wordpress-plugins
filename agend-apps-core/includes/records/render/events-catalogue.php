@@ -16,6 +16,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 // Every renderer asks the surface gate before it fetches or draws anything;
 // callers that load one renderer on its own (the unit tests) need it present.
 require_once __DIR__ . '/../surface-gate.php';
+require_once __DIR__ . '/../events-detail-settings.php';
 
 /**
  * Normalises a SELECT2 multiple value to a clean string list.
@@ -44,6 +45,7 @@ function agend_apps_records_events_catalogue_build_config( array $s ): array {
 	);
 
 	return array(
+		'aboutHeading'   => agend_apps_records_events_about_heading( $s ),
 		'heading'        => array(
 			'show'       => 'yes' === ( $s['show_heading'] ?? 'yes' ),
 			'title'      => (string) ( $s['heading_text'] ?? '' ),
@@ -184,6 +186,7 @@ function agend_apps_records_render_events_catalogue( array $settings ): string {
 	$config['cartEnabled'] = agend_apps_records_shop_cart_enabled();
 	$config['cartPageUrl'] = agend_apps_records_shop_cart_page_url();
 	$config['checkoutSignInUrl'] = agend_apps_records_events_sign_in_url();
+	$config['loginUrl']          = wp_login_url();
 
 	$style   = agend_apps_records_events_catalogue_inline_style( $config );
 	$columns = max( 1, (int) $config['layout']['desktop'] );

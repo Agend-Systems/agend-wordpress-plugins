@@ -301,6 +301,11 @@
   color: var(--agend-ev-heading);
 }
 
+.agend-ev-pill--members {
+  background: var(--agend-ev-heading);
+  color: #fff;
+}
+
 .agend-ev-card__title {
   color: var(--agend-ev-heading);
   font-size: 1.1rem;
@@ -424,6 +429,11 @@
 .agend-ev-detail__hero .agend-ev-pill--type {
   background: rgba(255, 255, 255, 0.2);
   color: #fff;
+}
+
+.agend-ev-detail__hero .agend-ev-pill--members {
+  background: #fff;
+  color: var(--agend-ev-heading);
 }
 
 .agend-ev-detail__layout {
@@ -599,6 +609,35 @@
   cursor: not-allowed;
 }
 
+/* Members-only teaser: who the event is for, in place of the Register button
+   and the ticket list the gateway withholds. */
+.agend-ev-members-only__text {
+  margin: 0 0 0.75rem;
+  font-size: 0.92rem;
+  line-height: 1.45;
+}
+
+.agend-events-catalogue a.agend-ev-members-only__cta,
+.agend-events-catalogue a.agend-ev-members-only__cta:hover,
+.agend-events-catalogue a.agend-ev-members-only__cta:focus {
+  box-sizing: border-box;
+  color: var(--agend-ev-button-text);
+  text-align: center;
+  text-decoration: none;
+}
+
+.agend-ev-reg .agend-ev-members-only {
+  margin-top: 1.25rem;
+  padding: 1.1rem;
+  border: 1px solid #eceef4;
+  border-radius: var(--agend-ev-card-radius);
+  max-width: 32rem;
+}
+
+.agend-ev-reg .agend-ev-members-only__text {
+  color: var(--agend-ev-heading);
+}
+
 .agend-ev-detail__note {
   font-size: 0.82rem;
   opacity: 0.85;
@@ -681,6 +720,53 @@
 .agend-ev-reg__ticket-cap {
   font-size: 0.8rem;
   opacity: 0.65;
+}
+
+/* Audience-restricted tickets: who the ticket is for, and for a ticket the
+   viewer cannot buy, no quantity control and the ticket's own description. */
+.agend-ev-audience {
+  margin: 0.2rem 0 0;
+  font-size: 0.82rem;
+  line-height: 1.4;
+  opacity: 0.85;
+}
+
+.agend-ev-audience__label {
+  font-weight: 600;
+}
+
+.agend-ev-audience--locked,
+.agend-ev-audience--signin {
+  opacity: 1;
+  color: var(--agend-ev-heading);
+}
+
+.agend-ev-reg__ticket--locked .agend-ev-reg__ticket-name,
+.agend-ev-reg__ticket--locked .agend-ev-reg__ticket-price {
+  opacity: 0.7;
+}
+
+.agend-ev-reg__ticket-desc {
+  margin-top: 0.35rem;
+  font-size: 0.85rem;
+  line-height: 1.45;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+
+.agend-ev-reg__ticket-desc a {
+  text-decoration: underline;
+}
+
+.agend-ev-audience-signin {
+  margin-top: 1rem;
+  max-width: 32rem;
+}
+
+.agend-ev-reg__none-available {
+  margin: 0 0 0.75rem;
+  font-weight: 600;
+  color: var(--agend-ev-heading);
 }
 
 .agend-ev-reg__stepper {

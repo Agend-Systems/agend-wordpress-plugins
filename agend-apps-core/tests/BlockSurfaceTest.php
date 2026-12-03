@@ -43,6 +43,8 @@ final class BlockSurfaceTest extends TestCase {
 		$attributes = agend_apps_records_block_attributes( agend_apps_records_surface_schema( 'events-catalogue' ) );
 
 		self::assertSame( array( 'type' => 'boolean', 'default' => true ), $attributes['show_heading'] );
+		self::assertSame( array( 'type' => 'boolean', 'default' => true ), $attributes['show_about_heading'] );
+		self::assertSame( array( 'type' => 'string', 'default' => 'About This Event' ), $attributes['about_heading_text'] );
 		self::assertSame( array( 'type' => 'boolean', 'default' => false ), $attributes['multi_category_filter'], 'a literal "no" default is an off toggle' );
 		self::assertSame( array( 'type' => 'string', 'default' => '3' ), $attributes['columns_desktop'] );
 		self::assertSame( array( 'type' => 'number', 'default' => 9 ), $attributes['per_page'] );
@@ -50,6 +52,42 @@ final class BlockSurfaceTest extends TestCase {
 		self::assertSame( array(), $attributes['exclude_categories']['default'] );
 		self::assertArrayNotHasKey( 'exclusions_note', $attributes, 'notes store no value' );
 		self::assertArrayNotHasKey( 'heading_search', $attributes, 'headings store no value' );
+	}
+
+	#[Test]
+	public function should_pass_the_about_heading_settings_to_the_client_for_both_editors(): void {
+		foreach ( array(
+			array( array(), array(), array( 'show' => true, 'title' => 'About This Event' ) ),
+			array( array( 'show_about_heading' => false ), array( 'show_about_heading' => '' ), array( 'show' => false, 'title' => 'About This Event' ) ),
+			array( array( 'about_heading_text' => 'Programme <Overview>' ), array( 'about_heading_text' => 'Programme <Overview>' ), array( 'show' => true, 'title' => 'Programme <Overview>' ) ),
+			array( array( 'about_heading_text' => '' ), array( 'about_heading_text' => '' ), array( 'show' => true, 'title' => 'About This Event' ) ),
+			array( array( 'about_heading_text' => " \t\n " ), array( 'about_heading_text' => " \t\n " ), array( 'show' => true, 'title' => 'About This Event' ) ),
+		) as list( $attributes, $elementor_settings, $expected ) ) {
+			foreach ( array( agend_apps_records_render_block( 'events-catalogue', $attributes ), agend_apps_records_render_events_catalogue( $elementor_settings ) ) as $html ) {
+				self::assertSame( 1, preg_match( '/data-agend-events-config="([^"]*)"/', $html, $match ) );
+				$config = json_decode( html_entity_decode( $match[1], ENT_QUOTES ), true );
+				self::assertSame( $expected, $config['aboutHeading'] );
+			}
+		}
+	}
+
+	#[Test]
+	public function should_make_the_about_heading_text_conditional_in_the_shared_editor_schema(): void {
+		require_once AGEND_TESTS_ROOT . '/agend-elementor/includes/class-agend-elementor-schema-controls.php';
+		$schema = agend_apps_records_surface_schema( 'events-catalogue' );
+		$fields = array();
+		foreach ( $schema['sections'] as $section ) {
+			foreach ( $section['fields'] as $field ) {
+				$fields[ $field['name'] ] = $field;
+			}
+		}
+		self::assertSame( array( 'show_about_heading' => 'yes' ), $fields['about_heading_text']['condition'] );
+		$toggle = \Agend_Elementor_Schema_Controls::control_args( $fields['show_about_heading'] );
+		$text = \Agend_Elementor_Schema_Controls::control_args( $fields['about_heading_text'] );
+		self::assertSame( 'yes', $toggle['default'] );
+		self::assertSame( \Elementor\Controls_Manager::SWITCHER, $toggle['type'] );
+		self::assertSame( 'About This Event', $text['default'] );
+		self::assertSame( array( 'show_about_heading' => 'yes' ), $text['condition'] );
 	}
 
 	#[Test]

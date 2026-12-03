@@ -597,13 +597,37 @@
   }
 
   // Reduce (possibly HTML) rich text to plain text for card excerpts.
+  // Parsed in a DOMParser document, which has no browsing context: its scripts
+  // never run and its images never load, so an onerror handler in API text
+  // cannot fire. innerHTML on an element of this document would run it.
   function stripHtml(html) {
     if (!html) {
       return '';
     }
-    var tmp = document.createElement('div');
-    tmp.innerHTML = html;
-    return (tmp.textContent || tmp.innerText || '').replace(/\s+/g, ' ').trim();
+    var text;
+    try {
+      text = new window.DOMParser().parseFromString(String(html), 'text/html').body.textContent;
+    } catch (error) {
+      text = dropTags(String(html));
+    }
+    return (text || '').replace(/\s+/g, ' ').trim();
+  }
+
+  // Replaces each `<...>` with a space in one pass. A `<` with no `>` after it
+  // stays as text, and so does everything after it, since no tag can close.
+  function dropTags(html) {
+    var out = '';
+    var from = 0;
+    while (from < html.length) {
+      var open = html.indexOf('<', from);
+      var close = open === -1 ? -1 : html.indexOf('>', open);
+      if (close === -1) {
+        return out + html.slice(from);
+      }
+      out += html.slice(from, open) + ' ';
+      from = close + 1;
+    }
+    return out;
   }
 
   // Render semi-trusted CMS rich text (event descriptions authored by
@@ -874,6 +898,9 @@
       if (tl) {
         pills.appendChild(el('span', 'agend-ev-pill agend-ev-pill--type', tl));
       }
+      if (event.member_only) {
+        pills.appendChild(el('span', 'agend-ev-pill agend-ev-pill--members', 'Members only'));
+      }
       body.appendChild(pills);
     }
 
@@ -981,6 +1008,12 @@
     return container;
   }
 
+  function calendarLink(event) {
+    var calendar = el('a', 'agend-ev-detail__calendar', 'Add to Calendar');
+    calendar.href = restBase().replace(/\/$/, '') + '/events/' + encodeURIComponent(event.slug) + '/ical';
+    return calendar;
+  }
+
   function renderDetail(event, cfg, onBack, onRegister) {
     var wrap = el('div', 'agend-ev-detail');
 
@@ -1002,6 +1035,9 @@
     if (tl) {
       heroPills.appendChild(el('span', 'agend-ev-pill agend-ev-pill--type', tl));
     }
+    if (event.member_only) {
+      heroPills.appendChild(el('span', 'agend-ev-pill agend-ev-pill--members', 'Members only'));
+    }
     heroInner.appendChild(heroPills);
     heroInner.appendChild(el('h2', 'agend-ev-detail__title', event.name || ''));
     heroInner.appendChild(el('div', 'agend-ev-detail__meta', [dateRange(event.start_date, event.end_date, event.timezone), event.venue_name || (event.venue_type === 'virtual' ? 'Online' : 'TBA')].filter(Boolean).join(' · ')));
@@ -1013,7 +1049,11 @@
 
     if (event.description) {
       var about = el('section', 'agend-ev-detail__section');
-      about.appendChild(el('h3', 'agend-ev-detail__section-title', 'About This Event'));
+      var aboutHeading = cfg.aboutHeading || {};
+      if (aboutHeading.show !== false) {
+        var aboutTitle = typeof aboutHeading.title === 'string' ? aboutHeading.title.trim() : '';
+        about.appendChild(el('h3', 'agend-ev-detail__section-title', aboutTitle || 'About This Event'));
+      }
       var para = el('div', 'agend-ev-detail__body-text');
       setSafeHtml(para, event.description);
       about.appendChild(para);
@@ -1090,69 +1130,81 @@
     var reg = el('div', 'agend-ev-detail__panel agend-ev-detail__panel--register');
     reg.appendChild(el('h3', 'agend-ev-detail__panel-title', 'Registration'));
 
-    // Signed-in member already registered: show the state and offer additional
-    // seats instead of the default CTA (SPEC-CORE-20260722 US-2.3).
-    var isRegistered = !!event.my_registration;
-    if (isRegistered) {
-      reg.appendChild(el('div', 'agend-ev-detail__registered', '✓ You’re registered for this event'));
-    }
-
-    var ctaLabel = event.sold_out
-      ? 'Sold Out'
-      : (isRegistered ? 'Register Another Attendee' : 'Register Now');
-    var registerBtn = el('button', 'agend-ev-detail__cta', ctaLabel);
-    if (event.sold_out) {
-      registerBtn.disabled = true;
-    }
-    registerBtn.setAttribute('data-agend-event-slug', event.slug);
-    registerBtn.addEventListener('click', function () {
-      if (!event.sold_out && typeof onRegister === 'function') {
-        onRegister(event);
-      }
-    });
-    reg.appendChild(registerBtn);
-    var calendar = el('a', 'agend-ev-detail__calendar', 'Add to Calendar');
-    calendar.href = restBase().replace(/\/$/, '') + '/events/' + encodeURIComponent(event.slug) + '/ical';
-    reg.appendChild(calendar);
-    var group = viewerGroup(event);
-    if (group === 'member' || group === 'corporate') {
-      reg.appendChild(el('p', 'agend-ev-detail__note', 'Your member or organisation rate is shown where available. Final pricing is confirmed at checkout.'));
+    // A members-only teaser has nothing to register for: the gateway withholds
+    // its tickets, so the panel says who the event is for instead.
+    if (isMemberOnlyTeaser(event)) {
+      reg.appendChild(renderMemberOnlyNotice(event, cfg));
+      reg.appendChild(calendarLink(event));
+      side.appendChild(reg);
     } else {
-      reg.appendChild(el('p', 'agend-ev-detail__note', 'The non-member rate is shown where available. Final pricing is confirmed at checkout.'));
-    }
-    side.appendChild(reg);
+      // Signed-in member already registered: show the state and offer additional
+      // seats instead of the default CTA (SPEC-CORE-20260722 US-2.3).
+      var isRegistered = !!event.my_registration;
+      if (isRegistered) {
+        reg.appendChild(el('div', 'agend-ev-detail__registered', '✓ You’re registered for this event'));
+      }
 
-    // Tickets panel: all ticket types with the viewer's applicable price
-    // highlighted (SPEC-CORE-20260722 US-2.3). Fetched async; removed if the
-    // event has no purchasable tickets or the fetch fails.
-    var ticketsPanel = el('div', 'agend-ev-detail__panel agend-ev-detail__panel--tickets');
-    ticketsPanel.appendChild(el('h3', 'agend-ev-detail__panel-title', 'Tickets'));
-    var ticketsBody = el('div', 'agend-ev-detail__tickets');
-    ticketsBody.appendChild(el('div', 'agend-ev-status', 'Loading tickets…'));
-    ticketsPanel.appendChild(ticketsBody);
-    side.appendChild(ticketsPanel);
+      var ctaLabel = event.sold_out
+        ? 'Sold Out'
+        : (isRegistered ? 'Register Another Attendee' : 'Register Now');
+      var registerBtn = el('button', 'agend-ev-detail__cta', ctaLabel);
+      if (event.sold_out) {
+        registerBtn.disabled = true;
+      }
+      registerBtn.setAttribute('data-agend-event-slug', event.slug);
+      registerBtn.addEventListener('click', function () {
+        if (!event.sold_out && typeof onRegister === 'function') {
+          onRegister(event);
+        }
+      });
+      reg.appendChild(registerBtn);
+      reg.appendChild(calendarLink(event));
+      var group = viewerGroup(event);
+      if (group === 'member' || group === 'corporate') {
+        reg.appendChild(el('p', 'agend-ev-detail__note', 'Your member or organisation rate is shown where available. Final pricing is confirmed at checkout.'));
+      } else {
+        reg.appendChild(el('p', 'agend-ev-detail__note', 'The non-member rate is shown where available. Final pricing is confirmed at checkout.'));
+      }
+      side.appendChild(reg);
 
-    apiGet('/events/' + encodeURIComponent(event.slug) + '/tickets', {}).then(function (body) {
-      var items = unwrapList(body).items;
-      if (!items.length) {
+      // Tickets panel: all ticket types with the viewer's applicable price
+      // highlighted (SPEC-CORE-20260722 US-2.3). Fetched async; removed if the
+      // event has no purchasable tickets or the fetch fails.
+      var ticketsPanel = el('div', 'agend-ev-detail__panel agend-ev-detail__panel--tickets');
+      ticketsPanel.appendChild(el('h3', 'agend-ev-detail__panel-title', 'Tickets'));
+      var ticketsBody = el('div', 'agend-ev-detail__tickets');
+      ticketsBody.appendChild(el('div', 'agend-ev-status', 'Loading tickets…'));
+      ticketsPanel.appendChild(ticketsBody);
+      side.appendChild(ticketsPanel);
+
+      apiGet('/events/' + encodeURIComponent(event.slug) + '/tickets', {}).then(function (body) {
+        var items = unwrapList(body).items;
+        if (!items.length) {
+          if (ticketsPanel.parentNode) {
+            ticketsPanel.parentNode.removeChild(ticketsPanel);
+          }
+          return;
+        }
+        ticketsBody.innerHTML = '';
+        items.forEach(function (entry) {
+          var ticket = entry.ticket || entry;
+          var block = el('div', 'agend-ev-detail__ticket');
+          block.appendChild(el('span', 'agend-ev-detail__ticket-name', ticket.name || 'Ticket'));
+          block.appendChild(ticketPriceRows(entry, group));
+          // The same for every viewer, as the server-rendered panel must be
+          // (its HTML can sit in a shared object cache); the registration view
+          // says what the restriction means for this viewer.
+          if (ticketAudience(entry)) {
+            block.appendChild(audienceNote(entry, 'label'));
+          }
+          ticketsBody.appendChild(block);
+        });
+      }).catch(function () {
         if (ticketsPanel.parentNode) {
           ticketsPanel.parentNode.removeChild(ticketsPanel);
         }
-        return;
-      }
-      ticketsBody.innerHTML = '';
-      items.forEach(function (entry) {
-        var ticket = entry.ticket || entry;
-        var block = el('div', 'agend-ev-detail__ticket');
-        block.appendChild(el('span', 'agend-ev-detail__ticket-name', ticket.name || 'Ticket'));
-        block.appendChild(ticketPriceRows(entry, group));
-        ticketsBody.appendChild(block);
       });
-    }).catch(function () {
-      if (ticketsPanel.parentNode) {
-        ticketsPanel.parentNode.removeChild(ticketsPanel);
-      }
-    });
+    }
 
     var facts = el('div', 'agend-ev-detail__panel');
     facts.appendChild(el('h3', 'agend-ev-detail__panel-title', 'Details'));
@@ -1640,7 +1692,7 @@
     return null;
   }
 
-  function eventCheckoutSignIn(cfg, slug, lines) {
+  function checkoutSignInDestination(cfg) {
     if (!cfg.checkoutSignInUrl) return null;
     var destination;
     try {
@@ -1650,11 +1702,18 @@
     }
     if (destination.origin !== window.location.origin || destination.username || destination.password) return null;
     destination.searchParams.set('agend_event_signin', '1');
-    var link = el('a', 'agend-ev-reg__signin', 'Sign in for member pricing');
-    link.href = destination.href;
+    return destination;
+  }
+
+  // Sends the visitor to the checkout sign-in page, remembering this event
+  // (and any ticket quantities already chosen) so they come back to book it.
+  function signInAndResume(link, slug, lines) {
     link.addEventListener('click', function (event) {
       var target = new URL(window.location.href);
       target.searchParams.set('agend_resume_booking', slug);
+      // A WordPress login destination returns through redirect_to, so point it
+      // back at this event with the resume flag.
+      var destination = new URL(link.href, window.location.href);
       if (destination.searchParams.has('redirect_to')) {
         destination.searchParams.set('redirect_to', target.href);
         link.href = destination.href;
@@ -1675,7 +1734,237 @@
       event.preventDefault();
       window.location.assign(link.href);
     });
+  }
+
+  function eventCheckoutSignIn(cfg, slug, lines) {
+    var destination = checkoutSignInDestination(cfg);
+    if (!destination) return null;
+    var link = el('a', 'agend-ev-reg__signin', 'Sign in for member pricing');
+    link.href = destination.href;
+    signInAndResume(link, slug, lines);
     return link;
+  }
+
+  // -- Members-only events --------------------------------------------------
+
+  // A members-only event reaches a viewer who is not an entitled member as a
+  // teaser: its protected details are withheld and the gateway refuses its
+  // tickets, so there is nothing to register for.
+  function isMemberOnlyTeaser(event) {
+    return !!(event && event.teaser && event.teaser.access === 'member_only');
+  }
+
+  // Whether the viewer is signed in the way this site's member sign-in mode
+  // needs. In `credentials` mode only a stored member session reaches the
+  // gateway as a member; a WordPress login alone does not.
+  function memberSignedIn() {
+    var page = window.agendApps || {};
+    if (page.memberAuthMode === 'credentials') {
+      return page.loggedIn === true;
+    }
+    return page.signedIn === true || page.loggedIn === true;
+  }
+
+  // From the registration view, `lines` carries the chosen quantities, and the
+  // visitor comes back to the registration view with them, through the
+  // WordPress login as well as the checkout sign-in page.
+  function memberOnlySignInLink(cfg, slug, lines) {
+    var link = el('a', 'agend-ev-detail__cta agend-ev-members-only__cta', 'Sign in to register');
+    var destination = checkoutSignInDestination(cfg);
+    if (destination) {
+      link.href = destination.href;
+      signInAndResume(link, slug, lines || {});
+      return link;
+    }
+    var login;
+    try {
+      login = new URL(cfg.loginUrl || '/wp-login.php', window.location.href);
+      var back = new URL(window.location.href);
+      if (lines) {
+        back.searchParams.set('agend_resume_booking', slug);
+      }
+      login.searchParams.set('redirect_to', back.href);
+    } catch (error) {
+      return link;
+    }
+    link.href = login.href;
+    if (lines) {
+      signInAndResume(link, slug, lines);
+    }
+    return link;
+  }
+
+  function renderMemberOnlyNotice(event, cfg) {
+    var notice = el('div', 'agend-ev-members-only');
+    if (memberSignedIn()) {
+      notice.appendChild(el('p', 'agend-ev-members-only__text', 'This event is for members. We couldn’t find a current membership for your account, so registration isn’t available.'));
+      return notice;
+    }
+    notice.appendChild(el('p', 'agend-ev-members-only__text', 'This event is for members. Sign in to see the full details and register.'));
+    notice.appendChild(memberOnlySignInLink(cfg, event.slug));
+    return notice;
+  }
+
+  // -- Audience-restricted tickets ------------------------------------------
+
+  // A ticket restricted to a group carries `audience: { label, eligible }`.
+  // `eligible` is true or false only when the gateway knew who was asking; null,
+  // or a gateway that does not send it yet, means unknown. Unknown is never
+  // read as eligible or as not eligible.
+  function ticketAudience(entry) {
+    var audience = entry && entry.audience;
+    if (!audience || typeof audience !== 'object') {
+      return null;
+    }
+    return {
+      label: typeof audience.label === 'string' ? audience.label.trim().replace(/\.+$/, '') : '',
+      eligible: audience.eligible === true ? true : (audience.eligible === false ? false : null),
+    };
+  }
+
+  // open: unrestricted. eligible: the viewer is in the audience. locked: the
+  // viewer is known not to be. signin: unknown and signed out, which the gateway
+  // always refuses. unknown: signed in, but the gateway did not say.
+  function ticketAccess(entry) {
+    var audience = ticketAudience(entry);
+    if (!audience) {
+      return 'open';
+    }
+    if (audience.eligible === true) {
+      return 'eligible';
+    }
+    if (audience.eligible === false) {
+      return 'locked';
+    }
+    return memberSignedIn() ? 'unknown' : 'signin';
+  }
+
+  function ticketBuyable(access) {
+    return access !== 'locked' && access !== 'signin';
+  }
+
+  var AUDIENCE_REASONS = {
+    locked: 'You are not eligible for this ticket yet.',
+    signin: 'Sign in with an eligible account to buy this ticket.',
+  };
+
+  function audienceNote(entry, access) {
+    var audience = ticketAudience(entry);
+    var note = el('p', 'agend-ev-audience agend-ev-audience--' + access);
+    note.appendChild(el('span', 'agend-ev-audience__label', audience.label || 'Restricted ticket'));
+    if (AUDIENCE_REASONS[access]) {
+      note.appendChild(document.createTextNode('. ' + AUDIENCE_REASONS[access]));
+    }
+    return note;
+  }
+
+  // The ticket's own description, where the organisation explains how to
+  // become eligible. Rich text goes through the same DOMPurify pass as event
+  // descriptions (and becomes plain text without it); plain text is set as
+  // text. Either way its bare web addresses are then linked.
+  function ticketDescriptionText(entry) {
+    var ticket = entry && entry.ticket;
+    return ticket && typeof ticket.description === 'string' ? ticket.description.trim() : '';
+  }
+
+  function ticketDescription(entry) {
+    var text = ticketDescriptionText(entry);
+    if (!text) {
+      return null;
+    }
+    var node = el('div', 'agend-ev-reg__ticket-desc');
+    if (/<[a-z][^>]*>/i.test(text)) {
+      setSafeHtml(node, text);
+    } else {
+      node.textContent = text;
+    }
+    linkWebAddresses(node);
+    return node;
+  }
+
+  // Drops sentence punctuation from the end of a matched address in one
+  // backwards pass. A closing `)` or `]` stays when it balances an opening one
+  // inside the address, as in `.../Test_(medicine)`.
+  function trimWebAddress(raw) {
+    var unmatched = { ')': 0, ']': 0 };
+    for (var i = 0; i < raw.length; i += 1) {
+      var ch = raw.charAt(i);
+      if (ch === '(') unmatched[')'] -= 1;
+      else if (ch === '[') unmatched[']'] -= 1;
+      else if (ch === ')' || ch === ']') unmatched[ch] += 1;
+    }
+    var end = raw.length;
+    while (end > 0) {
+      var last = raw.charAt(end - 1);
+      if ('.,;:!?'.indexOf(last) !== -1) {
+        end -= 1;
+      } else if ((last === ')' || last === ']') && unmatched[last] > 0) {
+        unmatched[last] -= 1;
+        end -= 1;
+      } else {
+        break;
+      }
+    }
+    return raw.slice(0, end);
+  }
+
+  // Wraps each bare http(s) address in a text node in a link, leaving text
+  // already inside a link alone. Builds nodes, never markup.
+  function linkWebAddresses(root) {
+    var walker = document.createTreeWalker(root, window.NodeFilter.SHOW_TEXT, null);
+    var textNodes = [];
+    while (walker.nextNode()) {
+      if (!(walker.currentNode.parentNode && walker.currentNode.parentNode.closest && walker.currentNode.parentNode.closest('a'))) {
+        textNodes.push(walker.currentNode);
+      }
+    }
+    textNodes.forEach(function (textNode) {
+      var text = textNode.nodeValue;
+      var pattern = /https?:\/\/[^\s<>"']+/g;
+      var parts = document.createDocumentFragment();
+      var last = 0;
+      var match;
+      while ((match = pattern.exec(text)) !== null) {
+        var url = trimWebAddress(match[0]);
+        parts.appendChild(document.createTextNode(text.slice(last, match.index)));
+        var link = el('a', 'agend-ev-reg__ticket-link', url);
+        link.href = url;
+        link.target = '_blank';
+        link.rel = 'noopener noreferrer';
+        parts.appendChild(link);
+        last = match.index + url.length;
+        pattern.lastIndex = last;
+      }
+      if (last === 0) {
+        return;
+      }
+      parts.appendChild(document.createTextNode(text.slice(last)));
+      textNode.parentNode.replaceChild(parts, textNode);
+    });
+  }
+
+  // The gateway's error from a proxied response: the WordPress proxy wraps it
+  // as data.body.error, the gateway itself as error.
+  // The cart refuses with details.reason `audience_restricted`; registration
+  // refuses with the code AUDIENCE_RESTRICTED.
+  function isAudienceRefusal(error) {
+    return !!error && ((error.details && error.details.reason === 'audience_restricted') || error.code === 'AUDIENCE_RESTRICTED');
+  }
+
+  function audienceRefusalMessage(entry) {
+    var ticket = (entry && entry.ticket) || {};
+    var audience = ticketAudience(entry);
+    var name = ticket.name || 'this ticket';
+    var forWhom = audience && audience.label ? ' (' + audience.label + ')' : '';
+    var message = memberSignedIn()
+      ? 'Your account is not eligible for ' + name + ' yet' + forWhom + '.'
+      : name + ' is only for eligible accounts' + forWhom + '. Sign in with an eligible account to buy it.';
+    if (audience && ticketDescriptionText(entry)) {
+      // Every restricted ticket shows its description, so this points at
+      // something on screen.
+      message += ' The ticket description explains how to become eligible.';
+    }
+    return message;
   }
 
   // Registration screen (US-EVT.9): ticket quantity selection, per-seat
@@ -1690,6 +1979,11 @@
 
     wrap.appendChild(el('h2', 'agend-ev-reg__title', 'Register: ' + (event.name || '')));
     wrap.appendChild(el('div', 'agend-ev-reg__meta', dateRange(event.start_date, event.end_date, event.timezone)));
+
+    if (isMemberOnlyTeaser(event)) {
+      wrap.appendChild(renderMemberOnlyNotice(event, cfg));
+      return wrap;
+    }
 
     var status = el('div', 'agend-ev-status', 'Loading tickets…');
     wrap.appendChild(status);
@@ -1924,17 +2218,16 @@
       } else if (signIn) {
         form.insertBefore(signIn, ticketsSection);
       }
+      var buyableCount = 0;
+      var needsSignIn = false;
+      var anyDescription = false;
       items.forEach(function (entry) {
         var ticket = entry.ticket || entry;
         var price = ticketTierPrice(entry, group);
         var unlimited = entry.isUnlimited === true ||
           (typeof entry.capacityRemaining === 'number' && entry.capacityRemaining >= UNLIMITED_CAPACITY_SENTINEL);
         var cap = unlimited ? null : entry.capacityRemaining;
-        var max = typeof cap === 'number' && cap >= 0 ? Math.min(cap, MAX_SEATS_PER_BOOKING) : MAX_SEATS_PER_BOOKING;
-        var savedQty = resume && resume.quantities && resume.quantities[ticket.id];
-        var qty = Number.isInteger(savedQty) && savedQty > 0 ? Math.min(savedQty, max) : 0;
-        var line = { entry: { ticket: ticket, pricingTiers: entry.pricingTiers }, qty: qty, price: price, attendeeRows: [] };
-        lines[ticket.id] = line;
+        var access = ticketAccess(entry);
 
         var row = el('div', 'agend-ev-reg__ticket');
         var info = el('div', 'agend-ev-reg__ticket-info');
@@ -1943,7 +2236,29 @@
         if (typeof cap === 'number') {
           info.appendChild(el('span', 'agend-ev-reg__ticket-cap', cap + ' remaining'));
         }
+        var description = access !== 'open' ? ticketDescription(entry) : null;
+        if (access !== 'open') {
+          info.appendChild(audienceNote(entry, access));
+        }
+        if (description) {
+          info.appendChild(description);
+        }
         row.appendChild(info);
+
+        if (!ticketBuyable(access)) {
+          row.className += ' agend-ev-reg__ticket--locked';
+          anyDescription = anyDescription || !!description;
+          needsSignIn = needsSignIn || access === 'signin';
+          ticketsSection.appendChild(row);
+          return;
+        }
+        buyableCount += 1;
+
+        var max = typeof cap === 'number' && cap >= 0 ? Math.min(cap, MAX_SEATS_PER_BOOKING) : MAX_SEATS_PER_BOOKING;
+        var savedQty = resume && resume.quantities && resume.quantities[ticket.id];
+        var qty = Number.isInteger(savedQty) && savedQty > 0 ? Math.min(savedQty, max) : 0;
+        var line = { entry: { ticket: ticket, pricingTiers: entry.pricingTiers, audience: entry.audience }, qty: qty, price: price, attendeeRows: [] };
+        lines[ticket.id] = line;
 
         var stepper = el('div', 'agend-ev-reg__stepper');
         var minus = el('button', 'agend-ev-reg__step', '−');
@@ -1975,6 +2290,21 @@
         ticketsSection.appendChild(attendees);
         if (line.qty) buildAttendeeRows(line, attendees);
       });
+      if (needsSignIn) {
+        var audienceSignIn = el('div', 'agend-ev-audience-signin');
+        audienceSignIn.appendChild(memberOnlySignInLink(cfg, event.slug, lines));
+        ticketsSection.appendChild(audienceSignIn);
+      }
+      if (!buyableCount) {
+        form.insertBefore(el('p', 'agend-ev-reg__none-available', needsSignIn
+          ? 'These tickets are only for eligible accounts. Sign in to buy one.'
+          : 'You are not eligible for any ticket for this event yet.' + (anyDescription ? ' Each ticket’s description explains how to become eligible.' : '')), ticketsSection);
+        [rateNote, signIn, buyerSection, summary, submit].forEach(function (node) {
+          if (node && node.parentNode) {
+            node.parentNode.removeChild(node);
+          }
+        });
+      }
       if (resume) {
         sessionStorage.removeItem('agend_event_checkout_selection');
         var current = new URL(window.location.href);
@@ -2035,6 +2365,9 @@
           addChain = addChain.then(function () {
             return cartAddItem('event_tickets', id, line.qty, cartAttendeesForLine(line, attendeeFields))
               .catch(function (err) {
+                if (isAudienceRefusal(err && err.gateway)) {
+                  throw new Error(audienceRefusalMessage(line.entry));
+                }
                 if (err && err.lineId === undefined) err.lineId = id;
                 throw err;
               });
@@ -2123,6 +2456,9 @@
               }
             });
             var failure = gatewayError(res);
+            if (isAudienceRefusal(failure)) {
+              throw new Error(audienceRefusalMessage(line.entry));
+            }
             if (failure) {
               throw bookingError(failure, 'Registration failed.', id);
             }
@@ -2313,6 +2649,10 @@
     var slug = cfg.deepLink || (btn ? btn.getAttribute('data-agend-event-slug') : '');
     if (!slug) {
       return;
+    }
+    var memberSignIn = detailEl.querySelector('[data-agend-event-member-signin]');
+    if (memberSignIn && checkoutSignInDestination(cfg)) {
+      signInAndResume(memberSignIn, slug, {});
     }
     // Wire the registration flow onto the "Register Now" button (absent/disabled
     // for sold-out events).
