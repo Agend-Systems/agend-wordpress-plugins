@@ -340,6 +340,32 @@ function agend_apps_records_fragment_event_members_only( array $item, string $sl
 }
 
 /**
+ * The Tickets panel line naming who a restricted ticket is for, as the events
+ * script's detail panel shows it. It is the label alone, the same for every
+ * viewer: the server-rendered detail is stored as the synthetic post's
+ * content in the `posts` object cache, which a persistent object cache shares
+ * between requests, so nothing about this viewer's eligibility goes in it. The
+ * registration view says what the restriction means for the viewer.
+ *
+ * @param array $entry Ticket entry (gateway shape).
+ * @return string Note HTML, or '' for an unrestricted ticket.
+ */
+function agend_apps_records_events_ticket_audience_note( array $entry ): string {
+	if ( ! isset( $entry['audience'] ) || ! is_array( $entry['audience'] ) ) {
+		return '';
+	}
+
+	$label = isset( $entry['audience']['label'] ) && is_string( $entry['audience']['label'] )
+		? rtrim( trim( $entry['audience']['label'] ), '.' )
+		: '';
+	if ( '' === $label ) {
+		$label = __( 'Restricted ticket', 'agend-apps-core' );
+	}
+
+	return '<p class="agend-ev-audience agend-ev-audience--label"><span class="agend-ev-audience__label">' . esc_html( $label ) . '</span></p>';
+}
+
+/**
  * Renders the Events detail Tickets panel (member/non-member price rows per
  * ticket type, with the viewer's applicable price highlighted).
  *
@@ -382,6 +408,7 @@ function agend_apps_records_fragment_event_tickets( array $item, array $tickets 
 									<div class="agend-ev-detail__ticket">
 										<span class="agend-ev-detail__ticket-name"><?php echo esc_html( $ticket_name ); ?></span>
 										<div class="agend-ev-detail__ticket-prices"><?php echo $rows; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Rows escaped in agend_apps_records_ssr_ev_price_row(). ?></div>
+										<?php echo agend_apps_records_events_ticket_audience_note( $entry ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Escaped inside. ?>
 									</div>
 								<?php endforeach; ?>
 							</div>

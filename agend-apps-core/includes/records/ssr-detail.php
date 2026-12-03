@@ -471,8 +471,9 @@ function agend_apps_records_ssr_resolve_event( string $slug, WP_Post $host ): ?a
 
 	// Ticket types (public price list, cached) for the detail's Tickets panel.
 	// Which price is highlighted is decided at render time from the event's
-	// bearer-enriched viewer_price_group, not from the tickets response, so the
-	// cached ticket list is safe to share across viewers (US-2.3). A
+	// bearer-enriched viewer_price_group, not from the tickets response (US-2.3).
+	// The list does carry the viewer's own audience.eligible when read with a
+	// member bearer, which get_cached() never stores in the shared copy. A
 	// members-only teaser has no tickets to show: the gateway refuses them.
 	$tickets_response = function_exists( 'agend_apps_events_get_tickets' ) && ! agend_apps_records_events_is_member_only_teaser( $item )
 		? agend_apps_events_get_tickets( $slug )
