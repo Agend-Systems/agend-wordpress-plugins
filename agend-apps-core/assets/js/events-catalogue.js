@@ -687,7 +687,11 @@
 
     if (event.description) {
       var about = el('section', 'agend-ev-detail__section');
-      about.appendChild(el('h3', 'agend-ev-detail__section-title', 'About This Event'));
+      var aboutHeading = cfg.aboutHeading || {};
+      if (aboutHeading.show !== false) {
+        var aboutTitle = typeof aboutHeading.title === 'string' ? aboutHeading.title.trim() : '';
+        about.appendChild(el('h3', 'agend-ev-detail__section-title', aboutTitle || 'About This Event'));
+      }
       var para = el('div', 'agend-ev-detail__body-text');
       setSafeHtml(para, event.description);
       about.appendChild(para);
