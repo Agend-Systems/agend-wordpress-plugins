@@ -1239,6 +1239,7 @@ function agend_apps_records_render_events_detail( array $item, string $slug, WP_
 
 	$venue_type = isset( $item['venue_type'] ) ? (string) $item['venue_type'] : '';
 	$type_label = agend_apps_records_ssr_ev_type_label( $venue_type );
+	$member_only = ! empty( $item['member_only'] );
 
 	$venue_or_mode = ! empty( $item['venue_name'] )
 		? (string) $item['venue_name']
@@ -1258,13 +1259,16 @@ function agend_apps_records_render_events_detail( array $item, string $slug, WP_
 
 			<div class="agend-ev-detail__hero"<?php echo ! empty( $item['hero_image_url'] ) ? ' style="background-image:linear-gradient(180deg, rgba(30,42,74,0.35), rgba(30,42,74,0.85)), url(\'' . esc_url( $item['hero_image_url'] ) . '\');"' : ''; ?>>
 				<div class="agend-ev-detail__hero-inner">
-					<?php if ( '' !== $cat || '' !== $type_label ) : ?>
+					<?php if ( '' !== $cat || '' !== $type_label || $member_only ) : ?>
 						<div class="agend-ev-card__pills">
 							<?php if ( '' !== $cat ) : ?>
 								<span class="agend-ev-pill agend-ev-pill--category"><?php echo esc_html( $cat ); ?></span>
 							<?php endif; ?>
 							<?php if ( '' !== $type_label ) : ?>
 								<span class="agend-ev-pill agend-ev-pill--type"><?php echo esc_html( $type_label ); ?></span>
+							<?php endif; ?>
+							<?php if ( $member_only ) : ?>
+								<span class="agend-ev-pill agend-ev-pill--members"><?php esc_html_e( 'Members only', 'agend-apps-core' ); ?></span>
 							<?php endif; ?>
 						</div>
 					<?php endif; ?>

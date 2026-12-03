@@ -87,6 +87,7 @@ test('should offer sign-in instead of registration when a signed-out visitor ope
     assert.equal(root.querySelector('.agend-ev-detail__panel--tickets'), null);
     assert.deepEqual(ticketRequests(requests), []);
     assert.equal(root.querySelector('.agend-ev-detail__hero .agend-ev-pill--members').textContent, 'Members only');
+    assert.equal(panel.querySelector('a.agend-ev-detail__calendar').getAttribute('href'), 'https://site.example/wp-json/agend-apps/v1/events/' + SLUG + '/ical');
   } finally {
     window.close();
   }

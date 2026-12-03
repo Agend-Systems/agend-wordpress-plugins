@@ -89,6 +89,7 @@ final class EventMemberOnlyTeaserTest extends TestCase {
 		self::assertStringNotContainsString( 'Register Now', $html );
 		self::assertStringNotContainsString( 'agend-ev-detail__panel--tickets', $html );
 		self::assertStringContainsString( 'Add to Calendar', $html );
+		self::assertStringContainsString( '<span class="agend-ev-pill agend-ev-pill--members">Members only</span>', $html );
 	}
 
 	#[Test]

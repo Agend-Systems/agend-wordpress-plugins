@@ -658,6 +658,12 @@
     return container;
   }
 
+  function calendarLink(event) {
+    var calendar = el('a', 'agend-ev-detail__calendar', 'Add to Calendar');
+    calendar.href = restBase().replace(/\/$/, '') + '/events/' + encodeURIComponent(event.slug) + '/ical';
+    return calendar;
+  }
+
   function renderDetail(event, cfg, onBack, onRegister) {
     var wrap = el('div', 'agend-ev-detail');
 
@@ -778,6 +784,7 @@
     // its tickets, so the panel says who the event is for instead.
     if (isMemberOnlyTeaser(event)) {
       reg.appendChild(renderMemberOnlyNotice(event, cfg));
+      reg.appendChild(calendarLink(event));
       side.appendChild(reg);
     } else {
       // Signed-in member already registered: show the state and offer additional
@@ -801,9 +808,7 @@
         }
       });
       reg.appendChild(registerBtn);
-      var calendar = el('a', 'agend-ev-detail__calendar', 'Add to Calendar');
-      calendar.href = restBase().replace(/\/$/, '') + '/events/' + encodeURIComponent(event.slug) + '/ical';
-      reg.appendChild(calendar);
+      reg.appendChild(calendarLink(event));
       var group = viewerGroup(event);
       if (group === 'member' || group === 'corporate') {
         reg.appendChild(el('p', 'agend-ev-detail__note', 'Your member or organisation rate is shown where available. Final pricing is confirmed at checkout.'));

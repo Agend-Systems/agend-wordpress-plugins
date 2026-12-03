@@ -617,8 +617,11 @@
   line-height: 1.45;
 }
 
-a.agend-ev-members-only__cta {
+.agend-events-catalogue a.agend-ev-members-only__cta,
+.agend-events-catalogue a.agend-ev-members-only__cta:hover,
+.agend-events-catalogue a.agend-ev-members-only__cta:focus {
   box-sizing: border-box;
+  color: var(--agend-ev-button-text);
   text-align: center;
   text-decoration: none;
 }
