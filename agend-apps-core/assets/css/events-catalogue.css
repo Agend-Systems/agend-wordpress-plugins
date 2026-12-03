@@ -301,6 +301,11 @@
   color: var(--agend-ev-heading);
 }
 
+.agend-ev-pill--members {
+  background: var(--agend-ev-heading);
+  color: #fff;
+}
+
 .agend-ev-card__title {
   color: var(--agend-ev-heading);
   font-size: 1.1rem;
@@ -424,6 +429,11 @@
 .agend-ev-detail__hero .agend-ev-pill--type {
   background: rgba(255, 255, 255, 0.2);
   color: #fff;
+}
+
+.agend-ev-detail__hero .agend-ev-pill--members {
+  background: #fff;
+  color: var(--agend-ev-heading);
 }
 
 .agend-ev-detail__layout {
@@ -597,6 +607,35 @@
 .agend-ev-detail__cta:disabled {
   opacity: 0.6;
   cursor: not-allowed;
+}
+
+/* Members-only teaser: who the event is for, in place of the Register button
+   and the ticket list the gateway withholds. */
+.agend-ev-members-only__text {
+  margin: 0 0 0.75rem;
+  font-size: 0.92rem;
+  line-height: 1.45;
+}
+
+.agend-events-catalogue a.agend-ev-members-only__cta,
+.agend-events-catalogue a.agend-ev-members-only__cta:hover,
+.agend-events-catalogue a.agend-ev-members-only__cta:focus {
+  box-sizing: border-box;
+  color: var(--agend-ev-button-text);
+  text-align: center;
+  text-decoration: none;
+}
+
+.agend-ev-reg .agend-ev-members-only {
+  margin-top: 1.25rem;
+  padding: 1.1rem;
+  border: 1px solid #eceef4;
+  border-radius: var(--agend-ev-card-radius);
+  max-width: 32rem;
+}
+
+.agend-ev-reg .agend-ev-members-only__text {
+  color: var(--agend-ev-heading);
 }
 
 .agend-ev-detail__note {

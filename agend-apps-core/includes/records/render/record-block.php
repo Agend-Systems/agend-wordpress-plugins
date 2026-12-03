@@ -150,7 +150,8 @@ function agend_apps_records_record_block_resolve( array $settings, array $opts =
 
 	switch ( $key ) {
 		case 'event_tickets':
-			$html = $fragment( $record, agend_apps_records_record_block_tickets_for( $slug, $extra ) );
+			$tickets = agend_apps_records_events_is_member_only_teaser( $record ) ? array() : agend_apps_records_record_block_tickets_for( $slug, $extra );
+			$html    = $fragment( $record, $tickets );
 			break;
 		case 'event_registration':
 		case 'course_enrolment':

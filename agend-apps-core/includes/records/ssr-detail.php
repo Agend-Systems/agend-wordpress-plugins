@@ -472,8 +472,9 @@ function agend_apps_records_ssr_resolve_event( string $slug, WP_Post $host ): ?a
 	// Ticket types (public price list, cached) for the detail's Tickets panel.
 	// Which price is highlighted is decided at render time from the event's
 	// bearer-enriched viewer_price_group, not from the tickets response, so the
-	// cached ticket list is safe to share across viewers (US-2.3).
-	$tickets_response = function_exists( 'agend_apps_events_get_tickets' )
+	// cached ticket list is safe to share across viewers (US-2.3). A
+	// members-only teaser has no tickets to show: the gateway refuses them.
+	$tickets_response = function_exists( 'agend_apps_events_get_tickets' ) && ! agend_apps_records_events_is_member_only_teaser( $item )
 		? agend_apps_events_get_tickets( $slug )
 		: null;
 	$tickets          = ( ! is_wp_error( $tickets_response ) && isset( $tickets_response['data'] ) && is_array( $tickets_response['data'] ) )
@@ -1147,6 +1148,7 @@ function agend_apps_records_ssr_events_config( array $item, string $slug, WP_Pos
 		'cartEnabled' => agend_apps_records_shop_cart_enabled(),
 		'cartPageUrl'       => agend_apps_records_shop_cart_page_url(),
 		'checkoutSignInUrl' => agend_apps_records_events_checkout_signin_url(),
+		'loginUrl'          => wp_login_url(),
 	);
 }
 
@@ -1237,6 +1239,7 @@ function agend_apps_records_render_events_detail( array $item, string $slug, WP_
 
 	$venue_type = isset( $item['venue_type'] ) ? (string) $item['venue_type'] : '';
 	$type_label = agend_apps_records_ssr_ev_type_label( $venue_type );
+	$member_only = ! empty( $item['member_only'] );
 
 	$venue_or_mode = ! empty( $item['venue_name'] )
 		? (string) $item['venue_name']
@@ -1256,13 +1259,16 @@ function agend_apps_records_render_events_detail( array $item, string $slug, WP_
 
 			<div class="agend-ev-detail__hero"<?php echo ! empty( $item['hero_image_url'] ) ? ' style="background-image:linear-gradient(180deg, rgba(30,42,74,0.35), rgba(30,42,74,0.85)), url(\'' . esc_url( $item['hero_image_url'] ) . '\');"' : ''; ?>>
 				<div class="agend-ev-detail__hero-inner">
-					<?php if ( '' !== $cat || '' !== $type_label ) : ?>
+					<?php if ( '' !== $cat || '' !== $type_label || $member_only ) : ?>
 						<div class="agend-ev-card__pills">
 							<?php if ( '' !== $cat ) : ?>
 								<span class="agend-ev-pill agend-ev-pill--category"><?php echo esc_html( $cat ); ?></span>
 							<?php endif; ?>
 							<?php if ( '' !== $type_label ) : ?>
 								<span class="agend-ev-pill agend-ev-pill--type"><?php echo esc_html( $type_label ); ?></span>
+							<?php endif; ?>
+							<?php if ( $member_only ) : ?>
+								<span class="agend-ev-pill agend-ev-pill--members"><?php esc_html_e( 'Members only', 'agend-apps-core' ); ?></span>
 							<?php endif; ?>
 						</div>
 					<?php endif; ?>
@@ -1319,7 +1325,7 @@ function agend_apps_records_render_events_detail( array $item, string $slug, WP_
 				</div>
 
 				<aside class="agend-ev-detail__side">
-					<?php echo agend_apps_records_fragment_event_registration( $item, $slug ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Fragment escapes internally. ?>
+					<?php echo agend_apps_records_fragment_event_registration( $item, $slug, array( 'host' => $host ) ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Fragment escapes internally. ?>
 
 					<?php echo agend_apps_records_fragment_event_tickets( $item, $tickets ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Fragment escapes internally. ?>
 
