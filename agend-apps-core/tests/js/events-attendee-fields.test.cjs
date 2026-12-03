@@ -103,6 +103,7 @@ async function build({
   checkoutSignInUrl,
   url = 'https://example.test/events/event/summit/',
   fieldsResponse,
+  overrides = {},
 } = {}) {
   const config = {
     ssrDetail: true,
@@ -122,6 +123,10 @@ async function build({
     const path = new URL(input, window.location.href).pathname.replace('/wp-json/agend-apps/v1', '');
     const body = init.body ? JSON.parse(init.body) : undefined;
     calls.push({ method: init.method || 'GET', path, body });
+    if (overrides[path]) {
+      const { status, body: reply } = overrides[path];
+      return Promise.resolve({ status, json: () => Promise.resolve(reply) });
+    }
     let response;
     if (path === '/events/summit') response = { data: EVENT };
     else if (path === '/events/summit/tickets') response = { data: tickets };
@@ -325,7 +330,7 @@ test('should hide the sign-in link when it points away from the site', async (t)
 
 test('should show no remaining count and allow the per-booking limit when a ticket is unlimited', async (t) => {
   const { window, document } = await build({
-    tickets: [{ ...FREE_TICKET, isUnlimited: true, capacityRemaining: 2147483647 }],
+    tickets: [{ ...FREE_TICKET, isUnlimited: true, capacityRemaining: 1000000 }],
   });
   t.after(() => window.close());
   assert.equal(document.querySelector('.agend-ev-reg__ticket-cap'), null);
@@ -343,4 +348,199 @@ test('should cap the quantity at the remaining capacity when a limited ticket ha
   const plus = document.querySelectorAll('.agend-ev-reg__step')[1];
   for (let i = 0; i < 5; i++) plus.click();
   assert.equal(document.querySelector('.agend-ev-reg__qty').textContent, '3');
+});
+
+const LOGIN = 'https://example.test/wp-login.php?redirect_to=' + encodeURIComponent('https://example.test/events/event/summit/');
+
+// The WordPress REST proxy's shape for a call the gateway refused.
+function refused(status, error) {
+  return {
+    status,
+    body: { code: 'agend_api_error', message: error.message, data: { status_code: status, body: { success: false, error } } },
+  };
+}
+
+const CONSENT = field({
+  field_key: 'consent',
+  name: 'Photo consent',
+  field_type: 'checkbox',
+  is_required: true,
+  sort_order: 5,
+});
+
+const NEWSLETTER = field({
+  field_key: 'newsletter',
+  name: 'Newsletter',
+  field_type: 'toggle',
+  is_required: true,
+  sort_order: 6,
+});
+
+test('should require a required tick box to be ticked and accept either answer for a required toggle', async (t) => {
+  const { window, document, calls, flush } = await build({ fields: [CONSENT, NEWSLETTER] });
+  t.after(() => window.close());
+  addSeat(document);
+  fillGuestAndAttendee(window, document);
+
+  document.querySelector('.agend-ev-reg__submit').click();
+  await flush();
+  const consent = document.querySelector('[data-field-key="consent"]');
+  assert.equal(consent.querySelector('.agend-ev-reg__field-error').textContent, 'Tick this box to continue.');
+  assert.equal(document.querySelector('[data-field-key="newsletter"] .agend-ev-reg__field-error').textContent, '');
+  assert.equal(calls.some((call) => call.path === '/events/summit/register'), false);
+
+  const box = consent.querySelector('input[type="checkbox"]');
+  box.checked = true;
+  box.dispatchEvent(new window.Event('change'));
+  document.querySelector('.agend-ev-reg__submit').click();
+  for (let i = 0; i < 3; i++) await flush();
+  const register = calls.find((call) => call.path === '/events/summit/register');
+  assert.deepEqual(register.body.beneficiaries[0].custom_fields, { consent: true, newsletter: false });
+});
+
+test('should keep answers within the gateway limits before sending', async (t) => {
+  const TAGS = field({ field_key: 'tags', name: 'Tags', field_type: 'array', sort_order: 7 });
+  const { window, document, calls, flush } = await build({ fields: [ACCESS, TAGS] });
+  t.after(() => window.close());
+  addSeat(document);
+  fillGuestAndAttendee(window, document);
+  const access = document.querySelector('[data-field-key="access"] textarea');
+  assert.equal(access.maxLength, 5000);
+  access.value = 'x'.repeat(5001);
+  access.dispatchEvent(new window.Event('input'));
+  const tags = document.querySelector('[data-field-key="tags"] input');
+  tags.value = Array.from({ length: 101 }, (_, i) => 'tag' + i).join(',');
+  tags.dispatchEvent(new window.Event('input'));
+
+  document.querySelector('.agend-ev-reg__submit').click();
+  await flush();
+  assert.equal(
+    document.querySelector('[data-field-key="access"] .agend-ev-reg__field-error').textContent,
+    'Keep this answer to 5000 characters or fewer.',
+  );
+  assert.equal(
+    document.querySelector('[data-field-key="tags"] .agend-ev-reg__field-error').textContent,
+    'Choose or enter no more than 100 items.',
+  );
+  assert.equal(calls.some((call) => call.path === '/events/summit/register'), false);
+});
+
+test('should send at most 100 answers for a seat and skip a question whose key is too long', async (t) => {
+  const many = Array.from({ length: 101 }, (_, i) => field({ field_key: 'q' + i, name: 'Question ' + i, field_type: 'text', sort_order: i }));
+  const longKey = field({ field_key: 'k'.repeat(101), name: 'Long key', field_type: 'text', sort_order: 200 });
+  const { window, document, calls, flush } = await build({ fields: [...many, longKey] });
+  t.after(() => window.close());
+  addSeat(document);
+  fillGuestAndAttendee(window, document);
+  assert.equal(document.querySelectorAll('.agend-ev-reg__question').length, 101);
+  document.querySelectorAll('.agend-ev-reg__question input').forEach((input) => {
+    input.value = 'yes';
+    input.dispatchEvent(new window.Event('input'));
+  });
+  document.querySelector('.agend-ev-reg__submit').click();
+  for (let i = 0; i < 3; i++) await flush();
+  const register = calls.find((call) => call.path === '/events/summit/register');
+  assert.equal(Object.keys(register.body.beneficiaries[0].custom_fields).length, 100);
+});
+
+test('should name the seat and mark the question when the registration is refused with a validation error', async (t) => {
+  const { window, document, flush } = await build({
+    fields: [DIETARY],
+    overrides: {
+      '/events/summit/register': refused(400, {
+        code: 'VALIDATION_ERROR',
+        message: 'Validation failed',
+        details: { fields: { 'beneficiaries.1.custom_fields.dietary': ['Select a valid option.'] } },
+      }),
+    },
+  });
+  t.after(() => window.close());
+  addSeat(document);
+  addSeat(document);
+  fillGuestAndAttendee(window, document, 0);
+  fillGuestAndAttendee(window, document, 1);
+  document.querySelectorAll('[data-field-key="dietary"] select').forEach((select) => choose(window, select, 'none'));
+
+  document.querySelector('.agend-ev-reg__submit').click();
+  for (let i = 0; i < 4; i++) await flush();
+
+  assert.equal(document.querySelector('.agend-ev-reg__error').textContent, 'General, attendee 2: Select a valid option.');
+  const second = document.querySelectorAll('[data-field-key="dietary"]')[1];
+  assert.equal(second.querySelector('.agend-ev-reg__field-error').textContent, 'Select a valid option.');
+  assert.equal(document.querySelector('.agend-ev-reg__submit').disabled, false);
+});
+
+test('should name the seat when the cart refuses an attendee answer', async (t) => {
+  const { window, document, flush } = await build({
+    fields: [DIETARY],
+    cartEnabled: true,
+    overrides: {
+      '/cart/items': refused(400, {
+        code: 'VALIDATION_ERROR',
+        message: 'Validation failed',
+        details: { fields: { 'attendees.0.custom_fields.rsvp': ['rsvp is a reserved key.'] } },
+      }),
+    },
+  });
+  t.after(() => window.close());
+  addSeat(document);
+  choose(window, document.querySelector('[data-field-key="dietary"] select'), 'none');
+  document.querySelector('.agend-ev-reg__submit').click();
+  for (let i = 0; i < 4; i++) await flush();
+  assert.equal(document.querySelector('.agend-ev-reg__error').textContent, 'General, attendee 1: rsvp is a reserved key.');
+});
+
+for (const [step, path] of [['registration', '/events/summit/register'], ['payment', '/events/registrations/pay']]) {
+  test(`should offer the sign-in link when guest booking is off and the ${step} is refused`, async (t) => {
+    const overrides = {
+      [path]: refused(403, {
+        code: 'FORBIDDEN',
+        message: 'Sign in to register for events.',
+        details: { reason: 'guest_event_sign_in_required' },
+      }),
+    };
+    if (path === '/events/registrations/pay') {
+      overrides['/events/summit/register'] = { status: 200, body: { data: { registrations: [{ id: 'registration-1' }] } } };
+    }
+    const { window, document, flush } = await build({ tickets: [MEMBER_PRICED_TICKET], overrides, checkoutSignInUrl: LOGIN });
+    t.after(() => window.close());
+    addSeat(document, 'Delegate');
+    fillGuestAndAttendee(window, document);
+    document.querySelector('.agend-ev-reg__submit').click();
+    for (let i = 0; i < 5; i++) await flush();
+
+    const box = document.querySelector('.agend-ev-reg__error');
+    assert.match(box.textContent, /^Sign in to book this event\./);
+    const link = box.querySelector('a.agend-ev-reg__signin');
+    assert.equal(link.textContent, 'Sign in to book');
+    assert.equal(new URL(link.href).pathname, '/wp-login.php');
+  });
+}
+
+test('should offer the sign-in link when the cart refuses a guest booking', async (t) => {
+  const { window, document, flush } = await build({
+    cartEnabled: true,
+    checkoutSignInUrl: LOGIN,
+    overrides: {
+      '/cart/items': refused(403, {
+        code: 'FORBIDDEN',
+        message: 'Sign in to register for events.',
+        details: { reason: 'guest_event_sign_in_required' },
+      }),
+    },
+  });
+  t.after(() => window.close());
+  addSeat(document);
+  document.querySelector('.agend-ev-reg__submit').click();
+  for (let i = 0; i < 4; i++) await flush();
+  assert.ok(document.querySelector('.agend-ev-reg__error a.agend-ev-reg__signin'));
+});
+
+test('should never show the unlimited capacity sentinel as a count', async (t) => {
+  const { window, document } = await build({
+    tickets: [{ ...FREE_TICKET, capacityRemaining: 1000000 }],
+  });
+  t.after(() => window.close());
+  assert.equal(document.querySelector('.agend-ev-reg__ticket-cap'), null);
+  assert.equal(document.body.textContent.includes('1000000'), false);
 });

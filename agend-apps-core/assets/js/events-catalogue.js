@@ -26,6 +26,25 @@
   var MAX_SEATS_PER_BOOKING = 20;
   var PAY_PARAM = 'agend_pay';
 
+  // The gateway's attendee answer limits (POST /v1/events/{slug}/register and
+  // the cart attendee schema): per seat at most 100 answers, each key up to
+  // 100 characters, each text value up to 5000 characters and each list up to
+  // 100 items. Checked here so a visitor sees the problem on the field rather
+  // than as a refused booking.
+  var MAX_ANSWERS_PER_SEAT = 100;
+  var MAX_ANSWER_KEY_LENGTH = 100;
+  var MAX_ANSWER_TEXT_LENGTH = 5000;
+  var MAX_ANSWER_LIST_ITEMS = 100;
+
+  // The gateway reports this reason (error.details.reason) on register, pay
+  // and cart when the organisation does not accept guest bookings.
+  var GUEST_SIGN_IN_REASON = 'guest_event_sign_in_required';
+
+  // A capacity at or above this is the gateway's "unlimited" sentinel, never a
+  // real count. The API sends isUnlimited with it; this is the fallback when a
+  // response predates that flag.
+  var UNLIMITED_CAPACITY_SENTINEL = 1000000;
+
   // The organisation timezone (IANA name, from cfg.timezone) — the FALLBACK for
   // rendering event times when an event carries no timezone of its own. Event
   // times are a fixed wall-clock in the event's own locale, so the event's
@@ -106,6 +125,49 @@
     });
   }
 
+  // The gateway's error from a proxied response, or null when the body is not
+  // an error. The WordPress REST proxy returns a refused call as
+  // { code, message, data: { status_code, body: { error } } }; a body that
+  // carries the gateway envelope directly has { success: false, error }.
+  // Returns { status, code, message, details }.
+  function gatewayError(body) {
+    if (!body || typeof body !== 'object') return null;
+    var data = body.data && typeof body.data === 'object' ? body.data : null;
+    var upstream = data && data.body && typeof data.body === 'object' ? data.body.error : null;
+    if (upstream && typeof upstream === 'object') {
+      return {
+        status: data.status_code,
+        code: upstream.code || body.code || '',
+        message: upstream.message || body.message || '',
+        details: upstream.details && typeof upstream.details === 'object' ? upstream.details : {},
+      };
+    }
+    if (body.error && typeof body.error === 'object') {
+      return {
+        status: body.status_code,
+        code: body.error.code || '',
+        message: body.error.message || '',
+        details: body.error.details && typeof body.error.details === 'object' ? body.error.details : {},
+      };
+    }
+    if (body.success === false || (typeof body.code === 'string' && data && data.status_code)) {
+      return {
+        status: data && data.status_code,
+        code: body.code || '',
+        message: body.message || '',
+        details: {},
+      };
+    }
+    return null;
+  }
+
+  function bookingError(failure, fallback, lineId) {
+    var error = new Error((failure && failure.message) || fallback);
+    error.gateway = failure || null;
+    if (lineId !== undefined) error.lineId = lineId;
+    return error;
+  }
+
   function unwrapList(body) {
     if (body && Array.isArray(body.data)) {
       return { items: body.data, pagination: (body.meta && body.meta.pagination) || null };
@@ -149,14 +211,14 @@
       body: JSON.stringify(payload),
     }).then(function (res) {
       return res.json().then(function (body) {
-        return { status: res.status, data: body && body.data };
+        return { status: res.status, body: body, data: body && body.data };
       });
     }).then(function (result) {
       if (result.status !== 200) {
-        var message = (result.data && result.data.body && result.data.body.error && result.data.body.error.message)
-          ? result.data.body.error.message
-          : 'Unable to add to cart. Please try again.';
-        throw new Error(message);
+        var failure = gatewayError(result.body) || { code: '', message: '', details: {} };
+        var error = new Error(failure.message || 'Unable to add to cart. Please try again.');
+        error.gateway = failure;
+        throw error;
       }
       if (result.data && result.data.guestSessionToken && window.AgendCartSession) {
         window.AgendCartSession.setToken(result.data.guestSessionToken);
@@ -218,7 +280,9 @@
   function attendeeFieldsFrom(body) {
     return unwrapList(body).items
       .filter(function (field) {
-        return field && field.field_key && field.is_active !== false;
+        // A key longer than the gateway accepts could never be answered.
+        return field && typeof field.field_key === 'string' && field.field_key &&
+          field.field_key.length <= MAX_ANSWER_KEY_LENGTH && field.is_active !== false;
       })
       .map(function (field, index) {
         return { field: field, index: index };
@@ -258,9 +322,10 @@
   function seatAnswers(fields, answers) {
     var out = {};
     var any = false;
+    var count = 0;
     (fields || []).forEach(function (field) {
       var value = answers ? answers[field.field_key] : undefined;
-      if (isBlankAnswer(value)) return;
+      if (isBlankAnswer(value) || count >= MAX_ANSWERS_PER_SEAT) return;
       if (field.field_type === 'number') {
         value = Number(value);
         if (isNaN(value)) return;
@@ -272,17 +337,34 @@
       }
       out[field.field_key] = value;
       any = true;
+      count++;
     });
     return any ? out : undefined;
   }
 
-  // Required questions a seat has not answered. A yes/no question always
-  // carries an answer, matching the gateway's rule.
-  function unansweredRequired(fields, answers) {
-    return (fields || []).filter(function (field) {
-      if (!field.is_required || BOOLEAN_FIELD_TYPES[field.field_type]) return false;
-      return isBlankAnswer(answers ? answers[field.field_key] : undefined);
-    });
+  // Why one seat's answer to a question would be refused, or '' when it is
+  // fine. Mirrors the gateway: a required question needs an answer, a
+  // required tick box must be ticked (a required toggle accepts either
+  // answer), text stays within 5000 characters and a list within 100 items.
+  function answerProblem(field, value) {
+    if (field.field_type === 'checkbox') {
+      return field.is_required && value !== true ? 'Tick this box to continue.' : '';
+    }
+    if (BOOLEAN_FIELD_TYPES[field.field_type]) return '';
+    if (isBlankAnswer(value)) {
+      return field.is_required ? 'Answer this question to continue.' : '';
+    }
+    if (typeof value === 'string' && value.length > MAX_ANSWER_TEXT_LENGTH) {
+      return 'Keep this answer to ' + MAX_ANSWER_TEXT_LENGTH + ' characters or fewer.';
+    }
+    var items = Array.isArray(value) ? value
+      : (field.field_type === 'array' && typeof value === 'string'
+        ? value.split(',').filter(function (part) { return part.trim(); })
+        : null);
+    if (items && items.length > MAX_ANSWER_LIST_ITEMS) {
+      return 'Choose or enter no more than ' + MAX_ANSWER_LIST_ITEMS + ' items.';
+    }
+    return '';
   }
 
   function choiceInput(type, name, option, checked, onChange) {
@@ -380,6 +462,7 @@
       control = el('textarea', 'agend-ev-reg__input');
       control.id = id;
       control.rows = 3;
+      control.maxLength = MAX_ANSWER_TEXT_LENGTH;
       control.value = answers[key] || '';
       control.addEventListener('input', function () {
         answers[key] = control.value;
@@ -388,6 +471,9 @@
     } else {
       control = textInput(INPUT_FIELD_TYPES[type] || 'text');
       control.id = id;
+      if (control.type !== 'number' && control.type !== 'date' && control.type !== 'datetime-local') {
+        control.maxLength = MAX_ANSWER_TEXT_LENGTH;
+      }
       control.value = answers[key] === undefined || answers[key] === null ? '' : String(answers[key]);
       control.addEventListener('input', function () {
         answers[key] = control.value;
@@ -1728,22 +1814,84 @@
       line.attendeeRows.length = line.qty;
     }
 
-    // Marks every unanswered required question on the selected seats with an
-    // inline message and returns the first, or null when all are answered.
+    // Marks every question on the selected seats the gateway would refuse
+    // (unanswered and required, or over an answer limit) with an inline
+    // message and returns the first, or null when every answer is fine.
     function firstUnansweredQuestion(selectedIds) {
       var first = null;
       selectedIds.forEach(function (id) {
         var line = lines[id];
         (line.questionControls || []).forEach(function (controls, seat) {
-          var missing = unansweredRequired(attendeeFields, line.attendeeRows[seat] && line.attendeeRows[seat].answers);
+          var answers = (line.attendeeRows[seat] && line.attendeeRows[seat].answers) || {};
           (controls || []).forEach(function (control) {
-            var isMissing = missing.indexOf(control.field) !== -1;
-            control.setError(isMissing ? 'Answer this question to continue.' : '');
-            if (isMissing && !first) first = control;
+            var problem = answerProblem(control.field, answers[control.field.field_key]);
+            control.setError(problem);
+            if (problem && !first) first = control;
           });
         });
       });
       return first;
+    }
+
+    // The visitor-facing message for a booking the gateway refused with 400
+    // VALIDATION_ERROR. details.fields names each problem by seat
+    // (beneficiaries.<i>... on register, attendees.<i>... on the cart), so the
+    // message names the ticket and attendee number shown on the form, and an
+    // answer problem is also marked on the question itself. Returns '' when
+    // the details name no seat.
+    function seatValidationMessage(failure, lineId) {
+      var fields = (failure && failure.details && failure.details.fields) || {};
+      var line = lines[lineId];
+      var ticketName = (line && line.entry.ticket.name) || 'Ticket';
+      var messages = [];
+      var first = null;
+      Object.keys(fields).forEach(function (path) {
+        var match = /^(?:beneficiaries|attendees)\.(\d+)\.(.+)$/.exec(path);
+        if (!match) return;
+        var seat = Number(match[1]);
+        var text = String([].concat(fields[path])[0] || failure.message || 'Check this answer.');
+        var key = match[2].indexOf('custom_fields.') === 0 ? match[2].slice('custom_fields.'.length).split('.')[0] : '';
+        var controls = line && line.questionControls && line.questionControls[seat];
+        (controls || []).forEach(function (control) {
+          if (key && control.field.field_key === key) {
+            control.setError(text);
+            if (!first) first = control;
+          }
+        });
+        messages.push(ticketName + ', attendee ' + (seat + 1) + ': ' + text);
+      });
+      if (first) first.focus();
+      return messages.join(' ');
+    }
+
+    // Guest booking is off for this organisation: say so and offer the
+    // sign-in link (the member pricing link, which returns to this booking).
+    function showSignInRequired() {
+      showError('Sign in to book this event. This organisation does not take guest bookings.');
+      var link = eventCheckoutSignIn(cfg, event.slug, lines);
+      if (link) {
+        link.textContent = 'Sign in to book';
+        errorBox.appendChild(document.createTextNode(' '));
+        errorBox.appendChild(link);
+      }
+    }
+
+    function showBookingError(err, fallback) {
+      submit.disabled = false;
+      refreshSummary();
+      var failure = err && err.gateway;
+      if (failure && failure.details && failure.details.reason === GUEST_SIGN_IN_REASON) {
+        showSignInRequired();
+        return;
+      }
+      if (failure && failure.code === 'VALIDATION_ERROR') {
+        var message = seatValidationMessage(failure, err.lineId);
+        if (message) {
+          showError(message);
+          return;
+        }
+      }
+      showError((err && err.message) || fallback);
     }
 
     Promise.all([
@@ -1779,7 +1927,9 @@
       items.forEach(function (entry) {
         var ticket = entry.ticket || entry;
         var price = ticketTierPrice(entry, group);
-        var cap = entry.isUnlimited ? null : entry.capacityRemaining;
+        var unlimited = entry.isUnlimited === true ||
+          (typeof entry.capacityRemaining === 'number' && entry.capacityRemaining >= UNLIMITED_CAPACITY_SENTINEL);
+        var cap = unlimited ? null : entry.capacityRemaining;
         var max = typeof cap === 'number' && cap >= 0 ? Math.min(cap, MAX_SEATS_PER_BOOKING) : MAX_SEATS_PER_BOOKING;
         var savedQty = resume && resume.quantities && resume.quantities[ticket.id];
         var qty = Number.isInteger(savedQty) && savedQty > 0 ? Math.min(savedQty, max) : 0;
@@ -1883,7 +2033,11 @@
         cartSelected.forEach(function (id) {
           var line = lines[id];
           addChain = addChain.then(function () {
-            return cartAddItem('event_tickets', id, line.qty, cartAttendeesForLine(line, attendeeFields));
+            return cartAddItem('event_tickets', id, line.qty, cartAttendeesForLine(line, attendeeFields))
+              .catch(function (err) {
+                if (err && err.lineId === undefined) err.lineId = id;
+                throw err;
+              });
           });
         });
         addChain.then(function () {
@@ -1894,9 +2048,7 @@
             onSuccess(event, 'cart');
           }
         }).catch(function (err) {
-          submit.disabled = false;
-          refreshSummary();
-          showError((err && err.message) || 'Unable to add to cart. Please try again.');
+          showBookingError(err, 'Unable to add to cart. Please try again.');
         });
         return;
       }
@@ -1970,8 +2122,9 @@
                 registrationIds.push(r.registrationId || r.id);
               }
             });
-            if (res && res.success === false) {
-              throw new Error((res.error && res.error.message) || 'Registration failed.');
+            var failure = gatewayError(res);
+            if (failure) {
+              throw bookingError(failure, 'Registration failed.', id);
             }
           });
         });
@@ -1999,14 +2152,12 @@
           var data = unwrapOne(res);
           var checkoutUrl = data && (data.checkout_url || data.checkoutUrl);
           if (!checkoutUrl) {
-            throw new Error((res && res.error && res.error.message) || 'Unable to start payment.');
+            throw bookingError(gatewayError(res), 'Unable to start payment.');
           }
           window.location.href = checkoutUrl;
         });
       }).catch(function (err) {
-        submit.disabled = false;
-        refreshSummary();
-        showError((err && err.message) || 'Something went wrong. Please try again.');
+        showBookingError(err, 'Something went wrong. Please try again.');
       });
     });
 
