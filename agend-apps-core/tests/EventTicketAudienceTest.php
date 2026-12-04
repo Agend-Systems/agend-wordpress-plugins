@@ -95,6 +95,25 @@ final class EventTicketAudienceTest extends TestCase {
 		self::assertStringNotContainsString( 'Complete the form', $html );
 	}
 
+	/**
+	 * A `[when eligible]` line splits a description by viewer. The script picks
+	 * the part to show from the viewer's own ticket list; the server-rendered
+	 * detail, shared between viewers, prints neither part.
+	 */
+	#[Test]
+	public function should_print_neither_part_of_a_split_description_in_the_server_rendered_panel(): void {
+		foreach ( array( false, true, null ) as $eligible ) {
+			$entry                          = $this->ticket( 'Course Place', array( 'label' => self::LABEL, 'eligible' => $eligible ) );
+			$entry['ticket']['description'] = "Complete the form first.\n[when eligible]\nBring your certificate.";
+
+			$html = $this->render( array( $entry ) );
+
+			self::assertStringNotContainsString( 'Complete the form first', $html );
+			self::assertStringNotContainsString( 'Bring your certificate', $html );
+			self::assertStringNotContainsStringIgnoringCase( '[when eligible]', $html );
+		}
+	}
+
 	#[Test]
 	public function should_add_nothing_to_an_unrestricted_ticket_and_escape_the_label(): void {
 		$GLOBALS['agend_test_current_user_id'] = 7;

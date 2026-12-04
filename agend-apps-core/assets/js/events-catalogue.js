@@ -1848,6 +1848,12 @@
     signin: 'Sign in with an eligible account to buy this ticket.',
   };
 
+  // A member who is not eligible yet may become eligible while the registration
+  // view is open, so the view reads the tickets again this often, this many
+  // times at most.
+  var ELIGIBILITY_RECHECK_MS = 5000;
+  var ELIGIBILITY_RECHECK_LIMIT = 12;
+
   function audienceNote(entry, access) {
     var audience = ticketAudience(entry);
     var note = el('p', 'agend-ev-audience agend-ev-audience--' + access);
@@ -1862,9 +1868,32 @@
   // become eligible. Rich text goes through the same DOMPurify pass as event
   // descriptions (and becomes plain text without it); plain text is set as
   // text. Either way its bare web addresses are then linked.
+  //
+  // A line reading `[when eligible]` splits the description in two. The text
+  // before it is for a viewer the gateway has not said is eligible; the text
+  // after it replaces that for a viewer it has. The marker line is never shown.
+  var ELIGIBLE_MARKER = '[when eligible]';
+
+  function isEligibleMarker(line) {
+    return line.trim().toLowerCase() === ELIGIBLE_MARKER;
+  }
+
   function ticketDescriptionText(entry) {
     var ticket = entry && entry.ticket;
-    return ticket && typeof ticket.description === 'string' ? ticket.description.trim() : '';
+    var text = ticket && typeof ticket.description === 'string' ? ticket.description : '';
+    var lines = text.split(/\r\n|\r|\n/);
+    var at = -1;
+    for (var i = 0; i < lines.length && at === -1; i += 1) {
+      if (isEligibleMarker(lines[i])) at = i;
+    }
+    if (at === -1) {
+      return text.trim();
+    }
+    var audience = ticketAudience(entry);
+    var part = audience && audience.eligible === true
+      ? lines.slice(at + 1).filter(function (line) { return !isEligibleMarker(line); })
+      : lines.slice(0, at);
+    return part.join('\n').trim();
   }
 
   function ticketDescription(entry) {
@@ -2221,7 +2250,10 @@
       var buyableCount = 0;
       var needsSignIn = false;
       var anyDescription = false;
-      items.forEach(function (entry) {
+      // Ticket id -> the row locked because this member is not eligible yet.
+      var awaiting = {};
+      // Adds a ticket's row, or puts it where `replaces` (its locked row) sits.
+      function addTicket(entry, replaces) {
         var ticket = entry.ticket || entry;
         var price = ticketTierPrice(entry, group);
         var unlimited = entry.isUnlimited === true ||
@@ -2249,13 +2281,16 @@
           row.className += ' agend-ev-reg__ticket--locked';
           anyDescription = anyDescription || !!description;
           needsSignIn = needsSignIn || access === 'signin';
+          if (access === 'locked') {
+            awaiting[ticket.id] = row;
+          }
           ticketsSection.appendChild(row);
           return;
         }
         buyableCount += 1;
 
         var max = typeof cap === 'number' && cap >= 0 ? Math.min(cap, MAX_SEATS_PER_BOOKING) : MAX_SEATS_PER_BOOKING;
-        var savedQty = resume && resume.quantities && resume.quantities[ticket.id];
+        var savedQty = !replaces && resume && resume.quantities && resume.quantities[ticket.id];
         var qty = Number.isInteger(savedQty) && savedQty > 0 ? Math.min(savedQty, max) : 0;
         var line = { entry: { ticket: ticket, pricingTiers: entry.pricingTiers, audience: entry.audience }, qty: qty, price: price, attendeeRows: [] };
         lines[ticket.id] = line;
@@ -2286,25 +2321,83 @@
         stepper.appendChild(qtyLabel);
         stepper.appendChild(plus);
         row.appendChild(stepper);
-        ticketsSection.appendChild(row);
-        ticketsSection.appendChild(attendees);
+        if (replaces) {
+          ticketsSection.replaceChild(row, replaces);
+          ticketsSection.insertBefore(attendees, row.nextSibling);
+        } else {
+          ticketsSection.appendChild(row);
+          ticketsSection.appendChild(attendees);
+        }
         if (line.qty) buildAttendeeRows(line, attendees);
+      }
+      items.forEach(function (entry) {
+        addTicket(entry);
       });
       if (needsSignIn) {
         var audienceSignIn = el('div', 'agend-ev-audience-signin');
         audienceSignIn.appendChild(memberOnlySignInLink(cfg, event.slug, lines));
         ticketsSection.appendChild(audienceSignIn);
       }
+      var noneAvailable = null;
+      var withheld = [];
       if (!buyableCount) {
-        form.insertBefore(el('p', 'agend-ev-reg__none-available', needsSignIn
+        noneAvailable = el('p', 'agend-ev-reg__none-available', needsSignIn
           ? 'These tickets are only for eligible accounts. Sign in to buy one.'
-          : 'You are not eligible for any ticket for this event yet.' + (anyDescription ? ' Each ticket’s description explains how to become eligible.' : '')), ticketsSection);
+          : 'You are not eligible for any ticket for this event yet.' + (anyDescription ? ' Each ticket’s description explains how to become eligible.' : ''));
+        form.insertBefore(noneAvailable, ticketsSection);
         [rateNote, signIn, buyerSection, summary, submit].forEach(function (node) {
           if (node && node.parentNode) {
+            withheld.push(node);
             node.parentNode.removeChild(node);
           }
         });
       }
+
+      // Unlocks, where it sits, a ticket the member has become eligible for,
+      // and puts back the booking controls taken away when nothing was buyable.
+      function unlockTicket(entry) {
+        var id = (entry.ticket || entry).id;
+        var lockedRow = awaiting[id];
+        delete awaiting[id];
+        addTicket(entry, lockedRow);
+        if (noneAvailable) {
+          form.removeChild(noneAvailable);
+          noneAvailable = null;
+          withheld.forEach(function (node) {
+            var before = node === rateNote || node === signIn ? ticketsSection : (node === submit ? null : errorBox);
+            form.insertBefore(node, before);
+          });
+        }
+      }
+
+      // Reads the tickets again while a ticket is locked for a member who is
+      // not eligible yet. Stops once none is, at the limit, or when this view
+      // has left the page.
+      var rechecks = 0;
+      function scheduleRecheck() {
+        if (!Object.keys(awaiting).length || rechecks >= ELIGIBILITY_RECHECK_LIMIT) {
+          return;
+        }
+        window.setTimeout(function () {
+          if (!document.contains(wrap)) {
+            return;
+          }
+          rechecks += 1;
+          apiGet('/events/' + encodeURIComponent(event.slug) + '/tickets', {}).then(function (body) {
+            if (!document.contains(wrap)) {
+              return;
+            }
+            unwrapList(body).items.forEach(function (fresh) {
+              if (awaiting[(fresh.ticket || fresh).id] && ticketAccess(fresh) === 'eligible') {
+                unlockTicket(fresh);
+              }
+            });
+          }).catch(function () {
+            /* a failed read is retried at the next interval */
+          }).then(scheduleRecheck);
+        }, ELIGIBILITY_RECHECK_MS);
+      }
+      scheduleRecheck();
       if (resume) {
         sessionStorage.removeItem('agend_event_checkout_selection');
         var current = new URL(window.location.href);

@@ -3,8 +3,11 @@
  * registration view locks a ticket the viewer is known not to be eligible for,
  * shows a signed-out visitor who it is for and how to sign in, keeps a ticket
  * buyable when eligibility is unknown, and turns the gateway's
- * `audience_restricted` refusal into a message naming the ticket. Run with
- * node --test on this file.
+ * `audience_restricted` refusal into a message naming the ticket. A
+ * `[when eligible]` line splits a ticket's description into the text for a
+ * viewer who is not known to be eligible and the text for one who is, and a
+ * ticket locked for a member who is not eligible yet is re-checked and
+ * unlocked where it sits. Run with node --test on this file.
  */
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -81,6 +84,7 @@ async function boot({ detail = event, tickets, page = {}, cfgExtra = {}, posts =
   window.agendApps = { restUrl: 'https://site.example/wp-json/agend-apps/v1/', ...page };
   const sent = [];
   const payloads = [];
+  const reads = [];
   window.fetch = (requestUrl, init = {}) => {
     const path = new URL(requestUrl).pathname;
     if ((init.method || 'GET') === 'POST') {
@@ -90,6 +94,7 @@ async function boot({ detail = event, tickets, page = {}, cfgExtra = {}, posts =
       const reply = (key && posts[key]) || { status: 200, body: { success: true, data: {} } };
       return Promise.resolve({ ok: reply.status === 200, status: reply.status, json: () => Promise.resolve(reply.body) });
     }
+    reads.push(path);
     let body = { success: true, data: [] };
     if (path.endsWith('/events/' + SLUG)) {
       body = { success: true, data: detail };
@@ -109,7 +114,7 @@ async function boot({ detail = event, tickets, page = {}, cfgExtra = {}, posts =
   }
   window.eval(source);
   await settle(window);
-  return { window, root, sent, payloads, htmlAssigned };
+  return { window, root, sent, payloads, htmlAssigned, reads };
 }
 
 async function settle(window) {
@@ -462,4 +467,235 @@ test('should leave a closing bracket outside the address when it has no partner 
   const { text, links } = await descriptionLinks('Eligibility rules (see https://example.test/page) apply.');
   assert.deepEqual(links, ['https://example.test/page']);
   assert.equal(text, 'Eligibility rules (see https://example.test/page) apply.');
+});
+
+// -- The `[when eligible]` marker ---------------------------------------------
+
+const BEFORE = 'Complete the eligibility form at ' + FORM_URL + ' to unlock this ticket.';
+const BRING_URL = 'https://forms.example.test/what-to-bring';
+const AFTER = 'You are eligible. See ' + BRING_URL + ' before the day.';
+const SPLIT = BEFORE + '\n[when eligible]\n' + AFTER;
+const member = { signedIn: true, memberAuthMode: 'wordpress' };
+
+async function shownDescription(audience, description, page = member) {
+  const { window, root } = await boot({ detail: page.signedIn ? memberEvent : event, tickets: [openTicket, restricted(audience, description)], page });
+  try {
+    const reg = await openRegistration(window, root);
+    const desc = ticketRow(reg, 'Course Place').querySelector('.agend-ev-reg__ticket-desc');
+    return {
+      text: desc ? desc.textContent : null,
+      links: desc ? Array.from(desc.querySelectorAll('a')).map((a) => a.getAttribute('href')) : [],
+      view: reg.textContent,
+    };
+  } finally {
+    window.close();
+  }
+}
+
+test('should show only the text before the marker to a viewer who is not known to be eligible', async () => {
+  const viewers = [
+    [{ label: LABEL, eligible: false }, member],
+    [{ label: LABEL }, member],
+    [{ label: LABEL, eligible: null }, { signedIn: false, memberAuthMode: 'wordpress' }],
+  ];
+  for (const [audience, page] of viewers) {
+    const { text, links, view } = await shownDescription(audience, SPLIT, page);
+    assert.equal(text, BEFORE);
+    assert.deepEqual(links, [FORM_URL]);
+    assert.ok(!view.includes('You are eligible'), 'the text after the marker is not on screen');
+    assert.ok(!/when eligible/i.test(view), 'the marker line is not on screen');
+  }
+});
+
+test('should show only the text after the marker to an eligible viewer', async () => {
+  const { text, links, view } = await shownDescription({ label: LABEL, eligible: true }, SPLIT);
+  assert.equal(text, AFTER);
+  assert.deepEqual(links, [BRING_URL]);
+  assert.ok(!view.includes('Complete the eligibility form'), 'the text before the marker is not on screen');
+  assert.ok(!/when eligible/i.test(view), 'the marker line is not on screen');
+});
+
+test('should read the marker in any case, with spaces around it and after any line ending', async () => {
+  const description = 'Apply first.\r\n  [When Eligible]  \r\nYou are in.\n[WHEN ELIGIBLE]\nSee you there.';
+  assert.equal((await shownDescription({ label: LABEL, eligible: false }, description)).text, 'Apply first.');
+  assert.equal((await shownDescription({ label: LABEL, eligible: true }, description)).text, 'You are in.\nSee you there.');
+});
+
+test('should leave a description alone when the marker shares its line with other text', async () => {
+  const description = 'Apply first, see [when eligible] below.\nThen wait.';
+  assert.equal((await shownDescription({ label: LABEL, eligible: false }, description)).text, description);
+  assert.equal((await shownDescription({ label: LABEL, eligible: true }, description)).text, description);
+});
+
+test('should show nothing after the marker for a ticket with no audience', async () => {
+  const { window, root } = await boot({
+    detail: memberEvent,
+    tickets: [{ ...openTicket, ticket: { ...openTicket.ticket, description: SPLIT } }],
+    page: member,
+  });
+  try {
+    const reg = await openRegistration(window, root);
+    assert.ok(ticketRow(reg, 'Observer').querySelector('.agend-ev-reg__stepper'));
+    assert.ok(!reg.textContent.includes('You are eligible'));
+    assert.ok(!/when eligible/i.test(reg.textContent));
+  } finally {
+    window.close();
+  }
+});
+
+test('should not point a locked viewer at a description that only has text after the marker', async () => {
+  const { window, root } = await boot({
+    detail: memberEvent,
+    tickets: [restricted({ label: LABEL, eligible: false }, '[when eligible]\n' + AFTER)],
+    page: member,
+  });
+  try {
+    const reg = await openRegistration(window, root);
+    assert.equal(reg.querySelector('.agend-ev-reg__ticket-desc'), null);
+    assert.equal(reg.querySelector('.agend-ev-reg__none-available').textContent, 'You are not eligible for any ticket for this event yet.');
+  } finally {
+    window.close();
+  }
+});
+
+// -- The eligibility re-check -------------------------------------------------
+
+// Holds back the five-second re-check timers so a test runs them one at a time.
+function holdRechecks(window) {
+  const held = [];
+  const setTimeout = window.setTimeout.bind(window);
+  window.setTimeout = (fn, ms, ...rest) => (ms === 5000 ? held.push(fn) : setTimeout(fn, ms, ...rest));
+  return {
+    pending: () => held.length,
+    async run() {
+      held.shift()();
+      await settle(window);
+    },
+  };
+}
+
+function ticketReads(reads) {
+  return reads.filter((path) => path.endsWith('/tickets')).length;
+}
+
+test('should unlock a ticket where it sits once the member becomes eligible', async () => {
+  const tickets = [restricted({ label: LABEL, eligible: false }, SPLIT), openTicket];
+  const { window, root, reads, payloads } = await boot({ detail: memberEvent, tickets, page: member, cfgExtra: { cartEnabled: true } });
+  try {
+    const rechecks = holdRechecks(window);
+    const reg = await openRegistration(window, root);
+    const before = ticketReads(reads);
+    ticketRow(reg, 'Observer').querySelectorAll('.agend-ev-reg__step')[1].click();
+    assert.equal(rechecks.pending(), 1);
+
+    await rechecks.run();
+    assert.ok(ticketRow(reg, 'Course Place').classList.contains('agend-ev-reg__ticket--locked'), 'still locked while not eligible');
+    assert.equal(rechecks.pending(), 1);
+
+    tickets[0] = restricted({ label: LABEL, eligible: true }, SPLIT);
+    await rechecks.run();
+    const row = ticketRow(reg, 'Course Place');
+    assert.ok(!row.classList.contains('agend-ev-reg__ticket--locked'));
+    assert.ok(row.querySelector('.agend-ev-audience--eligible'));
+    assert.equal(row.querySelector('.agend-ev-reg__ticket-desc').textContent, AFTER);
+    assert.deepEqual(
+      Array.from(reg.querySelectorAll('.agend-ev-reg__ticket-name')).map((node) => node.textContent),
+      ['Course Place', 'Observer'],
+      'the ticket keeps its place, once'
+    );
+    assert.equal(ticketRow(reg, 'Observer').querySelector('.agend-ev-reg__qty').textContent, '1', 'a quantity already chosen is kept');
+    assert.equal(rechecks.pending(), 0, 'nothing is left to re-check');
+    assert.equal(ticketReads(reads) - before, 2);
+
+    row.querySelectorAll('.agend-ev-reg__step')[1].click();
+    reg.querySelector('.agend-ev-reg__submit').click();
+    await settle(window);
+    assert.deepEqual(payloads.map((line) => [line.productId, line.quantity]), [['t-open', 1], ['t-course', 1]]);
+  } finally {
+    window.close();
+  }
+});
+
+test('should bring the booking controls back when the only ticket unlocks', async () => {
+  const tickets = [restricted({ label: LABEL, eligible: false }, SPLIT)];
+  const { window, root } = await boot({ detail: memberEvent, tickets, page: member });
+  try {
+    const rechecks = holdRechecks(window);
+    const reg = await openRegistration(window, root);
+    assert.equal(reg.querySelector('.agend-ev-reg__submit'), null);
+
+    tickets[0] = restricted({ label: LABEL, eligible: true }, SPLIT);
+    await rechecks.run();
+    assert.equal(reg.querySelector('.agend-ev-reg__none-available'), null);
+    assert.deepEqual(
+      Array.from(reg.querySelector('.agend-ev-reg__form').children).map((node) => node.className),
+      ['agend-ev-reg__rate-note', 'agend-ev-reg__tickets', 'agend-ev-reg__section', 'agend-ev-reg__summary', 'agend-ev-reg__error', 'agend-ev-detail__cta agend-ev-reg__submit']
+    );
+    const submit = reg.querySelector('.agend-ev-reg__submit');
+    assert.equal(submit.disabled, true, 'nothing is chosen yet');
+    ticketRow(reg, 'Course Place').querySelectorAll('.agend-ev-reg__step')[1].click();
+    assert.equal(submit.disabled, false);
+  } finally {
+    window.close();
+  }
+});
+
+test('should stop re-checking after twelve reads', async () => {
+  const { window, root, reads } = await boot({ detail: memberEvent, tickets: [restricted({ label: LABEL, eligible: false })], page: member });
+  try {
+    const rechecks = holdRechecks(window);
+    const reg = await openRegistration(window, root);
+    const before = ticketReads(reads);
+    for (let i = 0; i < 12; i += 1) {
+      assert.equal(rechecks.pending(), 1, 're-check ' + (i + 1) + ' is waiting');
+      await rechecks.run();
+    }
+    assert.equal(rechecks.pending(), 0);
+    assert.equal(ticketReads(reads) - before, 12);
+    assert.ok(ticketRow(reg, 'Course Place').classList.contains('agend-ev-reg__ticket--locked'));
+  } finally {
+    window.close();
+  }
+});
+
+test('should not re-check for a signed-out visitor, unknown eligibility, an eligible member or an open ticket', async () => {
+  const cases = [
+    [[restricted({ label: LABEL, eligible: null })], { signedIn: false, memberAuthMode: 'wordpress' }, event],
+    [[restricted({ label: LABEL, eligible: null })], member, memberEvent],
+    [[restricted({ label: LABEL })], member, memberEvent],
+    [[restricted({ label: LABEL, eligible: true })], member, memberEvent],
+    [[openTicket], member, memberEvent],
+  ];
+  for (const [tickets, page, detail] of cases) {
+    const { window, root, reads } = await boot({ detail, tickets, page });
+    try {
+      const rechecks = holdRechecks(window);
+      await openRegistration(window, root);
+      const before = ticketReads(reads);
+      assert.equal(rechecks.pending(), 0);
+      await settle(window);
+      assert.equal(ticketReads(reads), before);
+    } finally {
+      window.close();
+    }
+  }
+});
+
+test('should stop re-checking once the registration view is closed', async () => {
+  const { window, root, reads } = await boot({ detail: memberEvent, tickets: [restricted({ label: LABEL, eligible: false })], page: member });
+  try {
+    const rechecks = holdRechecks(window);
+    const reg = await openRegistration(window, root);
+    assert.equal(rechecks.pending(), 1);
+    reg.querySelector('.agend-ev-detail__back').click();
+    await settle(window);
+    assert.equal(root.querySelector('.agend-ev-reg'), null);
+    const afterClose = ticketReads(reads);
+
+    await rechecks.run();
+    assert.equal(ticketReads(reads), afterClose, 'no read after the view is gone');
+    assert.equal(rechecks.pending(), 0);
+  } finally {
+    window.close();
+  }
 });
