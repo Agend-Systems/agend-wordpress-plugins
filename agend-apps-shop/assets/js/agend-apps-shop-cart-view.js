@@ -154,6 +154,7 @@ document.addEventListener( 'DOMContentLoaded', function () {
 		var signedIn = 'true' === wrapper.dataset.memberSignedIn;
 		var eventTicketsOnly = false;
 		var hasEventTickets  = false;
+		var hasItems         = false;
 		// Pay on Invoice state: the platform's invoice option for this cart,
 		// the buyer's choice, their entries (kept across re-renders) and the
 		// idempotency key of the current attempt.
@@ -177,9 +178,13 @@ document.addEventListener( 'DOMContentLoaded', function () {
 					checkoutBtn.textContent = 'Place order on invoice — ' + formatCurrency( Number( amount ), currency );
 					return;
 				}
-				checkoutBtn.textContent = Number( amount ) === 0 && eventTicketsOnly
-					? 'Confirm free booking'
-					: 'Proceed to Checkout — ' + formatCurrency( Number( amount ), currency );
+				// Nothing to pay: say so, whatever the cart holds (a member's
+				// free course as much as a free ticket).
+				if ( Number( amount ) === 0 && hasItems ) {
+					checkoutBtn.textContent = eventTicketsOnly ? 'Confirm free booking' : 'Confirm free order';
+					return;
+				}
+				checkoutBtn.textContent = 'Proceed to Checkout — ' + formatCurrency( Number( amount ), currency );
 			}
 		}
 		function safeContinueUrl( value ) {
@@ -442,7 +447,8 @@ document.addEventListener( 'DOMContentLoaded', function () {
 			if ( totalAmountEl ) {
 				totalAmountEl.textContent = formatCurrency( cart.total_amount, cart.currency );
 			}
-			eventTicketsOnly = cart.items.length > 0 && cart.items.every( function ( item ) { return 'event_tickets' === item.product_type; } );
+			hasItems         = cart.items.length > 0;
+			eventTicketsOnly = hasItems && cart.items.every( function ( item ) { return 'event_tickets' === item.product_type; } );
 			hasEventTickets  = cart.items.some( function ( item ) { return 'event_tickets' === item.product_type; } );
 			// A changed cart is a new attempt.
 			invoiceKey = null;
