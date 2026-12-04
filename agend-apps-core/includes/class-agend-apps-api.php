@@ -102,6 +102,7 @@ class Agend_Apps_API {
 	 *                                gateway bucket, such as a visitor's enquiry, or a call that
 	 *                                must never be refused by stale local state, such as the
 	 *                                Upbeat record refresh.
+	 *     @type bool   $private_payload Suppress transport bodies and free-text errors in the API log.
 	 *     @type bool   $scope_recheck Default true. When false, a stale stored verdict that the
 	 *                                key lacks the endpoint's scope or app is acted on without the
 	 *                                synchronous `/health` recheck, so a caller with a tight time
@@ -383,7 +384,7 @@ class Agend_Apps_API {
 		// 11. Propagate transport-level errors.
 		if ( is_wp_error( $response ) ) {
 			if ( defined( 'WP_DEBUG' ) && WP_DEBUG ) {
-				error_log( '[Agend Apps] HTTP request failed: ' . $response->get_error_message() ); // phpcs:ignore WordPress.PHP.DevelopmentFunctions
+				error_log( '[Agend Apps] HTTP request failed: ' . ( ! empty( $args['private_payload'] ) ? '[private]' : $response->get_error_message() ) ); // phpcs:ignore WordPress.PHP.DevelopmentFunctions
 			}
 			$log( 'transport_error', null, (string) $response->get_error_code(), $response->get_error_message() );
 			return $response;
@@ -537,7 +538,7 @@ class Agend_Apps_API {
 
 			if ( defined( 'WP_DEBUG' ) && WP_DEBUG ) {
 				error_log( // phpcs:ignore WordPress.PHP.DevelopmentFunctions
-					sprintf( '[Agend Apps] API error %d on %s %s: %s', $status_code, $method, self::debug_path( $path ), self::debug_text( (string) $message, (string) ( $request_args['body'] ?? '' ) ) )
+					sprintf( '[Agend Apps] API error %d on %s %s: %s', $status_code, $method, self::debug_path( $path ), ! empty( $args['private_payload'] ) ? '[private]' : self::debug_text( (string) $message, (string) ( $request_args['body'] ?? '' ) ) )
 				);
 			}
 
@@ -861,9 +862,10 @@ class Agend_Apps_API {
 
 		$headers = array();
 		$body    = '';
+		$private = ! empty( $args['private_payload'] );
 
 		if ( is_array( $response ) ) {
-			$body = (string) wp_remote_retrieve_body( $response );
+			$body = $private ? '' : (string) wp_remote_retrieve_body( $response );
 
 			foreach ( Agend_Apps_Log_Redactor::SAFE_RESPONSE_HEADERS as $name ) {
 				$value = wp_remote_retrieve_header( $response, $name );
@@ -885,12 +887,12 @@ class Agend_Apps_API {
 				'duration_ms'      => $duration_ms,
 				'attempt'          => (int) ( $args['log_attempt'] ?? 1 ),
 				'auth_mode'        => '' !== $bearer_token ? 'bearer' : ( ! empty( $args['unattended'] ) ? 'unattended' : 'api_key' ),
-				'request_body'     => is_string( $request_args['body'] ?? null ) ? $request_args['body'] : '',
+				'request_body'     => ! $private && is_string( $request_args['body'] ?? null ) ? $request_args['body'] : '',
 				'response_body'    => ! empty( $args['raw'] ) && 'success' === $outcome ? '' : $body,
 				'content_type'     => (string) ( $headers['content-type'] ?? '' ),
 				'response_headers' => $headers,
-				'error_code'       => $error_code,
-				'error_message'    => $error_message,
+				'error_code'       => $private && '' !== $error_code ? 'agend_api_private_payload_error' : $error_code,
+				'error_message'    => $private ? '' : $error_message,
 			)
 		);
 	}

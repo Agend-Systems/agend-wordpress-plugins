@@ -1,6 +1,6 @@
 # Build plan: Agend Form widget
 
-Status: planned
+Status: implemented in this branch. Staging WordPress acceptance is pending the Agend gateway routes and organisation Turnstile setup.
 Plugins: `agend-apps-core` (schema, renderer, REST proxy, script) and `agend-elementor` (widget adapter)
 Spec: `SPEC-CORE-20261203-forms-on-client-websites` in agend-dashboard,
 `.docs/specs/core/20261203-forms-on-client-websites/SPEC-CORE-20261203-forms-on-client-websites.md`.

@@ -1226,6 +1226,17 @@ too, for a visitor, a signed-in member and the whole site):
 - **No captcha** on the GET routes, because a GET cannot carry a token: a visitor
   over the limit is refused instead.
 
+## Agend Form
+
+Add **Agend Form** to a page and choose a published CRM form. The block and the Elementor widget save the form's ID, so renaming its published link keeps existing pages connected. Forms with file, membership, password, address or repeating section fields, plus forms that create a login or add products to a cart, open the hosted form on the member portal. Editors see which feature requires the link.
+
+1. Give the website's Agend key the `sites.config.browse`, `crm.forms.read` and `crm.forms.submit` scopes.
+2. In the organisation's Agend Dashboard, add the site's HTTPS origin under **Settings → Site builder → Domain → Allowed websites**.
+3. Under **Bot protection**, configure the organisation's Turnstile key to cover that website. The Agend Form block gets the public site key from Agend.
+4. Test message and redirect confirmations on the published page. If the form has a workflow that tags a member, submit while signed in and check the member's contact in Agend.
+
+Core reads the published forms list and each selected definition server-side. The block posts to `/agend-apps/v1/forms/{form_id}/submissions`, which forwards the visitor address and the signed-in member's bearer to Agend when available. The API exchange log records the request outcome without its answers or captcha token. If you use a full-page cache, have it bypass pages for signed-in WordPress users so the member's REST nonce reaches their browser. Sites behind a trusted reverse proxy can configure the existing `agend_apps_visitor_ip` filter to recover the visitor address.
+
 ## Credential check
 
 The **Agend Credential Check** surface (`credential-check`; block

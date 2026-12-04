@@ -265,6 +265,10 @@ return array(
 		'app'    => 'crm',
 		'scopes' => array( array( 'crm.fields.browse' ) ),
 	),
+	'GET /crm/forms/{slug}' => array(
+		'app'    => 'crm',
+		'scopes' => array( array( 'crm.forms.read' ) ),
+	),
 	'GET /crm/me' => array(
 		'app'    => 'crm',
 		'scopes' => array( array( 'crm.contacts.browse' ) ),
@@ -976,6 +980,10 @@ return array(
 	'POST /crm/entitlements/types' => array(
 		'app'    => 'crm',
 		'scopes' => array( array( 'crm.entitlements.sync' ) ),
+	),
+	'POST /crm/forms/{slug}/submissions' => array(
+		'app'    => 'crm',
+		'scopes' => array( array( 'crm.forms.submit' ) ),
 	),
 	'POST /crm/leads' => array(
 		'app'    => 'crm',

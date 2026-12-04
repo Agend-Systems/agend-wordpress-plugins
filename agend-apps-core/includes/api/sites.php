@@ -32,9 +32,10 @@ const AGEND_APPS_SITES_MISSING_CONFIG = 'agend_apps_missing_site_config';
  * published config is remembered in that entry for the same lifetime, so a
  * site that does not use one does not ask the gateway on every page view.
  *
+ * @param bool $fresh Bypass the held copy to resolve a stale linked record.
  * @return array|WP_Error Decoded response array on success, or WP_Error on failure.
  */
-function agend_apps_sites_get_config() {
+function agend_apps_sites_get_config( bool $fresh = false ) {
 	/**
 	 * Filters the site-config request args before the request is sent.
 	 *
@@ -48,7 +49,7 @@ function agend_apps_sites_get_config() {
 	$cache_key = Agend_Apps_Cache::build_key( 'sites_config', array() );
 	$ttl       = Agend_Apps_Settings::get_cache_ttl( 'sites_config' );
 
-	$response = agend_apps_api()->get_cached( '/sites/config', $args, $cache_key, $ttl );
+	$response = agend_apps_api()->get_cached( '/sites/config', $args, $cache_key, $ttl, $fresh );
 
 	if ( is_wp_error( $response ) ) {
 		if ( ! empty( $args['anonymous'] ) ) {
