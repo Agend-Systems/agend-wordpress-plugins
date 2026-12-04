@@ -34,6 +34,10 @@ class Agend_Elementor_Form extends \Elementor\Widget_Base {
 		return Agend_Elementor_Schema_Controls::depends( 'form', array( 'agend-apps-records-form' ) );
 	}
 
+	protected function is_dynamic_content(): bool {
+		return true;
+	}
+
 	protected function register_controls(): void {
 		Agend_Elementor_Schema_Controls::register( $this, agend_apps_records_surface_schema( 'form' ), 'form' );
 	}

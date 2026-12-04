@@ -24,6 +24,10 @@ final class FormWidgetTest extends TestCase {
 				return $this->recordings;
 			}
 
+			public function renders_per_request(): bool {
+				return $this->is_dynamic_content();
+			}
+
 			public function render_html(): string {
 				ob_start();
 				$this->render();
@@ -38,6 +42,7 @@ final class FormWidgetTest extends TestCase {
 		$widget = $this->widget();
 
 		self::assertSame( 'agend-form', $widget->get_name() );
+		self::assertTrue( $widget->renders_per_request() );
 		self::assertSame( array( 'agend-apps-records-form' ), $widget->get_script_depends() );
 		self::assertSame( array( 'agend-apps-records-form' ), $widget->get_style_depends() );
 		$controls = array_column( $widget->record_controls(), 'args', 'id' );
