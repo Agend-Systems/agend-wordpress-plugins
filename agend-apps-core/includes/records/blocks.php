@@ -54,6 +54,7 @@ const AGEND_APPS_RECORDS_BLOCK_SURFACES = array(
 	'header-auth',
 	'account-link',
 	'credential-check',
+	'form',
 	'member-summary',
 	'loop-my-communities',
 	'export-reports',

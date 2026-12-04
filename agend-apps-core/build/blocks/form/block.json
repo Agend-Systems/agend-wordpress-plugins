@@ -1,0 +1,29 @@
+{
+  "$schema": "https://schemas.wp.org/trunk/block.json",
+  "apiVersion": 3,
+  "name": "agend-apps/form",
+  "title": "Agend Form",
+  "category": "agend",
+  "icon": "feedback",
+  "description": "Place a published Agend CRM form on this page.",
+  "keywords": [
+    "agend",
+    "form",
+    "crm"
+  ],
+  "textdomain": "agend-apps-core",
+  "supports": {
+    "html": false,
+    "align": [
+      "wide"
+    ]
+  },
+  "editorScript": "file:./index.js",
+  "viewScript": [
+    "agend-apps-records-form"
+  ],
+  "style": [
+    "agend-apps-records-form"
+  ],
+  "render": "file:./render.php"
+}

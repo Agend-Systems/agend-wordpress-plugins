@@ -4,7 +4,7 @@
  * Plugin URI:        https://agend.com.au
  * Update URI:        https://agend-systems.github.io/agend-wordpress-plugins/agend-apps-core
  * Description:       Foundational plugin for the Agend Apps ecosystem. Provides the API client, REST proxy endpoints, and admin configuration for all Agend sibling plugins.
- * Version:           1.102.0
+ * Version:           1.103.0
  * Author:            Agend
  * Author URI:        https://agend.com.au
  * Text Domain:       agend-apps-core
@@ -25,7 +25,7 @@ if ( ! defined( 'ABSPATH' ) ) {
  *
  * @var string
  */
-define( 'AGEND_APPS_CORE_VERSION', '1.102.0' );
+define( 'AGEND_APPS_CORE_VERSION', '1.103.0' );
 
 /**
  * Absolute path to the plugin directory, with trailing slash.
@@ -251,6 +251,7 @@ function agend_apps_core_bootstrap() {
 	require_once AGEND_APPS_CORE_DIR . 'includes/records/render/filter-shortcuts.php';
 	require_once AGEND_APPS_CORE_DIR . 'includes/records/render/directory-count.php';
 	require_once AGEND_APPS_CORE_DIR . 'includes/records/render/listing-enquiry.php';
+	require_once AGEND_APPS_CORE_DIR . 'includes/records/render/form.php';
 	// The Community surfaces (announcements, channels, popular posts).
 	require_once AGEND_APPS_CORE_DIR . 'includes/records/render/community-announcements.php';
 	require_once AGEND_APPS_CORE_DIR . 'includes/records/render/community-channels.php';
@@ -351,6 +352,7 @@ function agend_apps_core_bootstrap() {
 	require_once AGEND_APPS_CORE_DIR . 'includes/jobs-submissions.php';
 	Agend_Apps_Jobs_Credits::register();
 	require_once AGEND_APPS_CORE_DIR . 'includes/api/sites.php';
+	require_once AGEND_APPS_CORE_DIR . 'includes/api/forms.php';
 	require_once AGEND_APPS_CORE_DIR . 'includes/api/atlas.php';
 	require_once AGEND_APPS_CORE_DIR . 'includes/api/sso.php';
 
@@ -402,6 +404,7 @@ function agend_apps_core_bootstrap() {
 	require_once AGEND_APPS_CORE_DIR . 'includes/rest/lms-routes.php';
 	require_once AGEND_APPS_CORE_DIR . 'includes/rest/crm-routes.php';
 	require_once AGEND_APPS_CORE_DIR . 'includes/rest/sites-routes.php';
+	require_once AGEND_APPS_CORE_DIR . 'includes/rest/forms-routes.php';
 	require_once AGEND_APPS_CORE_DIR . 'includes/rest/account-link-routes.php';
 	require_once AGEND_APPS_CORE_DIR . 'includes/rest/resources-routes.php';
 
@@ -492,6 +495,7 @@ function agend_apps_core_register_rest_routes() {
 	agend_apps_register_lms_routes();
 	agend_apps_register_crm_routes();
 	agend_apps_register_sites_routes();
+	agend_apps_register_forms_routes();
 	agend_apps_register_account_link_routes();
 	agend_apps_register_member_summary_routes();
 	agend_apps_register_loop_my_communities_routes();

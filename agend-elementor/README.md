@@ -31,6 +31,10 @@ The **Agend Learning Pathways** widget (block: **Agend Learning Pathways**) is t
 - Needs the `lms.paths.browse` scope; without it the widget draws nothing for visitors. It needs no sign-in, in any member sign-in mode.
 - Needs Agend Apps Core 1.70.0 or newer; with an older core the widget is not registered.
 
+## Agend Form
+
+Drag **Agend Form** onto the page and choose the published form in the Form settings. Use the style settings to set a submit button background or leave it blank to inherit the website theme. The editor previews the form or explains why it will open on the member portal. See [Agend Apps Core](../agend-apps-core/README.md#agend-form) for API key and Turnstile setup.
+
 ## Agend Credential Check
 
 The **Agend Credential Check** widget (block: **Agend Credential Check**) is the `credential-check` core surface: a form where a visitor checks a certificate code or a badge link against the Agend learning record. It runs from a script that calls Agend Apps Core's own route. See "Credential check" and "Public certificate and badge lookups" in `agend-apps-core/README.md` for how it reads, throttles and fails.
