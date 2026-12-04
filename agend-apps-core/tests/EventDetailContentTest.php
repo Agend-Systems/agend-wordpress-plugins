@@ -6,6 +6,7 @@ namespace Agend\Tests\Core;
 
 use Agend\Tests\TestCase;
 use DateTimeZone;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Test;
 use WP_Post;
 
@@ -14,7 +15,7 @@ require_once AGEND_TESTS_ROOT . '/agend-apps-core/includes/records/ssr-detail.ph
 require_once AGEND_TESTS_ROOT . '/agend-apps-core/includes/records/fragments.php';
 
 final class EventDetailContentTest extends TestCase {
-	private function render( array $extra = array() ): string {
+	private function render( array $extra = array(), string $content = '' ): string {
 		$event = array_merge( array(
 			'name' => 'Annual Conference',
 			'description' => '<p>About the event.</p>',
@@ -22,7 +23,70 @@ final class EventDetailContentTest extends TestCase {
 			'start_date' => '2027-02-28T14:00:00+10:30',
 			'end_date' => '2027-03-03T16:00:00+10:30',
 		), $extra );
-		return agend_apps_records_render_events_detail( $event, 'conference', new WP_Post( array( 'ID' => 1 ) ) );
+		return agend_apps_records_render_events_detail( $event, 'conference', new WP_Post( array( 'ID' => 1, 'post_content' => $content ) ) );
+	}
+
+	public static function headingSettings(): array {
+		$cases = array();
+		foreach ( array( 'block', 'elementor' ) as $editor ) {
+			$cases[ "$editor/default" ] = array( $editor, array(), 'About This Event' );
+			$cases[ "$editor/on" ] = array( $editor, array( 'show_about_heading' => 'block' === $editor ? true : 'yes' ), 'About This Event' );
+			$cases[ "$editor/off" ] = array( $editor, array( 'show_about_heading' => 'block' === $editor ? false : '', 'about_heading_text' => 'Hidden heading' ), null );
+			$cases[ "$editor/custom" ] = array( $editor, array( 'about_heading_text' => 'Programme <Overview> & Details' ), 'Programme &lt;Overview&gt; &amp; Details' );
+			$cases[ "$editor/empty" ] = array( $editor, array( 'about_heading_text' => '' ), 'About This Event' );
+			$cases[ "$editor/whitespace" ] = array( $editor, array( 'about_heading_text' => " \t\n\r " ), 'About This Event' );
+			$cases[ "$editor/padded" ] = array( $editor, array( 'about_heading_text' => " \tProgramme Overview\n " ), 'Programme Overview' );
+		}
+		return $cases;
+	}
+
+	#[Test]
+	#[DataProvider( 'headingSettings' )]
+	public function should_honour_the_saved_about_heading_without_changing_other_sections( string $editor, array $settings, ?string $title ): void {
+		$content = '<!-- wp:group --><!-- wp:agend-apps/events-catalogue ' . wp_json_encode( $settings ) . ' /--><!-- /wp:group -->';
+		if ( 'elementor' === $editor ) {
+			update_post_meta( 1, '_elementor_edit_mode', 'builder' );
+			update_post_meta( 1, '_elementor_data', wp_json_encode( array( array(
+				'elType' => 'container',
+				'elements' => array( array( 'elType' => 'widget', 'widgetType' => 'agend-events-catalogue', 'settings' => $settings ) ),
+			) ) ) );
+			// Elementor settings win over obsolete block content.
+			$content = '<!-- wp:agend-apps/events-catalogue {"about_heading_text":"Stale heading"} /-->';
+		}
+		$html = $this->render( array(
+			'speakers' => array( array( 'name' => 'Alex' ) ),
+			'gallery_images' => array( 'https://example.test/one.jpg' ),
+			'sponsors' => array( array( 'name' => 'Sponsor' ) ),
+		), $content );
+
+		self::assertSame( 1, preg_match( '/<section class="agend-ev-detail__section">(.*?)<\/section>/s', $html, $section ) );
+		self::assertStringContainsString( '<div class="agend-ev-detail__body-text"><p>About the event.</p></div>', $section[1] );
+		if ( null === $title ) {
+			self::assertStringNotContainsString( '<h2', $section[1] );
+		} else {
+			self::assertStringContainsString( '<h2 class="agend-ev-detail__section-title">' . $title . '</h2>', $section[1] );
+		}
+		foreach ( array( 'Presenters', 'Gallery', 'Sponsors' ) as $heading ) {
+			self::assertStringContainsString( '<h2 class="agend-ev-detail__section-title">' . $heading . '</h2>', $html );
+		}
+	}
+
+	#[Test]
+	public function should_preserve_the_default_heading_when_the_host_has_no_catalogue_settings(): void {
+		self::assertStringContainsString( '<h2 class="agend-ev-detail__section-title">About This Event</h2>', $this->render() );
+	}
+
+	#[Test]
+	public function should_ignore_old_elementor_settings_after_switching_back_to_blocks(): void {
+		update_post_meta( 1, '_elementor_data', array( array( 'elType' => 'widget', 'widgetType' => 'agend-events-catalogue', 'settings' => array( 'show_about_heading' => '' ) ) ) );
+		self::assertStringContainsString( '>About This Event</h2>', $this->render() );
+	}
+
+	#[Test]
+	public function should_not_add_a_heading_or_description_section_when_the_description_is_empty(): void {
+		$html = $this->render( array( 'description' => '' ) );
+		self::assertStringNotContainsString( '>About This Event<', $html );
+		self::assertStringNotContainsString( 'agend-ev-detail__body-text', $html );
 	}
 
 	#[Test]

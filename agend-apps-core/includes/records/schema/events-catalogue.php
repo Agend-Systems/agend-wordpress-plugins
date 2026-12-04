@@ -53,6 +53,25 @@ function agend_apps_records_schema_events_catalogue(): array {
 				),
 			),
 			array(
+				'id'     => 'section_event_detail',
+				'label'  => __( 'Event Detail', 'agend-apps-core' ),
+				'fields' => array(
+					array(
+						'name'    => 'show_about_heading',
+						'label'   => __( 'Show "About this event" heading', 'agend-apps-core' ),
+						'type'    => 'toggle',
+						'default' => true,
+					),
+					array(
+						'name'      => 'about_heading_text',
+						'label'     => __( 'Heading text', 'agend-apps-core' ),
+						'type'      => 'text',
+						'default'   => __( 'About This Event', 'agend-apps-core' ),
+						'condition' => array( 'show_about_heading' => 'yes' ),
+					),
+				),
+			),
+			array(
 				'id'     => 'section_layout',
 				'label'  => __( 'Layout', 'agend-apps-core' ),
 				'fields' => array(

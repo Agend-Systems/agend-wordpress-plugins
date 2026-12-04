@@ -23,7 +23,27 @@
   };
 
   var DEEP_LINK_PARAM = 'agend_event';
+  var MAX_SEATS_PER_BOOKING = 20;
   var PAY_PARAM = 'agend_pay';
+
+  // The gateway's attendee answer limits (POST /v1/events/{slug}/register and
+  // the cart attendee schema): per seat at most 100 answers, each key up to
+  // 100 characters, each text value up to 5000 characters and each list up to
+  // 100 items. Checked here so a visitor sees the problem on the field rather
+  // than as a refused booking.
+  var MAX_ANSWERS_PER_SEAT = 100;
+  var MAX_ANSWER_KEY_LENGTH = 100;
+  var MAX_ANSWER_TEXT_LENGTH = 5000;
+  var MAX_ANSWER_LIST_ITEMS = 100;
+
+  // The gateway reports this reason (error.details.reason) on register, pay
+  // and cart when the organisation does not accept guest bookings.
+  var GUEST_SIGN_IN_REASON = 'guest_event_sign_in_required';
+
+  // A capacity at or above this is the gateway's "unlimited" sentinel, never a
+  // real count. The API sends isUnlimited with it; this is the fallback when a
+  // response predates that flag.
+  var UNLIMITED_CAPACITY_SENTINEL = 1000000;
 
   // The organisation timezone (IANA name, from cfg.timezone) — the FALLBACK for
   // rendering event times when an event carries no timezone of its own. Event
@@ -105,6 +125,49 @@
     });
   }
 
+  // The gateway's error from a proxied response, or null when the body is not
+  // an error. The WordPress REST proxy returns a refused call as
+  // { code, message, data: { status_code, body: { error } } }; a body that
+  // carries the gateway envelope directly has { success: false, error }.
+  // Returns { status, code, message, details }.
+  function gatewayError(body) {
+    if (!body || typeof body !== 'object') return null;
+    var data = body.data && typeof body.data === 'object' ? body.data : null;
+    var upstream = data && data.body && typeof data.body === 'object' ? data.body.error : null;
+    if (upstream && typeof upstream === 'object') {
+      return {
+        status: data.status_code,
+        code: upstream.code || body.code || '',
+        message: upstream.message || body.message || '',
+        details: upstream.details && typeof upstream.details === 'object' ? upstream.details : {},
+      };
+    }
+    if (body.error && typeof body.error === 'object') {
+      return {
+        status: body.status_code,
+        code: body.error.code || '',
+        message: body.error.message || '',
+        details: body.error.details && typeof body.error.details === 'object' ? body.error.details : {},
+      };
+    }
+    if (body.success === false || (typeof body.code === 'string' && data && data.status_code)) {
+      return {
+        status: data && data.status_code,
+        code: body.code || '',
+        message: body.message || '',
+        details: {},
+      };
+    }
+    return null;
+  }
+
+  function bookingError(failure, fallback, lineId) {
+    var error = new Error((failure && failure.message) || fallback);
+    error.gateway = failure || null;
+    if (lineId !== undefined) error.lineId = lineId;
+    return error;
+  }
+
   function unwrapList(body) {
     if (body && Array.isArray(body.data)) {
       return { items: body.data, pagination: (body.meta && body.meta.pagination) || null };
@@ -148,14 +211,14 @@
       body: JSON.stringify(payload),
     }).then(function (res) {
       return res.json().then(function (body) {
-        return { status: res.status, data: body && body.data };
+        return { status: res.status, body: body, data: body && body.data };
       });
     }).then(function (result) {
       if (result.status !== 200) {
-        var message = (result.data && result.data.body && result.data.body.error && result.data.body.error.message)
-          ? result.data.body.error.message
-          : 'Unable to add to cart. Please try again.';
-        throw new Error(message);
+        var failure = gatewayError(result.body) || { code: '', message: '', details: {} };
+        var error = new Error(failure.message || 'Unable to add to cart. Please try again.');
+        error.gateway = failure;
+        throw error;
       }
       if (result.data && result.data.guestSessionToken && window.AgendCartSession) {
         window.AgendCartSession.setToken(result.data.guestSessionToken);
@@ -167,25 +230,288 @@
   // Maps a registration line's per-seat rows to the cart attendee shape. A seat
   // with both a name and email is transmitted as a `named` attendee (the cart
   // schema requires an email or contact for a named attendee); any other seat
-  // is `unnamed` and defaults to the buyer at fulfilment. Returns undefined
-  // when no seat was named, so the line is added without attendee data.
-  function cartAttendeesForLine(line) {
+  // is `unnamed` and defaults to the buyer at fulfilment. A seat's attendee
+  // question answers travel as `custom_fields`, keyed by field key, which the
+  // gateway validates against the event's attendee fields and copies onto the
+  // registration at fulfilment. Returns undefined when no seat carries a name
+  // or an answer, so the line is added without attendee data.
+  function cartAttendeesForLine(line, fields) {
     var rows = (line && line.attendeeRows) || [];
-    var anyNamed = false;
+    var anyDetail = false;
     var attendees = rows.map(function (row) {
       var name = ((row && row.name) || '').trim();
       var email = ((row && row.email) || '').trim();
+      var attendee = { beneficiary_type: 'unnamed' };
       if (name && email) {
-        anyNamed = true;
-        return {
+        anyDetail = true;
+        attendee = {
           beneficiary_type: 'named',
           beneficiary_name: name,
           beneficiary_email: email,
         };
       }
-      return { beneficiary_type: 'unnamed' };
+      var answers = seatAnswers(fields, row && row.answers);
+      if (answers) {
+        anyDetail = true;
+        attendee.custom_fields = answers;
+      }
+      return attendee;
     });
-    return anyNamed ? attendees : undefined;
+    return anyDetail ? attendees : undefined;
+  }
+
+  // Attendee questions (SPEC-EVENTS-20261202-run-a-simple-event US-2.4). The
+  // event's active attendee fields, in their configured order. A failed or
+  // empty load yields no fields, so the booking behaves as it did before
+  // questions existed.
+  var MULTI_CHOICE_FIELD_TYPES = { multi_select: true, checkbox_group: true };
+  var BOOLEAN_FIELD_TYPES = { checkbox: true, toggle: true };
+  var INPUT_FIELD_TYPES = {
+    text: 'text',
+    email: 'email',
+    phone: 'tel',
+    url: 'url',
+    number: 'number',
+    date: 'date',
+    datetime: 'datetime-local',
+  };
+  var fieldIdCounter = 0;
+
+  function attendeeFieldsFrom(body) {
+    return unwrapList(body).items
+      .filter(function (field) {
+        // A key longer than the gateway accepts could never be answered.
+        return field && typeof field.field_key === 'string' && field.field_key &&
+          field.field_key.length <= MAX_ANSWER_KEY_LENGTH && field.is_active !== false;
+      })
+      .map(function (field, index) {
+        return { field: field, index: index };
+      })
+      .sort(function (a, b) {
+        var order = (Number(a.field.sort_order) || 0) - (Number(b.field.sort_order) || 0);
+        return order || a.index - b.index;
+      })
+      .map(function (entry) {
+        return entry.field;
+      });
+  }
+
+  function loadAttendeeFields(slug) {
+    return apiGet('/events/' + encodeURIComponent(slug) + '/attendee-fields', {})
+      .then(attendeeFieldsFrom)
+      .catch(function () {
+        return [];
+      });
+  }
+
+  function fieldOptions(field) {
+    return (Array.isArray(field.options) ? field.options : []).filter(function (option) {
+      return option && option.value !== undefined && option.value !== null;
+    });
+  }
+
+  function isBlankAnswer(value) {
+    if (value === undefined || value === null) return true;
+    if (typeof value === 'string') return value.trim() === '';
+    if (Array.isArray(value)) return value.length === 0;
+    return false;
+  }
+
+  // The answers to send for one seat, in the value shape each field type
+  // validates against, or undefined when the seat answered nothing.
+  function seatAnswers(fields, answers) {
+    var out = {};
+    var any = false;
+    var count = 0;
+    (fields || []).forEach(function (field) {
+      var value = answers ? answers[field.field_key] : undefined;
+      if (isBlankAnswer(value) || count >= MAX_ANSWERS_PER_SEAT) return;
+      if (field.field_type === 'number') {
+        value = Number(value);
+        if (isNaN(value)) return;
+      } else if (field.field_type === 'array' && typeof value === 'string') {
+        value = value.split(',').map(function (part) { return part.trim(); }).filter(Boolean);
+        if (!value.length) return;
+      } else if (typeof value === 'string') {
+        value = value.trim();
+      }
+      out[field.field_key] = value;
+      any = true;
+      count++;
+    });
+    return any ? out : undefined;
+  }
+
+  // Why one seat's answer to a question would be refused, or '' when it is
+  // fine. Mirrors the gateway: a required question needs an answer, a
+  // required tick box must be ticked (a required toggle accepts either
+  // answer), text stays within 5000 characters and a list within 100 items.
+  function answerProblem(field, value) {
+    if (field.field_type === 'checkbox') {
+      return field.is_required && value !== true ? 'Tick this box to continue.' : '';
+    }
+    if (BOOLEAN_FIELD_TYPES[field.field_type]) return '';
+    if (isBlankAnswer(value)) {
+      return field.is_required ? 'Answer this question to continue.' : '';
+    }
+    if (typeof value === 'string' && value.length > MAX_ANSWER_TEXT_LENGTH) {
+      return 'Keep this answer to ' + MAX_ANSWER_TEXT_LENGTH + ' characters or fewer.';
+    }
+    var items = Array.isArray(value) ? value
+      : (field.field_type === 'array' && typeof value === 'string'
+        ? value.split(',').filter(function (part) { return part.trim(); })
+        : null);
+    if (items && items.length > MAX_ANSWER_LIST_ITEMS) {
+      return 'Choose or enter no more than ' + MAX_ANSWER_LIST_ITEMS + ' items.';
+    }
+    return '';
+  }
+
+  function choiceInput(type, name, option, checked, onChange) {
+    var wrap = el('label', 'agend-ev-reg__choice');
+    var input = el('input');
+    input.type = type;
+    input.name = name;
+    input.value = String(option.value);
+    input.checked = checked;
+    input.addEventListener('change', onChange);
+    wrap.appendChild(input);
+    wrap.appendChild(el('span', null, option.label || option.value));
+    return wrap;
+  }
+
+  // Renders one attendee question bound to a seat's answers object. Field
+  // types the widget has no control for fall back to a text input. Returns
+  // the wrapper plus a setError(message) the submit check uses for the inline
+  // message.
+  function renderAttendeeField(field, answers) {
+    var id = 'agend-ev-q-' + (++fieldIdCounter);
+    var type = field.field_type;
+    var options = fieldOptions(field);
+    var key = field.field_key;
+    var wrap = el('div', 'agend-ev-reg__field agend-ev-reg__question');
+    wrap.setAttribute('data-field-key', key);
+    var labelText = (field.name || key) + (field.is_required ? ' *' : '');
+    var help = field.help_text ? el('span', 'agend-ev-reg__field-help', field.help_text) : null;
+    if (help) help.id = id + '-help';
+    var error = el('span', 'agend-ev-reg__field-error');
+    error.id = id + '-error';
+    error.style.display = 'none';
+    var describedBy = (help ? help.id + ' ' : '') + error.id;
+    var control;
+    var focusTarget;
+
+    if ((type === 'select' || type === 'multi_select') && options.length) {
+      control = el('select', 'agend-ev-reg__input');
+      control.id = id;
+      control.multiple = type === 'multi_select';
+      if (!control.multiple) {
+        var placeholder = el('option', null, 'Select…');
+        placeholder.value = '';
+        control.appendChild(placeholder);
+      }
+      var current = answers[key];
+      options.forEach(function (option) {
+        var opt = el('option', null, option.label || option.value);
+        opt.value = String(option.value);
+        opt.selected = control.multiple
+          ? Array.isArray(current) && current.indexOf(opt.value) !== -1
+          : current === opt.value;
+        control.appendChild(opt);
+      });
+      control.addEventListener('change', function () {
+        answers[key] = control.multiple
+          ? Array.prototype.filter.call(control.options, function (o) { return o.selected; }).map(function (o) { return o.value; })
+          : control.value;
+      });
+      focusTarget = control;
+    } else if ((type === 'radio' || type === 'checkbox_group') && options.length) {
+      control = el('div', 'agend-ev-reg__choices');
+      control.setAttribute('role', type === 'radio' ? 'radiogroup' : 'group');
+      control.setAttribute('aria-labelledby', id + '-label');
+      options.forEach(function (option) {
+        var value = String(option.value);
+        var isRadio = type === 'radio';
+        var checked = isRadio
+          ? answers[key] === value
+          : Array.isArray(answers[key]) && answers[key].indexOf(value) !== -1;
+        control.appendChild(choiceInput(isRadio ? 'radio' : 'checkbox', id, option, checked, function (e) {
+          if (isRadio) {
+            answers[key] = value;
+            return;
+          }
+          var selected = Array.isArray(answers[key]) ? answers[key].slice() : [];
+          var at = selected.indexOf(value);
+          if (e.target.checked && at === -1) selected.push(value);
+          if (!e.target.checked && at !== -1) selected.splice(at, 1);
+          answers[key] = selected;
+        }));
+      });
+      focusTarget = control.querySelector('input');
+    } else if (BOOLEAN_FIELD_TYPES[type]) {
+      control = el('input');
+      control.type = 'checkbox';
+      control.id = id;
+      if (typeof answers[key] !== 'boolean') answers[key] = false;
+      control.checked = answers[key];
+      control.addEventListener('change', function () {
+        answers[key] = control.checked;
+      });
+      focusTarget = control;
+    } else if (type === 'paragraph') {
+      control = el('textarea', 'agend-ev-reg__input');
+      control.id = id;
+      control.rows = 3;
+      control.maxLength = MAX_ANSWER_TEXT_LENGTH;
+      control.value = answers[key] || '';
+      control.addEventListener('input', function () {
+        answers[key] = control.value;
+      });
+      focusTarget = control;
+    } else {
+      control = textInput(INPUT_FIELD_TYPES[type] || 'text');
+      control.id = id;
+      if (control.type !== 'number' && control.type !== 'date' && control.type !== 'datetime-local') {
+        control.maxLength = MAX_ANSWER_TEXT_LENGTH;
+      }
+      control.value = answers[key] === undefined || answers[key] === null ? '' : String(answers[key]);
+      control.addEventListener('input', function () {
+        answers[key] = control.value;
+      });
+      focusTarget = control;
+    }
+
+    var label = el(control.tagName === 'DIV' ? 'span' : 'label', 'agend-ev-reg__field-label', labelText);
+    label.id = id + '-label';
+    if (control.tagName !== 'DIV') label.htmlFor = id;
+    if (field.is_required) {
+      (control.tagName === 'DIV' ? control : focusTarget).setAttribute('aria-required', 'true');
+    }
+    (control.tagName === 'DIV' ? control : focusTarget).setAttribute('aria-describedby', describedBy);
+    wrap.appendChild(label);
+    wrap.appendChild(control);
+    if (help) wrap.appendChild(help);
+    wrap.appendChild(error);
+
+    return {
+      node: wrap,
+      field: field,
+      setError: function (message) {
+        var target = control.tagName === 'DIV' ? control : focusTarget;
+        if (message) {
+          error.textContent = message;
+          error.style.display = '';
+          target.setAttribute('aria-invalid', 'true');
+        } else {
+          error.textContent = '';
+          error.style.display = 'none';
+          target.removeAttribute('aria-invalid');
+        }
+      },
+      focus: function () {
+        if (focusTarget) focusTarget.focus();
+      },
+    };
   }
 
   // Theme tokens in site config are either hex (#RRGGBB) or shadcn-style HSL
@@ -271,13 +597,37 @@
   }
 
   // Reduce (possibly HTML) rich text to plain text for card excerpts.
+  // Parsed in a DOMParser document, which has no browsing context: its scripts
+  // never run and its images never load, so an onerror handler in API text
+  // cannot fire. innerHTML on an element of this document would run it.
   function stripHtml(html) {
     if (!html) {
       return '';
     }
-    var tmp = document.createElement('div');
-    tmp.innerHTML = html;
-    return (tmp.textContent || tmp.innerText || '').replace(/\s+/g, ' ').trim();
+    var text;
+    try {
+      text = new window.DOMParser().parseFromString(String(html), 'text/html').body.textContent;
+    } catch (error) {
+      text = dropTags(String(html));
+    }
+    return (text || '').replace(/\s+/g, ' ').trim();
+  }
+
+  // Replaces each `<...>` with a space in one pass. A `<` with no `>` after it
+  // stays as text, and so does everything after it, since no tag can close.
+  function dropTags(html) {
+    var out = '';
+    var from = 0;
+    while (from < html.length) {
+      var open = html.indexOf('<', from);
+      var close = open === -1 ? -1 : html.indexOf('>', open);
+      if (close === -1) {
+        return out + html.slice(from);
+      }
+      out += html.slice(from, open) + ' ';
+      from = close + 1;
+    }
+    return out;
   }
 
   // Render semi-trusted CMS rich text (event descriptions authored by
@@ -548,6 +898,9 @@
       if (tl) {
         pills.appendChild(el('span', 'agend-ev-pill agend-ev-pill--type', tl));
       }
+      if (event.member_only) {
+        pills.appendChild(el('span', 'agend-ev-pill agend-ev-pill--members', 'Members only'));
+      }
       body.appendChild(pills);
     }
 
@@ -655,6 +1008,12 @@
     return container;
   }
 
+  function calendarLink(event) {
+    var calendar = el('a', 'agend-ev-detail__calendar', 'Add to Calendar');
+    calendar.href = restBase().replace(/\/$/, '') + '/events/' + encodeURIComponent(event.slug) + '/ical';
+    return calendar;
+  }
+
   function renderDetail(event, cfg, onBack, onRegister) {
     var wrap = el('div', 'agend-ev-detail');
 
@@ -676,6 +1035,9 @@
     if (tl) {
       heroPills.appendChild(el('span', 'agend-ev-pill agend-ev-pill--type', tl));
     }
+    if (event.member_only) {
+      heroPills.appendChild(el('span', 'agend-ev-pill agend-ev-pill--members', 'Members only'));
+    }
     heroInner.appendChild(heroPills);
     heroInner.appendChild(el('h2', 'agend-ev-detail__title', event.name || ''));
     heroInner.appendChild(el('div', 'agend-ev-detail__meta', [dateRange(event.start_date, event.end_date, event.timezone), event.venue_name || (event.venue_type === 'virtual' ? 'Online' : 'TBA')].filter(Boolean).join(' · ')));
@@ -687,7 +1049,11 @@
 
     if (event.description) {
       var about = el('section', 'agend-ev-detail__section');
-      about.appendChild(el('h3', 'agend-ev-detail__section-title', 'About This Event'));
+      var aboutHeading = cfg.aboutHeading || {};
+      if (aboutHeading.show !== false) {
+        var aboutTitle = typeof aboutHeading.title === 'string' ? aboutHeading.title.trim() : '';
+        about.appendChild(el('h3', 'agend-ev-detail__section-title', aboutTitle || 'About This Event'));
+      }
       var para = el('div', 'agend-ev-detail__body-text');
       setSafeHtml(para, event.description);
       about.appendChild(para);
@@ -764,69 +1130,81 @@
     var reg = el('div', 'agend-ev-detail__panel agend-ev-detail__panel--register');
     reg.appendChild(el('h3', 'agend-ev-detail__panel-title', 'Registration'));
 
-    // Signed-in member already registered: show the state and offer additional
-    // seats instead of the default CTA (SPEC-CORE-20260722 US-2.3).
-    var isRegistered = !!event.my_registration;
-    if (isRegistered) {
-      reg.appendChild(el('div', 'agend-ev-detail__registered', '✓ You’re registered for this event'));
-    }
-
-    var ctaLabel = event.sold_out
-      ? 'Sold Out'
-      : (isRegistered ? 'Register Another Attendee' : 'Register Now');
-    var registerBtn = el('button', 'agend-ev-detail__cta', ctaLabel);
-    if (event.sold_out) {
-      registerBtn.disabled = true;
-    }
-    registerBtn.setAttribute('data-agend-event-slug', event.slug);
-    registerBtn.addEventListener('click', function () {
-      if (!event.sold_out && typeof onRegister === 'function') {
-        onRegister(event);
-      }
-    });
-    reg.appendChild(registerBtn);
-    var calendar = el('a', 'agend-ev-detail__calendar', 'Add to Calendar');
-    calendar.href = restBase().replace(/\/$/, '') + '/events/' + encodeURIComponent(event.slug) + '/ical';
-    reg.appendChild(calendar);
-    var group = viewerGroup(event);
-    if (group === 'member' || group === 'corporate') {
-      reg.appendChild(el('p', 'agend-ev-detail__note', 'Your member or organisation rate is shown where available. Final pricing is confirmed at checkout.'));
+    // A members-only teaser has nothing to register for: the gateway withholds
+    // its tickets, so the panel says who the event is for instead.
+    if (isMemberOnlyTeaser(event)) {
+      reg.appendChild(renderMemberOnlyNotice(event, cfg));
+      reg.appendChild(calendarLink(event));
+      side.appendChild(reg);
     } else {
-      reg.appendChild(el('p', 'agend-ev-detail__note', 'The non-member rate is shown where available. Final pricing is confirmed at checkout.'));
-    }
-    side.appendChild(reg);
+      // Signed-in member already registered: show the state and offer additional
+      // seats instead of the default CTA (SPEC-CORE-20260722 US-2.3).
+      var isRegistered = !!event.my_registration;
+      if (isRegistered) {
+        reg.appendChild(el('div', 'agend-ev-detail__registered', '✓ You’re registered for this event'));
+      }
 
-    // Tickets panel: all ticket types with the viewer's applicable price
-    // highlighted (SPEC-CORE-20260722 US-2.3). Fetched async; removed if the
-    // event has no purchasable tickets or the fetch fails.
-    var ticketsPanel = el('div', 'agend-ev-detail__panel agend-ev-detail__panel--tickets');
-    ticketsPanel.appendChild(el('h3', 'agend-ev-detail__panel-title', 'Tickets'));
-    var ticketsBody = el('div', 'agend-ev-detail__tickets');
-    ticketsBody.appendChild(el('div', 'agend-ev-status', 'Loading tickets…'));
-    ticketsPanel.appendChild(ticketsBody);
-    side.appendChild(ticketsPanel);
+      var ctaLabel = event.sold_out
+        ? 'Sold Out'
+        : (isRegistered ? 'Register Another Attendee' : 'Register Now');
+      var registerBtn = el('button', 'agend-ev-detail__cta', ctaLabel);
+      if (event.sold_out) {
+        registerBtn.disabled = true;
+      }
+      registerBtn.setAttribute('data-agend-event-slug', event.slug);
+      registerBtn.addEventListener('click', function () {
+        if (!event.sold_out && typeof onRegister === 'function') {
+          onRegister(event);
+        }
+      });
+      reg.appendChild(registerBtn);
+      reg.appendChild(calendarLink(event));
+      var group = viewerGroup(event);
+      if (group === 'member' || group === 'corporate') {
+        reg.appendChild(el('p', 'agend-ev-detail__note', 'Your member or organisation rate is shown where available. Final pricing is confirmed at checkout.'));
+      } else {
+        reg.appendChild(el('p', 'agend-ev-detail__note', 'The non-member rate is shown where available. Final pricing is confirmed at checkout.'));
+      }
+      side.appendChild(reg);
 
-    apiGet('/events/' + encodeURIComponent(event.slug) + '/tickets', {}).then(function (body) {
-      var items = unwrapList(body).items;
-      if (!items.length) {
+      // Tickets panel: all ticket types with the viewer's applicable price
+      // highlighted (SPEC-CORE-20260722 US-2.3). Fetched async; removed if the
+      // event has no purchasable tickets or the fetch fails.
+      var ticketsPanel = el('div', 'agend-ev-detail__panel agend-ev-detail__panel--tickets');
+      ticketsPanel.appendChild(el('h3', 'agend-ev-detail__panel-title', 'Tickets'));
+      var ticketsBody = el('div', 'agend-ev-detail__tickets');
+      ticketsBody.appendChild(el('div', 'agend-ev-status', 'Loading tickets…'));
+      ticketsPanel.appendChild(ticketsBody);
+      side.appendChild(ticketsPanel);
+
+      apiGet('/events/' + encodeURIComponent(event.slug) + '/tickets', {}).then(function (body) {
+        var items = unwrapList(body).items;
+        if (!items.length) {
+          if (ticketsPanel.parentNode) {
+            ticketsPanel.parentNode.removeChild(ticketsPanel);
+          }
+          return;
+        }
+        ticketsBody.innerHTML = '';
+        items.forEach(function (entry) {
+          var ticket = entry.ticket || entry;
+          var block = el('div', 'agend-ev-detail__ticket');
+          block.appendChild(el('span', 'agend-ev-detail__ticket-name', ticket.name || 'Ticket'));
+          block.appendChild(ticketPriceRows(entry, group));
+          // The same for every viewer, as the server-rendered panel must be
+          // (its HTML can sit in a shared object cache); the registration view
+          // says what the restriction means for this viewer.
+          if (ticketAudience(entry)) {
+            block.appendChild(audienceNote(entry, 'label'));
+          }
+          ticketsBody.appendChild(block);
+        });
+      }).catch(function () {
         if (ticketsPanel.parentNode) {
           ticketsPanel.parentNode.removeChild(ticketsPanel);
         }
-        return;
-      }
-      ticketsBody.innerHTML = '';
-      items.forEach(function (entry) {
-        var ticket = entry.ticket || entry;
-        var block = el('div', 'agend-ev-detail__ticket');
-        block.appendChild(el('span', 'agend-ev-detail__ticket-name', ticket.name || 'Ticket'));
-        block.appendChild(ticketPriceRows(entry, group));
-        ticketsBody.appendChild(block);
       });
-    }).catch(function () {
-      if (ticketsPanel.parentNode) {
-        ticketsPanel.parentNode.removeChild(ticketsPanel);
-      }
-    });
+    }
 
     var facts = el('div', 'agend-ev-detail__panel');
     facts.appendChild(el('h3', 'agend-ev-detail__panel-title', 'Details'));
@@ -1314,7 +1692,7 @@
     return null;
   }
 
-  function eventCheckoutSignIn(cfg, slug, lines) {
+  function checkoutSignInDestination(cfg) {
     if (!cfg.checkoutSignInUrl) return null;
     var destination;
     try {
@@ -1324,11 +1702,22 @@
     }
     if (destination.origin !== window.location.origin || destination.username || destination.password) return null;
     destination.searchParams.set('agend_event_signin', '1');
-    var link = el('a', 'agend-ev-reg__signin', 'Sign in for member pricing');
-    link.href = destination.href;
+    return destination;
+  }
+
+  // Sends the visitor to the checkout sign-in page, remembering this event
+  // (and any ticket quantities already chosen) so they come back to book it.
+  function signInAndResume(link, slug, lines) {
     link.addEventListener('click', function (event) {
       var target = new URL(window.location.href);
       target.searchParams.set('agend_resume_booking', slug);
+      // A WordPress login destination returns through redirect_to, so point it
+      // back at this event with the resume flag.
+      var destination = new URL(link.href, window.location.href);
+      if (destination.searchParams.has('redirect_to')) {
+        destination.searchParams.set('redirect_to', target.href);
+        link.href = destination.href;
+      }
       var quantities = Object.keys(lines).reduce(function (selected, id) {
         if (lines[id].qty > 0) selected[id] = lines[id].qty;
         return selected;
@@ -1345,7 +1734,237 @@
       event.preventDefault();
       window.location.assign(link.href);
     });
+  }
+
+  function eventCheckoutSignIn(cfg, slug, lines) {
+    var destination = checkoutSignInDestination(cfg);
+    if (!destination) return null;
+    var link = el('a', 'agend-ev-reg__signin', 'Sign in for member pricing');
+    link.href = destination.href;
+    signInAndResume(link, slug, lines);
     return link;
+  }
+
+  // -- Members-only events --------------------------------------------------
+
+  // A members-only event reaches a viewer who is not an entitled member as a
+  // teaser: its protected details are withheld and the gateway refuses its
+  // tickets, so there is nothing to register for.
+  function isMemberOnlyTeaser(event) {
+    return !!(event && event.teaser && event.teaser.access === 'member_only');
+  }
+
+  // Whether the viewer is signed in the way this site's member sign-in mode
+  // needs. In `credentials` mode only a stored member session reaches the
+  // gateway as a member; a WordPress login alone does not.
+  function memberSignedIn() {
+    var page = window.agendApps || {};
+    if (page.memberAuthMode === 'credentials') {
+      return page.loggedIn === true;
+    }
+    return page.signedIn === true || page.loggedIn === true;
+  }
+
+  // From the registration view, `lines` carries the chosen quantities, and the
+  // visitor comes back to the registration view with them, through the
+  // WordPress login as well as the checkout sign-in page.
+  function memberOnlySignInLink(cfg, slug, lines) {
+    var link = el('a', 'agend-ev-detail__cta agend-ev-members-only__cta', 'Sign in to register');
+    var destination = checkoutSignInDestination(cfg);
+    if (destination) {
+      link.href = destination.href;
+      signInAndResume(link, slug, lines || {});
+      return link;
+    }
+    var login;
+    try {
+      login = new URL(cfg.loginUrl || '/wp-login.php', window.location.href);
+      var back = new URL(window.location.href);
+      if (lines) {
+        back.searchParams.set('agend_resume_booking', slug);
+      }
+      login.searchParams.set('redirect_to', back.href);
+    } catch (error) {
+      return link;
+    }
+    link.href = login.href;
+    if (lines) {
+      signInAndResume(link, slug, lines);
+    }
+    return link;
+  }
+
+  function renderMemberOnlyNotice(event, cfg) {
+    var notice = el('div', 'agend-ev-members-only');
+    if (memberSignedIn()) {
+      notice.appendChild(el('p', 'agend-ev-members-only__text', 'This event is for members. We couldn’t find a current membership for your account, so registration isn’t available.'));
+      return notice;
+    }
+    notice.appendChild(el('p', 'agend-ev-members-only__text', 'This event is for members. Sign in to see the full details and register.'));
+    notice.appendChild(memberOnlySignInLink(cfg, event.slug));
+    return notice;
+  }
+
+  // -- Audience-restricted tickets ------------------------------------------
+
+  // A ticket restricted to a group carries `audience: { label, eligible }`.
+  // `eligible` is true or false only when the gateway knew who was asking; null,
+  // or a gateway that does not send it yet, means unknown. Unknown is never
+  // read as eligible or as not eligible.
+  function ticketAudience(entry) {
+    var audience = entry && entry.audience;
+    if (!audience || typeof audience !== 'object') {
+      return null;
+    }
+    return {
+      label: typeof audience.label === 'string' ? audience.label.trim().replace(/\.+$/, '') : '',
+      eligible: audience.eligible === true ? true : (audience.eligible === false ? false : null),
+    };
+  }
+
+  // open: unrestricted. eligible: the viewer is in the audience. locked: the
+  // viewer is known not to be. signin: unknown and signed out, which the gateway
+  // always refuses. unknown: signed in, but the gateway did not say.
+  function ticketAccess(entry) {
+    var audience = ticketAudience(entry);
+    if (!audience) {
+      return 'open';
+    }
+    if (audience.eligible === true) {
+      return 'eligible';
+    }
+    if (audience.eligible === false) {
+      return 'locked';
+    }
+    return memberSignedIn() ? 'unknown' : 'signin';
+  }
+
+  function ticketBuyable(access) {
+    return access !== 'locked' && access !== 'signin';
+  }
+
+  var AUDIENCE_REASONS = {
+    locked: 'You are not eligible for this ticket yet.',
+    signin: 'Sign in with an eligible account to buy this ticket.',
+  };
+
+  function audienceNote(entry, access) {
+    var audience = ticketAudience(entry);
+    var note = el('p', 'agend-ev-audience agend-ev-audience--' + access);
+    note.appendChild(el('span', 'agend-ev-audience__label', audience.label || 'Restricted ticket'));
+    if (AUDIENCE_REASONS[access]) {
+      note.appendChild(document.createTextNode('. ' + AUDIENCE_REASONS[access]));
+    }
+    return note;
+  }
+
+  // The ticket's own description, where the organisation explains how to
+  // become eligible. Rich text goes through the same DOMPurify pass as event
+  // descriptions (and becomes plain text without it); plain text is set as
+  // text. Either way its bare web addresses are then linked.
+  function ticketDescriptionText(entry) {
+    var ticket = entry && entry.ticket;
+    return ticket && typeof ticket.description === 'string' ? ticket.description.trim() : '';
+  }
+
+  function ticketDescription(entry) {
+    var text = ticketDescriptionText(entry);
+    if (!text) {
+      return null;
+    }
+    var node = el('div', 'agend-ev-reg__ticket-desc');
+    if (/<[a-z][^>]*>/i.test(text)) {
+      setSafeHtml(node, text);
+    } else {
+      node.textContent = text;
+    }
+    linkWebAddresses(node);
+    return node;
+  }
+
+  // Drops sentence punctuation from the end of a matched address in one
+  // backwards pass. A closing `)` or `]` stays when it balances an opening one
+  // inside the address, as in `.../Test_(medicine)`.
+  function trimWebAddress(raw) {
+    var unmatched = { ')': 0, ']': 0 };
+    for (var i = 0; i < raw.length; i += 1) {
+      var ch = raw.charAt(i);
+      if (ch === '(') unmatched[')'] -= 1;
+      else if (ch === '[') unmatched[']'] -= 1;
+      else if (ch === ')' || ch === ']') unmatched[ch] += 1;
+    }
+    var end = raw.length;
+    while (end > 0) {
+      var last = raw.charAt(end - 1);
+      if ('.,;:!?'.indexOf(last) !== -1) {
+        end -= 1;
+      } else if ((last === ')' || last === ']') && unmatched[last] > 0) {
+        unmatched[last] -= 1;
+        end -= 1;
+      } else {
+        break;
+      }
+    }
+    return raw.slice(0, end);
+  }
+
+  // Wraps each bare http(s) address in a text node in a link, leaving text
+  // already inside a link alone. Builds nodes, never markup.
+  function linkWebAddresses(root) {
+    var walker = document.createTreeWalker(root, window.NodeFilter.SHOW_TEXT, null);
+    var textNodes = [];
+    while (walker.nextNode()) {
+      if (!(walker.currentNode.parentNode && walker.currentNode.parentNode.closest && walker.currentNode.parentNode.closest('a'))) {
+        textNodes.push(walker.currentNode);
+      }
+    }
+    textNodes.forEach(function (textNode) {
+      var text = textNode.nodeValue;
+      var pattern = /https?:\/\/[^\s<>"']+/g;
+      var parts = document.createDocumentFragment();
+      var last = 0;
+      var match;
+      while ((match = pattern.exec(text)) !== null) {
+        var url = trimWebAddress(match[0]);
+        parts.appendChild(document.createTextNode(text.slice(last, match.index)));
+        var link = el('a', 'agend-ev-reg__ticket-link', url);
+        link.href = url;
+        link.target = '_blank';
+        link.rel = 'noopener noreferrer';
+        parts.appendChild(link);
+        last = match.index + url.length;
+        pattern.lastIndex = last;
+      }
+      if (last === 0) {
+        return;
+      }
+      parts.appendChild(document.createTextNode(text.slice(last)));
+      textNode.parentNode.replaceChild(parts, textNode);
+    });
+  }
+
+  // The gateway's error from a proxied response: the WordPress proxy wraps it
+  // as data.body.error, the gateway itself as error.
+  // The cart refuses with details.reason `audience_restricted`; registration
+  // refuses with the code AUDIENCE_RESTRICTED.
+  function isAudienceRefusal(error) {
+    return !!error && ((error.details && error.details.reason === 'audience_restricted') || error.code === 'AUDIENCE_RESTRICTED');
+  }
+
+  function audienceRefusalMessage(entry) {
+    var ticket = (entry && entry.ticket) || {};
+    var audience = ticketAudience(entry);
+    var name = ticket.name || 'this ticket';
+    var forWhom = audience && audience.label ? ' (' + audience.label + ')' : '';
+    var message = memberSignedIn()
+      ? 'Your account is not eligible for ' + name + ' yet' + forWhom + '.'
+      : name + ' is only for eligible accounts' + forWhom + '. Sign in with an eligible account to buy it.';
+    if (audience && ticketDescriptionText(entry)) {
+      // Every restricted ticket shows its description, so this points at
+      // something on screen.
+      message += ' The ticket description explains how to become eligible.';
+    }
+    return message;
   }
 
   // Registration screen (US-EVT.9): ticket quantity selection, per-seat
@@ -1360,6 +1979,11 @@
 
     wrap.appendChild(el('h2', 'agend-ev-reg__title', 'Register: ' + (event.name || '')));
     wrap.appendChild(el('div', 'agend-ev-reg__meta', dateRange(event.start_date, event.end_date, event.timezone)));
+
+    if (isMemberOnlyTeaser(event)) {
+      wrap.appendChild(renderMemberOnlyNotice(event, cfg));
+      return wrap;
+    }
 
     var status = el('div', 'agend-ev-status', 'Loading tickets…');
     wrap.appendChild(status);
@@ -1414,8 +2038,9 @@
     var submit = el('button', 'agend-ev-detail__cta agend-ev-reg__submit', cfg.cartEnabled ? 'Add to Cart' : 'Confirm Registration');
     form.appendChild(submit);
 
-    // ticketId -> { entry, qty, price, attendeeRows: [{name,email}] }
+    // ticketId -> { entry, qty, price, attendeeRows: [{name,email,answers}], questionControls }
     var lines = {};
+    var attendeeFields = [];
     var resume = checkoutSignInState(event.slug);
     var signIn = !isSignedIn && (cfg.onDetailPage || cfg.ssrDetail)
       ? eventCheckoutSignIn(cfg, event.slug, lines) : null;
@@ -1453,6 +2078,7 @@
 
     function buildAttendeeRows(line, container) {
       container.innerHTML = '';
+      line.questionControls = [];
       for (var i = 0; i < line.qty; i++) {
         var name = textInput('text', 'Attendee name');
         var email = textInput('email', cfg.cartEnabled ? 'name@example.com' : 'Attendee email (optional)');
@@ -1467,13 +2093,107 @@
         rowWrap.appendChild(el('span', 'agend-ev-reg__attendee-idx', 'Attendee ' + (i + 1)));
         rowWrap.appendChild(labelledField('Attendee name', name));
         rowWrap.appendChild(labelledField(cfg.cartEnabled ? 'Attendee email' : 'Attendee email (optional)', email));
+        if (attendeeFields.length) {
+          var seatAnswersObj = line.attendeeRows[i].answers = line.attendeeRows[i].answers || {};
+          var questions = el('div', 'agend-ev-reg__questions');
+          line.questionControls[i] = attendeeFields.map(function (field) {
+            var control = renderAttendeeField(field, seatAnswersObj);
+            questions.appendChild(control.node);
+            return control;
+          });
+          rowWrap.appendChild(questions);
+        }
         container.appendChild(rowWrap);
       }
       line.attendeeRows.length = line.qty;
     }
 
-    apiGet('/events/' + encodeURIComponent(event.slug) + '/tickets', {}).then(function (body) {
-      var items = unwrapList(body).items;
+    // Marks every question on the selected seats the gateway would refuse
+    // (unanswered and required, or over an answer limit) with an inline
+    // message and returns the first, or null when every answer is fine.
+    function firstUnansweredQuestion(selectedIds) {
+      var first = null;
+      selectedIds.forEach(function (id) {
+        var line = lines[id];
+        (line.questionControls || []).forEach(function (controls, seat) {
+          var answers = (line.attendeeRows[seat] && line.attendeeRows[seat].answers) || {};
+          (controls || []).forEach(function (control) {
+            var problem = answerProblem(control.field, answers[control.field.field_key]);
+            control.setError(problem);
+            if (problem && !first) first = control;
+          });
+        });
+      });
+      return first;
+    }
+
+    // The visitor-facing message for a booking the gateway refused with 400
+    // VALIDATION_ERROR. details.fields names each problem by seat
+    // (beneficiaries.<i>... on register, attendees.<i>... on the cart), so the
+    // message names the ticket and attendee number shown on the form, and an
+    // answer problem is also marked on the question itself. Returns '' when
+    // the details name no seat.
+    function seatValidationMessage(failure, lineId) {
+      var fields = (failure && failure.details && failure.details.fields) || {};
+      var line = lines[lineId];
+      var ticketName = (line && line.entry.ticket.name) || 'Ticket';
+      var messages = [];
+      var first = null;
+      Object.keys(fields).forEach(function (path) {
+        var match = /^(?:beneficiaries|attendees)\.(\d+)\.(.+)$/.exec(path);
+        if (!match) return;
+        var seat = Number(match[1]);
+        var text = String([].concat(fields[path])[0] || failure.message || 'Check this answer.');
+        var key = match[2].indexOf('custom_fields.') === 0 ? match[2].slice('custom_fields.'.length).split('.')[0] : '';
+        var controls = line && line.questionControls && line.questionControls[seat];
+        (controls || []).forEach(function (control) {
+          if (key && control.field.field_key === key) {
+            control.setError(text);
+            if (!first) first = control;
+          }
+        });
+        messages.push(ticketName + ', attendee ' + (seat + 1) + ': ' + text);
+      });
+      if (first) first.focus();
+      return messages.join(' ');
+    }
+
+    // Guest booking is off for this organisation: say so and offer the
+    // sign-in link (the member pricing link, which returns to this booking).
+    function showSignInRequired() {
+      showError('Sign in to book this event. This organisation does not take guest bookings.');
+      var link = eventCheckoutSignIn(cfg, event.slug, lines);
+      if (link) {
+        link.textContent = 'Sign in to book';
+        errorBox.appendChild(document.createTextNode(' '));
+        errorBox.appendChild(link);
+      }
+    }
+
+    function showBookingError(err, fallback) {
+      submit.disabled = false;
+      refreshSummary();
+      var failure = err && err.gateway;
+      if (failure && failure.details && failure.details.reason === GUEST_SIGN_IN_REASON) {
+        showSignInRequired();
+        return;
+      }
+      if (failure && failure.code === 'VALIDATION_ERROR') {
+        var message = seatValidationMessage(failure, err.lineId);
+        if (message) {
+          showError(message);
+          return;
+        }
+      }
+      showError((err && err.message) || fallback);
+    }
+
+    Promise.all([
+      apiGet('/events/' + encodeURIComponent(event.slug) + '/tickets', {}),
+      loadAttendeeFields(event.slug),
+    ]).then(function (results) {
+      var items = unwrapList(results[0]).items;
+      attendeeFields = results[1];
       status.style.display = 'none';
       form.style.display = '';
       if (!items.length) {
@@ -1498,15 +2218,16 @@
       } else if (signIn) {
         form.insertBefore(signIn, ticketsSection);
       }
+      var buyableCount = 0;
+      var needsSignIn = false;
+      var anyDescription = false;
       items.forEach(function (entry) {
         var ticket = entry.ticket || entry;
         var price = ticketTierPrice(entry, group);
-        var cap = entry.capacityRemaining;
-        var max = typeof cap === 'number' && cap >= 0 ? Math.min(cap, 20) : 20;
-        var savedQty = resume && resume.quantities && resume.quantities[ticket.id];
-        var qty = Number.isInteger(savedQty) && savedQty > 0 ? Math.min(savedQty, max) : 0;
-        var line = { entry: { ticket: ticket, pricingTiers: entry.pricingTiers }, qty: qty, price: price, attendeeRows: [] };
-        lines[ticket.id] = line;
+        var unlimited = entry.isUnlimited === true ||
+          (typeof entry.capacityRemaining === 'number' && entry.capacityRemaining >= UNLIMITED_CAPACITY_SENTINEL);
+        var cap = unlimited ? null : entry.capacityRemaining;
+        var access = ticketAccess(entry);
 
         var row = el('div', 'agend-ev-reg__ticket');
         var info = el('div', 'agend-ev-reg__ticket-info');
@@ -1515,7 +2236,29 @@
         if (typeof cap === 'number') {
           info.appendChild(el('span', 'agend-ev-reg__ticket-cap', cap + ' remaining'));
         }
+        var description = access !== 'open' ? ticketDescription(entry) : null;
+        if (access !== 'open') {
+          info.appendChild(audienceNote(entry, access));
+        }
+        if (description) {
+          info.appendChild(description);
+        }
         row.appendChild(info);
+
+        if (!ticketBuyable(access)) {
+          row.className += ' agend-ev-reg__ticket--locked';
+          anyDescription = anyDescription || !!description;
+          needsSignIn = needsSignIn || access === 'signin';
+          ticketsSection.appendChild(row);
+          return;
+        }
+        buyableCount += 1;
+
+        var max = typeof cap === 'number' && cap >= 0 ? Math.min(cap, MAX_SEATS_PER_BOOKING) : MAX_SEATS_PER_BOOKING;
+        var savedQty = resume && resume.quantities && resume.quantities[ticket.id];
+        var qty = Number.isInteger(savedQty) && savedQty > 0 ? Math.min(savedQty, max) : 0;
+        var line = { entry: { ticket: ticket, pricingTiers: entry.pricingTiers, audience: entry.audience }, qty: qty, price: price, attendeeRows: [] };
+        lines[ticket.id] = line;
 
         var stepper = el('div', 'agend-ev-reg__stepper');
         var minus = el('button', 'agend-ev-reg__step', '−');
@@ -1547,6 +2290,21 @@
         ticketsSection.appendChild(attendees);
         if (line.qty) buildAttendeeRows(line, attendees);
       });
+      if (needsSignIn) {
+        var audienceSignIn = el('div', 'agend-ev-audience-signin');
+        audienceSignIn.appendChild(memberOnlySignInLink(cfg, event.slug, lines));
+        ticketsSection.appendChild(audienceSignIn);
+      }
+      if (!buyableCount) {
+        form.insertBefore(el('p', 'agend-ev-reg__none-available', needsSignIn
+          ? 'These tickets are only for eligible accounts. Sign in to buy one.'
+          : 'You are not eligible for any ticket for this event yet.' + (anyDescription ? ' Each ticket’s description explains how to become eligible.' : '')), ticketsSection);
+        [rateNote, signIn, buyerSection, summary, submit].forEach(function (node) {
+          if (node && node.parentNode) {
+            node.parentNode.removeChild(node);
+          }
+        });
+      }
       if (resume) {
         sessionStorage.removeItem('agend_event_checkout_selection');
         var current = new URL(window.location.href);
@@ -1591,6 +2349,12 @@
           (missingName.value.trim() ? incomplete.querySelector('input[type="email"]') : missingName).focus();
           return;
         }
+        var unansweredInCart = firstUnansweredQuestion(cartSelected);
+        if (unansweredInCart) {
+          showError('Answer the required questions for each attendee.');
+          unansweredInCart.focus();
+          return;
+        }
         submit.disabled = true;
         submit.textContent = 'Adding…';
         // Add lines sequentially so a single guest cart session token (returned
@@ -1599,7 +2363,14 @@
         cartSelected.forEach(function (id) {
           var line = lines[id];
           addChain = addChain.then(function () {
-            return cartAddItem('event_tickets', id, line.qty, cartAttendeesForLine(line));
+            return cartAddItem('event_tickets', id, line.qty, cartAttendeesForLine(line, attendeeFields))
+              .catch(function (err) {
+                if (isAudienceRefusal(err && err.gateway)) {
+                  throw new Error(audienceRefusalMessage(line.entry));
+                }
+                if (err && err.lineId === undefined) err.lineId = id;
+                throw err;
+              });
           });
         });
         addChain.then(function () {
@@ -1610,9 +2381,7 @@
             onSuccess(event, 'cart');
           }
         }).catch(function (err) {
-          submit.disabled = false;
-          refreshSummary();
-          showError((err && err.message) || 'Unable to add to cart. Please try again.');
+          showBookingError(err, 'Unable to add to cart. Please try again.');
         });
         return;
       }
@@ -1638,6 +2407,12 @@
       });
       if (missingName) {
         showError('Enter a name for every attendee.');
+        return;
+      }
+      var unanswered = firstUnansweredQuestion(selected);
+      if (unanswered) {
+        showError('Answer the required questions for each attendee.');
+        unanswered.focus();
         return;
       }
 
@@ -1668,6 +2443,7 @@
                 beneficiary_type: 'named',
                 beneficiary_name: (a.name || '').trim(),
                 beneficiary_email: (a.email || '').trim() || undefined,
+                custom_fields: seatAnswers(attendeeFields, a.answers),
               };
             }),
             buyer: buyer,
@@ -1679,8 +2455,12 @@
                 registrationIds.push(r.registrationId || r.id);
               }
             });
-            if (res && res.success === false) {
-              throw new Error((res.error && res.error.message) || 'Registration failed.');
+            var failure = gatewayError(res);
+            if (isAudienceRefusal(failure)) {
+              throw new Error(audienceRefusalMessage(line.entry));
+            }
+            if (failure) {
+              throw bookingError(failure, 'Registration failed.', id);
             }
           });
         });
@@ -1708,14 +2488,12 @@
           var data = unwrapOne(res);
           var checkoutUrl = data && (data.checkout_url || data.checkoutUrl);
           if (!checkoutUrl) {
-            throw new Error((res && res.error && res.error.message) || 'Unable to start payment.');
+            throw bookingError(gatewayError(res), 'Unable to start payment.');
           }
           window.location.href = checkoutUrl;
         });
       }).catch(function (err) {
-        submit.disabled = false;
-        refreshSummary();
-        showError((err && err.message) || 'Something went wrong. Please try again.');
+        showBookingError(err, 'Something went wrong. Please try again.');
       });
     });
 
@@ -1871,6 +2649,10 @@
     var slug = cfg.deepLink || (btn ? btn.getAttribute('data-agend-event-slug') : '');
     if (!slug) {
       return;
+    }
+    var memberSignIn = detailEl.querySelector('[data-agend-event-member-signin]');
+    if (memberSignIn && checkoutSignInDestination(cfg)) {
+      signInAndResume(memberSignIn, slug, {});
     }
     // Wire the registration flow onto the "Register Now" button (absent/disabled
     // for sold-out events).

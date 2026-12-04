@@ -325,7 +325,10 @@ function agend_apps_events_register( string $slug, array $registration ) {
 /**
  * Lists the ticket types for an event.
  *
- * Scope: `events.tickets.browse`. Cached.
+ * Scope: `events.tickets.browse`. Cached for visitors without a member token
+ * only: with a member bearer each restricted ticket's `audience.eligible` is
+ * that member's own answer, and get_cached() keeps a bearer read out of the
+ * shared copy.
  *
  * @param string $slug Event slug.
  * @return array|WP_Error Decoded response array on success, or WP_Error on failure.

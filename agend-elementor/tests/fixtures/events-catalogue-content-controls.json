@@ -40,6 +40,34 @@
             ]
         },
         {
+            "id": "section_event_detail",
+            "args": {
+                "label": "Event Detail",
+                "tab": "content"
+            },
+            "controls": [
+                {
+                    "id": "show_about_heading",
+                    "args": {
+                        "label": "Show \"About this event\" heading",
+                        "type": "switcher",
+                        "default": "yes"
+                    }
+                },
+                {
+                    "id": "about_heading_text",
+                    "args": {
+                        "label": "Heading text",
+                        "type": "text",
+                        "default": "About This Event",
+                        "condition": {
+                            "show_about_heading": "yes"
+                        }
+                    }
+                }
+            ]
+        },
+        {
             "id": "section_layout",
             "args": {
                 "label": "Layout",

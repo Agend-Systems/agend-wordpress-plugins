@@ -16,6 +16,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 // Every renderer asks the surface gate before it fetches or draws anything;
 // callers that load one renderer on its own (the unit tests) need it present.
 require_once __DIR__ . '/../surface-gate.php';
+require_once __DIR__ . '/../events-detail-settings.php';
 
 /**
  * Normalises a SELECT2 multiple value to a clean string list.
@@ -44,6 +45,7 @@ function agend_apps_records_events_catalogue_build_config( array $s ): array {
 	);
 
 	return array(
+		'aboutHeading'   => agend_apps_records_events_about_heading( $s ),
 		'heading'        => array(
 			'show'       => 'yes' === ( $s['show_heading'] ?? 'yes' ),
 			'title'      => (string) ( $s['heading_text'] ?? '' ),
@@ -108,6 +110,30 @@ function agend_apps_records_events_checkout_signin_url(): string {
 }
 
 /**
+ * Where the Events widget's "Sign in for member pricing" link goes.
+ *
+ * The event checkout sign-in page set in Agend Identity when there is one,
+ * otherwise the site's login URL returning to the page the visitor is on.
+ * WordPress only follows a same-site `redirect_to`, and the widget only shows
+ * the link when it points at the site's own origin, so the return stays on
+ * the organisation's site.
+ *
+ * @return string
+ */
+function agend_apps_records_events_sign_in_url(): string {
+	$configured = agend_apps_records_events_checkout_signin_url();
+	if ( '' !== $configured ) {
+		return $configured;
+	}
+
+	$return_url = function_exists( 'agend_apps_records_my_communities_current_url' )
+		? agend_apps_records_my_communities_current_url()
+		: home_url( '/' );
+
+	return wp_login_url( $return_url );
+}
+
+/**
  * Renders the surface container on the front end, returned as HTML.
  *
  * The catalogue itself is rendered client-side from the config below by
@@ -159,10 +185,8 @@ function agend_apps_records_render_events_catalogue( array $settings ): string {
 	// link on the confirmation screen.
 	$config['cartEnabled'] = agend_apps_records_shop_cart_enabled();
 	$config['cartPageUrl'] = agend_apps_records_shop_cart_page_url();
-	$checkout_signin_url = agend_apps_records_events_checkout_signin_url();
-	if ( '' !== $checkout_signin_url ) {
-		$config['checkoutSignInUrl'] = $checkout_signin_url;
-	}
+	$config['checkoutSignInUrl'] = agend_apps_records_events_sign_in_url();
+	$config['loginUrl']          = wp_login_url();
 
 	$style   = agend_apps_records_events_catalogue_inline_style( $config );
 	$columns = max( 1, (int) $config['layout']['desktop'] );
