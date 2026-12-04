@@ -84,6 +84,8 @@ jobs:
       - run: node --test agend-apps-core/tests/js/jobs-place-query.test.mjs
       # The Courses detail enrol button for a member signed in to WordPress.
       - run: node --test agend-apps-core/tests/js/courses-enrol-cta.test.mjs
+      # The Courses widget's member price rows and the viewer's own price.
+      - run: node --test agend-apps-core/tests/js/courses-member-price.test.mjs
       # The Events detail for a members-only event a viewer is not entitled to.
       - run: node --test agend-apps-core/tests/js/events-member-only.test.mjs
       # The Events registration view for a ticket restricted to a group.

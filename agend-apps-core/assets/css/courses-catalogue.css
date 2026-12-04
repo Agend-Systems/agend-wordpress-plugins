@@ -185,6 +185,40 @@
   color: var(--agend-lms-accent);
 }
 
+/* A course with a member price: one labelled row per price. The viewer's own
+   row (.is-yours) keeps the bold price; the rest (.is-other) step back. */
+.agend-lms-card__prices {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 0.15rem;
+  text-align: right;
+}
+
+.agend-lms-card__price-row {
+  display: flex;
+  align-items: baseline;
+  gap: 0.4rem;
+}
+
+.agend-lms-card__price-label {
+  font-size: 0.7rem;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  opacity: 0.65;
+}
+
+.agend-lms-card__price-row.is-yours .agend-lms-card__price-label {
+  font-weight: 700;
+  color: var(--agend-lms-accent);
+  opacity: 1;
+}
+
+.agend-lms-card__price-row.is-other .agend-lms-card__price {
+  font-weight: 400;
+  color: var(--agend-lms-body);
+}
+
 .agend-lms-pagination {
   display: flex;
   flex-wrap: wrap;
@@ -389,6 +423,20 @@
   font-weight: 700;
 }
 
+.agend-lms-detail__price-row + .agend-lms-detail__price-row {
+  margin-top: -0.35rem;
+}
+
+.agend-lms-detail__price-row.is-yours .agend-lms-detail__price-label {
+  font-weight: 700;
+}
+
+.agend-lms-detail__price-row.is-other .agend-lms-detail__price-value {
+  font-size: 1.1rem;
+  font-weight: 400;
+  opacity: 0.8;
+}
+
 .agend-lms-detail__cta {
   display: block;
   width: 100%;
@@ -472,6 +520,19 @@
 
 .agend-lms-gate__price-value.is-free {
   color: var(--agend-lms-accent);
+}
+
+.agend-lms-gate__price + .agend-lms-gate__price {
+  margin-top: -0.5rem;
+}
+
+.agend-lms-gate__price.is-yours > span:first-child {
+  font-weight: 700;
+}
+
+.agend-lms-gate__price.is-other .agend-lms-gate__price-value {
+  font-size: 1.05rem;
+  font-weight: 400;
 }
 
 .agend-lms-gate__text {
