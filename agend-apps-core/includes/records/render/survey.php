@@ -13,20 +13,34 @@ function agend_apps_records_render_survey( array $settings ): string {
 	$preview    = is_preview() || is_customize_preview() || agend_apps_records_is_editor_request() || ( defined( 'REST_REQUEST' ) && REST_REQUEST );
 
 	if ( $preview ) {
+		if ( ! current_user_can( 'edit_posts' ) ) {
+			return '';
+		}
+		$gate = agend_apps_records_surface_gate( 'survey', true );
+		if ( null !== $gate ) {
+			return $gate;
+		}
+		if ( '' === $id ) {
+			return '<p>' . esc_html__( 'Choose a published survey.', 'agend-apps-core' ) . '</p>';
+		}
+	}
+
+	$portal      = rtrim( Agend_Apps_Settings::get_portal_url(), '/' );
+	$publication = null;
+	if ( '' !== $portal && is_string( $id ) && in_array( $appearance, array( 'website', 'conference' ), true ) ) {
+		$publication = agend_apps_survey_publication( $id );
+	}
+	if ( ! $publication || ! in_array( $appearance, $publication['appearances'], true ) ) {
+		return $preview ? '<p>' . esc_html__( 'This survey is unavailable on this website.', 'agend-apps-core' ) . '</p>' : '';
+	}
+
+	if ( $preview ) {
 		$label = 'conference' === $appearance ? __( 'Conference appearance', 'agend-apps-core' ) : __( 'Website appearance', 'agend-apps-core' );
 		return sprintf(
 			'<div class="agend-survey-preview"><strong>%s</strong><p>%s</p></div>',
 			esc_html( $label ),
 			esc_html__( 'Survey preview. Responses are collected on the published page.', 'agend-apps-core' )
 		);
-	}
-	if ( ! is_string( $id ) || ! in_array( $appearance, array( 'website', 'conference' ), true ) ) {
-		return '';
-	}
-	$portal      = rtrim( Agend_Apps_Settings::get_portal_url(), '/' );
-	$publication = $portal ? agend_apps_survey_publication( $id ) : null;
-	if ( ! $publication || ! in_array( $appearance, $publication['appearances'], true ) ) {
-		return '';
 	}
 
 	$frame  = add_query_arg( 'appearance', $appearance, $portal . '/embed/surveys/' . $publication['id'] );

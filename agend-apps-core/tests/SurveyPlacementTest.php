@@ -7,6 +7,7 @@ namespace Agend\Tests\AppsCore;
 
 use Agend\Tests\TestCase;
 use Agend_Test_WP;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Test;
 
 require_once __DIR__ . '/fixtures/resources-fixtures.php';
@@ -121,14 +122,107 @@ final class SurveyPlacementTest extends TestCase {
 		self::assertSame( array(), Agend_Test_WP::$requests );
 	}
 
+	private function cache_keys(): array {
+		$key = 'agend_survey_' . hash( 'sha256', implode( '|', array( \Agend_Apps_Settings::get_root_url(), \Agend_Apps_Settings::get_api_key(), agend_apps_survey_site_origin(), self::ID ) ) );
+		return array( $key, $key . '_checked' );
+	}
+
+	public static function temporary_failures(): array {
+		return array( 'transport' => array( 0 ), 'timeout' => array( 408 ), 'local rate limit' => array( -1 ), 'gateway rate limit' => array( 429 ), 'gateway outage' => array( 503 ), 'non-JSON proxy error' => array( 502 ) );
+	}
+
 	#[Test]
-	public function should_keep_the_wordpress_preview_free_of_live_links_and_iframes(): void {
+	#[DataProvider( 'temporary_failures' )]
+	public function should_keep_both_links_only_until_the_last_confirmation_expires_when_discovery_is_temporarily_unavailable( int $status ): void {
+		list( $last_good, $checked ) = $this->cache_keys();
+		Agend_Test_WP::queue_response( 200, array( 'data' => array( $this->publication() ) ) );
+		$html = agend_apps_survey_shortcode( array( 'id' => self::ID ) );
+		self::assertStringContainsString( '/embed/surveys/' . self::ID . '?appearance=website', $html );
+		self::assertStringContainsString( '/s/' . self::ID . '?appearance=website', $html );
+		self::assertSame( 600, Agend_Test_WP::$transient_ttls[ $last_good ] );
+		self::assertSame( 60, Agend_Test_WP::$transient_ttls[ $checked ] );
+
+		delete_transient( $checked );
+		Agend_Test_WP::$transient_ttls[ $last_good ] = 25;
+		if ( 0 === $status ) {
+			Agend_Test_WP::queue_transport_error( 'http_request_failed', 'Connection timed out' );
+		} elseif ( -1 === $status ) {
+			set_transient( 'agend_apps_rate_limit_remaining', 0, 15 );
+		} else {
+			Agend_Test_WP::queue_response( $status, 502 === $status ? '<p>Bad gateway</p>' : array( 'error' => array( 'message' => 'Temporarily unavailable' ) ) );
+		}
+
+		self::assertSame( $html, agend_apps_survey_shortcode( array( 'id' => self::ID ) ) );
+		self::assertSame( 25, Agend_Test_WP::$transient_ttls[ $last_good ] );
+		self::assertSame( 15, Agend_Test_WP::$transient_ttls[ $checked ] );
+		delete_transient( $last_good );
+		self::assertSame( '', agend_apps_survey_shortcode( array( 'id' => self::ID ) ) );
+		self::assertCount( -1 === $status ? 1 : 2, Agend_Test_WP::$requests );
+	}
+
+	public static function definitive_misses(): array {
+		return array( 'withdrawn or foreign' => array( 200 ), 'invalid key' => array( 401 ), 'revoked scope' => array( 403 ), 'missing' => array( 404 ), 'gone' => array( 410 ) );
+	}
+
+	#[Test]
+	#[DataProvider( 'definitive_misses' )]
+	public function should_forget_an_old_confirmation_and_cache_a_miss_when_the_survey_is_no_longer_available( int $status ): void {
+		list( $last_good, $checked ) = $this->cache_keys();
+		Agend_Test_WP::queue_response( 200, array( 'data' => array( $this->publication() ) ) );
+		self::assertSame( $this->publication(), agend_apps_survey_publication( self::ID ) );
+		delete_transient( $checked );
+		Agend_Test_WP::queue_response( $status, 403 === $status ? '<p>Forbidden</p>' : array( 'data' => array() ) );
+		self::assertNull( agend_apps_survey_publication( self::ID ) );
+		self::assertFalse( get_transient( $last_good ) );
+		self::assertSame( 60, Agend_Test_WP::$transient_ttls[ $checked ] );
+		self::assertNull( agend_apps_survey_publication( self::ID ) );
+		self::assertCount( 2, Agend_Test_WP::$requests );
+		delete_transient( $checked );
+		Agend_Test_WP::queue_transport_error( 'http_request_failed', 'Connection timed out' );
+		self::assertNull( agend_apps_survey_publication( self::ID ) );
+	}
+
+	#[Test]
+	public function should_show_the_site_address_error_when_an_editor_opens_the_picker_on_an_http_site(): void {
+		$GLOBALS['wp'] = (object) array( 'query_vars' => array( 'rest_route' => '/agend-apps/v1/surfaces/survey/schema' ) );
+		$GLOBALS['agend_test_home_url'] = 'http://example.test';
+		self::assertSame( 'Set a valid HTTPS site address before publishing surveys.', agend_apps_survey_options()[''] );
+		self::assertSame( array(), Agend_Test_WP::$requests );
+	}
+
+	#[Test]
+	public function should_show_the_publication_state_without_live_links_when_previewing(): void {
 		$GLOBALS['agend_survey_test_preview'] = true;
-		$html = agend_apps_records_render_survey( array( 'survey_id' => self::ID ) );
+		self::assertStringContainsString( 'Choose a published survey', agend_apps_records_render_survey( array() ) );
+		self::assertCount( 0, Agend_Test_WP::$requests );
+		Agend_Test_WP::queue_response( 200, array( 'data' => array() ) );
+		self::assertStringContainsString( 'unavailable on this website', agend_apps_records_render_survey( array( 'survey_id' => self::ID ) ) );
+
+		delete_transient( $this->cache_keys()[1] );
+		Agend_Test_WP::queue_response( 200, array( 'data' => array( $this->publication() ) ) );
+		$html = agend_apps_survey_shortcode( array( 'id' => self::ID ) );
 		self::assertStringContainsString( 'Survey preview', $html );
 		self::assertStringContainsString( 'Website appearance', $html );
 		self::assertStringNotContainsString( '<iframe', $html );
 		self::assertStringNotContainsString( 'href=', $html );
-		self::assertSame( array(), Agend_Test_WP::$requests );
+
+		agend_res_test_know( array( 'crm.contacts.read' ) );
+		self::assertStringContainsString( 'Survey (disabled)', agend_apps_records_render_survey( array( 'survey_id' => self::ID ) ) );
+		unset( $GLOBALS['agend_survey_test_preview'] );
+		self::assertSame( '', agend_apps_survey_shortcode( array( 'id' => self::ID ) ) );
+		self::assertCount( 2, Agend_Test_WP::$requests );
+	}
+
+	#[Test]
+	public function should_accept_only_supported_shortcode_appearances_and_derive_the_block_attributes_from_the_schema(): void {
+		self::assertSame( array(
+			'survey_id'  => array( 'type' => 'string', 'default' => '' ),
+			'appearance' => array( 'type' => 'string', 'default' => 'website' ),
+		), agend_apps_records_block_attributes( agend_apps_records_surface_schema( 'survey' ) ) );
+		self::assertSame( '', agend_apps_survey_shortcode( array( 'id' => self::ID, 'appearance' => 'Conference' ) ) );
+		self::assertSame( '', agend_apps_survey_shortcode( array( 'id' => self::ID, 'appearance' => 'other' ) ) );
+		self::assertCount( 0, Agend_Test_WP::$requests );
+		Agend_Test_WP::queue_response( 200, array( 'data' => array( $this->publication() ) ) );
+		self::assertStringContainsString( '?appearance=conference', agend_apps_survey_shortcode( array( 'id' => self::ID, 'appearance' => 'conference' ) ) );
 	}
 }

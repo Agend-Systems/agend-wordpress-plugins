@@ -44,6 +44,9 @@ function agend_apps_survey_options(): array {
 	$page = 1;
 	do {
 		$result = agend_apps_survey_page( array( 'page' => $page, 'per_page' => 25 ) );
+		if ( is_wp_error( $result ) && 'agend_survey_invalid_origin' === $result->get_error_code() ) {
+			return array( '' => $result->get_error_message() );
+		}
 		if ( is_wp_error( $result ) || ! isset( $result['data'] ) || ! is_array( $result['data'] ) ) {
 			return array( '' => __( 'Survey list unavailable. Check the connection and crm.surveys.read permission.', 'agend-apps-core' ) );
 		}
@@ -72,23 +75,41 @@ function agend_apps_survey_publication( string $id ): ?array {
 	}
 
 	$cache_key = 'agend_survey_' . hash( 'sha256', implode( '|', array( Agend_Apps_Settings::get_root_url(), Agend_Apps_Settings::get_api_key(), $origin, $id ) ) );
-	$cached    = get_transient( $cache_key );
-	if ( is_array( $cached ) ) {
-		return $cached;
+	$checked   = $cache_key . '_checked';
+	if ( false !== get_transient( $checked ) ) {
+		$last_good = get_transient( $cache_key );
+		return is_array( $last_good ) ? $last_good : null;
 	}
 
 	$result = agend_apps_survey_page( array( 'id' => $id, 'page' => 1, 'per_page' => 1 ) );
-	if ( is_wp_error( $result ) || empty( $result['data'][0] ) ) {
+	if ( is_wp_error( $result ) ) {
+		$status    = (int) ( $result->get_error_data()['status_code'] ?? 0 );
+		$transport = 0 === $status && 'http_request_failed' === $result->get_error_code();
+		if ( $transport || in_array( $status, array( 408, 429 ), true ) || ( $status >= 500 && $status < 600 ) ) {
+			// Retry shortly without extending the lifetime of the last confirmed publication.
+			set_transient( $checked, 1, 15 );
+			$last_good = get_transient( $cache_key );
+			return is_array( $last_good ) ? $last_good : null;
+		}
+		delete_transient( $cache_key );
+		if ( in_array( $status, array( 401, 403, 404, 410 ), true ) ) {
+			set_transient( $checked, 1, MINUTE_IN_SECONDS );
+		}
 		return null;
 	}
 
-	$row = $result['data'][0];
+	$row = $result['data'][0] ?? null;
 	if ( $id !== agend_apps_survey_id( $row['id'] ?? null ) || ! is_string( $row['title'] ?? null ) || ! is_array( $row['appearances'] ?? null ) ) {
+		delete_transient( $cache_key );
+		if ( array() === ( $result['data'] ?? null ) ) {
+			set_transient( $checked, 1, MINUTE_IN_SECONDS );
+		}
 		return null;
 	}
 
 	$publication = array( 'id' => $id, 'title' => $row['title'], 'appearances' => $row['appearances'] );
-	// Agend checks publication status and access again when loading and submitting.
-	set_transient( $cache_key, $publication, 60 );
+	// Agend rechecks the publication on load and submission, even during a discovery outage.
+	set_transient( $cache_key, $publication, 10 * MINUTE_IN_SECONDS );
+	set_transient( $checked, 1, MINUTE_IN_SECONDS );
 	return $publication;
 }
