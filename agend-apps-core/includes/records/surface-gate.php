@@ -99,6 +99,10 @@ function agend_apps_records_surface_map(): array {
 			'label'  => __( 'Agend Resources Collections', 'agend-apps-core' ),
 			'scopes' => array( 'atlas.collections.browse' ),
 		),
+		'survey'                    => array(
+			'label'  => __( 'Agend Survey', 'agend-apps-core' ),
+			'scopes' => array( 'crm.surveys.read' ),
+		),
 		'resources-search'          => array(
 			'label'  => __( 'Agend Resources Search', 'agend-apps-core' ),
 			'scopes' => array( 'atlas.pages.search' ),

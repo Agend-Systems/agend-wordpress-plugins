@@ -152,6 +152,7 @@ require_once __DIR__ . '/schema/memberships-catalogue.php';
 require_once __DIR__ . '/schema/export-reports.php';
 require_once __DIR__ . '/schema/courses-catalogue.php';
 require_once __DIR__ . '/schema/learning-paths.php';
+require_once __DIR__ . '/schema/survey.php';
 require_once __DIR__ . '/schema/credential-check.php';
 require_once __DIR__ . '/schema/resources-collections.php';
 require_once __DIR__ . '/schema/resources-search.php';

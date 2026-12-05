@@ -3884,6 +3884,13 @@ if ( ! function_exists( 'wp_style_is' ) ) {
 	}
 }
 
+if ( ! function_exists( 'shortcode_atts' ) ) {
+	function shortcode_atts( array $pairs, $atts, string $shortcode = '' ): array {
+		$attributes = array_replace( $pairs, array_intersect_key( (array) $atts, $pairs ) );
+		return $shortcode ? apply_filters( 'shortcode_atts_' . $shortcode, $attributes, $pairs, $atts, $shortcode ) : $attributes;
+	}
+}
+
 if ( ! function_exists( 'add_shortcode' ) ) {
 	/** Registers the callback in `$GLOBALS['agend_test_shortcodes']`. */
 	function add_shortcode( string $tag, $callback ): void {
@@ -4029,5 +4036,17 @@ if ( ! function_exists( 'get_comment' ) ) {
 			'comment_ID'      => (int) $comment_id,
 			'comment_post_ID' => (int) $post_id,
 		);
+	}
+}
+
+if ( ! function_exists( 'is_preview' ) ) {
+	function is_preview(): bool {
+		return ! empty( $GLOBALS['agend_survey_test_preview'] );
+	}
+}
+
+if ( ! function_exists( 'is_customize_preview' ) ) {
+	function is_customize_preview(): bool {
+		return false;
 	}
 }

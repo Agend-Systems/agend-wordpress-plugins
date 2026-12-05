@@ -453,7 +453,7 @@ class Agend_Apps_API {
 			return new WP_Error(
 				'agend_apps_invalid_response',
 				__( 'Invalid JSON response from Agend API.', 'agend-apps-core' ),
-				array( 'body' => $body )
+				array( 'body' => $body, 'status_code' => $status_code )
 			);
 		}
 
