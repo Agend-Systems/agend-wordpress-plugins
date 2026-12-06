@@ -1,0 +1,30 @@
+<?xml version="1.0"?>
+<ruleset name="Agend WooCommerce Bridge">
+  <description>WordPress standards with the repository's existing class and PHPUnit file conventions.</description>
+  <file>.</file>
+  <arg name="extensions" value="php"/>
+  <rule ref="WordPress">
+    <!-- Sibling plugins use short class-settings.php / class-sync.php names. -->
+    <exclude name="WordPress.Files.FileName.InvalidClassFileName"/>
+  </rule>
+  <rule ref="WordPress.Files.FileName.NotHyphenatedLowercase">
+    <exclude-pattern>*/tests/*</exclude-pattern>
+  </rule>
+  <!-- PHPUnit method names and attributes describe their tests, like the sibling suites. -->
+  <rule ref="Squiz.Commenting.FunctionComment">
+    <exclude-pattern>*/tests/*</exclude-pattern>
+  </rule>
+  <rule ref="Squiz.Commenting.ClassComment">
+    <exclude-pattern>*/tests/*</exclude-pattern>
+  </rule>
+  <rule ref="Squiz.Commenting.VariableComment">
+    <exclude-pattern>*/tests/fixtures.php</exclude-pattern>
+  </rule>
+  <!-- Shared doubles intentionally occupy a single fixture file. -->
+  <rule ref="Generic.Files.OneObjectStructurePerFile">
+    <exclude-pattern>*/tests/fixtures.php</exclude-pattern>
+  </rule>
+  <rule ref="Universal.Files.SeparateFunctionsFromOO">
+    <exclude-pattern>*/tests/fixtures.php</exclude-pattern>
+  </rule>
+</ruleset>
