@@ -142,7 +142,7 @@ final class BridgeTest extends TestCase {
 		$this->assertSame( array( 'type', 'external_id', 'wp_user_id', 'email', 'first_name', 'last_name', 'plan_id', 'membership_status', 'subscription_status', 'start_date', 'end_date' ), array_keys( $item ) );
 		$this->assertSame( 'wcm-active', $item['membership_status'] );
 		$this->assertNull( $item['subscription_status'] );
-		$this->assertSame( '2026-01-01T00:00:00Z', $item['start_date'] );
+		$this->assertSame( '2026-01-01T00:00:00+00:00', $item['start_date'] );
 		$this->assertNull( $item['end_date'] );
 	}
 
@@ -862,5 +862,27 @@ final class BridgeTest extends TestCase {
 		$items = array_column( array_slice( $this->items(), 1 ), null, 'external_id' );
 		$this->assertSame( 'deleted', $items[20]['membership_status'] );
 		$this->assertSame( 'team', $items['team-42']['type'] );
+	}
+	#[Test]
+	public function membership_and_team_dates_keep_the_site_calendar_day_and_offset_while_sent_at_is_utc(): void {
+		update_option( 'timezone_string', 'Australia/Sydney' );
+		$timezone                                   = new \DateTimeZone( 'Australia/Sydney' );
+		$start                                      = ( new \DateTimeImmutable( '2026-07-01 00:00:00', $timezone ) )->getTimestamp();
+		$end                                        = ( new \DateTimeImmutable( '2027-01-12 00:00:00', $timezone ) )->getTimestamp();
+		$GLOBALS['agend_wc_bridge_memberships'][20] = new \Agend_Test_WC_Bridge_Membership( 20, $start, $end );
+		$this->team();
+		$GLOBALS['agend_test_post_meta'][42]['_membership_start_date'] = gmdate( 'Y-m-d H:i:s', $start );
+		$GLOBALS['agend_test_post_meta'][42]['_membership_end_date']   = gmdate( 'Y-m-d H:i:s', $end );
+		Sync::membership_changed( 20 );
+		Sync::push( Collector::team( 42 ) );
+		Sync::flush();
+		$items = array_column( $this->items(), null, 'external_id' );
+		foreach ( array( '20', 'team-42' ) as $external_id ) {
+			$this->assertSame( '2026-07-01T00:00:00+10:00', $items[ $external_id ]['start_date'] );
+			$this->assertSame( '2027-01-12T00:00:00+11:00', $items[ $external_id ]['end_date'] );
+		}
+		$request = Agend_Test_WP::$requests[0];
+		preg_match( '/^t=(\d+),v1=/', $request['headers']['Agend-Signature'], $parts );
+		$this->assertSame( gmdate( 'Y-m-d\TH:i:s\Z', (int) $parts[1] ), json_decode( $request['body'], true )['sent_at'] );
 	}
 }

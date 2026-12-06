@@ -8,8 +8,12 @@
 /** Membership methods used by the collector (get_status intentionally unprefixed). */
 final class Agend_Test_WC_Bridge_Membership {
 	private $id;
-	public function __construct( int $id ) {
-		$this->id = $id;
+	private $start;
+	private $end;
+	public function __construct( int $id, ?int $start = null, ?int $end = null ) {
+		$this->id    = $id;
+		$this->start = $start ?? strtotime( '2026-01-01 UTC' );
+		$this->end   = $end;
 	}
 	public function get_id(): int {
 		return $this->id;
@@ -25,11 +29,11 @@ final class Agend_Test_WC_Bridge_Membership {
 	}
 	public function get_start_date( $format ) {
 		unset( $format );
-		return strtotime( '2026-01-01 UTC' );
+		return $this->start;
 	}
 	public function get_end_date( $format ) {
 		unset( $format );
-		return false;
+		return $this->end ?? false;
 	}
 }
 

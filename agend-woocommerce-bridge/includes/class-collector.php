@@ -139,16 +139,16 @@ final class Agend_WooCommerce_Bridge_Collector {
 	}
 
 	/**
-	 * Normalises UTC source dates to ISO 8601, preserving missing dates as null.
+	 * Formats UTC source timestamps in the site timezone, preserving missing dates as null.
 	 *
 	 * @param int|string|false $date UTC timestamp or stored UTC date.
-	 * @return string|null ISO 8601 UTC date.
+	 * @return string|null ISO 8601 site-local date with its timezone offset.
 	 */
 	private static function date( $date ): ?string {
 		if ( ! $date || '0000-00-00 00:00:00' === $date ) {
 			return null;
 		}
 		$timestamp = is_numeric( $date ) ? (int) $date : strtotime( $date . ' UTC' );
-		return false !== $timestamp ? gmdate( 'Y-m-d\TH:i:s\Z', $timestamp ) : null;
+		return false !== $timestamp ? wp_date( 'c', $timestamp ) : null;
 	}
 }
