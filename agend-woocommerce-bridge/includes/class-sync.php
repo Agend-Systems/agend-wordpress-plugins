@@ -11,14 +11,16 @@ if ( ! defined( 'ABSPATH' ) ) {
 
 /** Sends complete holding state; never updates WooCommerce data. */
 final class Agend_WooCommerce_Bridge_Sync {
-	const RETRY_HOOK    = 'agend_woocommerce_bridge_retry';
-	const QUEUE_PREFIX  = 'agend_wc_bridge_queue_';
-	const STATE_PREFIX  = 'agend_wc_bridge_delivered_';
-	const FANOUT_PREFIX = 'agend_wc_bridge_fanout_';
-	const RETRY_DELAY   = 60;
-	const MAX_DELAY     = 3600;
-	const BATCH_SIZE    = 100;
-	const SCOPE_TTL     = 604800;
+	const RETRY_HOOK     = 'agend_woocommerce_bridge_retry';
+	const QUEUE_PREFIX   = 'agend_wc_bridge_queue_';
+	const STATE_PREFIX   = 'agend_wc_bridge_delivered_';
+	const ATTEMPT_PREFIX = 'agend_wc_bridge_attempted_';
+	const WORK_OPTION    = 'agend_wc_bridge_has_work';
+	const FANOUT_PREFIX  = 'agend_wc_bridge_fanout_';
+	const RETRY_DELAY    = 60;
+	const MAX_DELAY      = 3600;
+	const BATCH_SIZE     = 100;
+	const SCOPE_TTL      = 604800;
 
 	/** Registers callbacks; optional dependencies are checked at use time. */
 	public static function register(): void {
@@ -36,6 +38,7 @@ final class Agend_WooCommerce_Bridge_Sync {
 		add_action( 'untrashed_post', array( __CLASS__, 'restored' ), 20, 1 );
 		add_action( 'woocommerce_before_delete_order', array( __CLASS__, 'before_delete_order' ), 20, 2 );
 		add_action( self::RETRY_HOOK, array( __CLASS__, 'flush' ) );
+		add_action( 'admin_init', array( __CLASS__, 'ensure_cron' ) );
 		// phpcs:ignore WordPress.WP.CronInterval.CronSchedulesInterval -- One shared minute drainer provides the required delivery/recovery latency.
 		add_filter( 'cron_schedules', array( __CLASS__, 'cron_schedules' ) );
 	}
@@ -54,7 +57,7 @@ final class Agend_WooCommerce_Bridge_Sync {
 		return $schedules;
 	}
 
-	/** Ensures recovery exists before writing the first capture. */
+	/** Ensures a shared event exists after a capture has been persisted. */
 	private static function schedule(): void {
 		if ( 2 !== (int) get_option( 'agend_wc_bridge_cron_version', 0 ) ) {
 			// Replace any events with legacy per-holding arguments once, including their autoloaded cron entries.
@@ -63,6 +66,36 @@ final class Agend_WooCommerce_Bridge_Sync {
 		}
 		if ( ! wp_next_scheduled( self::RETRY_HOOK ) ) {
 			wp_schedule_event( time() + self::RETRY_DELAY, 'agend_wc_bridge_minute', self::RETRY_HOOK );
+		}
+	}
+
+	/** Repairs a lost event using one work-marker option, without scanning the queue. */
+	public static function ensure_cron(): void {
+		if ( Agend_WooCommerce_Bridge_Collector::available() && get_option( self::WORK_OPTION, false ) ) {
+			self::schedule();
+		}
+	}
+
+	/** Marks durable work with a generation so an older drain cannot clear a newer capture. */
+	private static function mark_work(): void {
+		update_option( self::WORK_OPTION, bin2hex( random_bytes( 8 ) ), false );
+		self::schedule();
+	}
+
+	/** Reconciles the event after draining, including captures racing with unscheduling. */
+	private static function reconcile_cron(): void {
+		$marker = self::fresh( self::WORK_OPTION );
+		if ( ! self::options( self::QUEUE_PREFIX ) && ! self::options( self::FANOUT_PREFIX ) ) {
+			wp_unschedule_hook( self::RETRY_HOOK );
+			self::replace_job( self::WORK_OPTION, $marker );
+		}
+		// A capture may have persisted a row while the empty-queue event was being removed.
+		if ( self::options( self::QUEUE_PREFIX ) || self::options( self::FANOUT_PREFIX ) ) {
+			if ( ! self::fresh( self::WORK_OPTION ) ) {
+				self::mark_work();
+			} else {
+				self::schedule();
+			}
 		}
 	}
 
@@ -262,7 +295,6 @@ final class Agend_WooCommerce_Bridge_Sync {
 		if ( $id <= 0 ) {
 			return;
 		}
-		self::schedule();
 		update_option(
 			self::FANOUT_PREFIX . self::key( 'subscription-' . $id ),
 			array(
@@ -274,6 +306,7 @@ final class Agend_WooCommerce_Bridge_Sync {
 			),
 			false
 		);
+		self::mark_work();
 	}
 
 	/**
@@ -353,6 +386,7 @@ final class Agend_WooCommerce_Bridge_Sync {
 
 	/** WP-Cron entry point: processes at most 100 due queue rows. */
 	public static function flush(): void {
+		self::ensure_cron();
 		self::run();
 	}
 
@@ -378,7 +412,6 @@ final class Agend_WooCommerce_Bridge_Sync {
 	 * @return string Storage key.
 	 */
 	private static function enqueue( array $item, array $source = array() ): string {
-		self::schedule();
 		unset( $item['fingerprint'] );
 		$item['fingerprint'] = hash( 'sha256', wp_json_encode( $item ) );
 		$key                 = self::key( $item['external_id'] );
@@ -395,6 +428,7 @@ final class Agend_WooCommerce_Bridge_Sync {
 			'http_status'     => $same ? (int) ( $previous['http_status'] ?? 0 ) : 0,
 		);
 		update_option( self::QUEUE_PREFIX . $key, $job, false );
+		self::mark_work();
 		return $key;
 	}
 
@@ -535,14 +569,12 @@ final class Agend_WooCommerce_Bridge_Sync {
 			if ( $batch ) {
 				self::send_batch( $batch, $counts, $worker );
 			}
-			if ( ! self::options( self::QUEUE_PREFIX ) && ! self::options( self::FANOUT_PREFIX ) ) {
-				wp_unschedule_hook( self::RETRY_HOOK );
-			}
 		} finally {
 			foreach ( $locks as $name => $token ) {
 				self::replace_job( $name, $token );
 			}
 			self::replace_job( 'agend_wc_bridge_worker_lock', $worker );
+			self::reconcile_cron();
 		}
 		return $counts;
 	}
@@ -581,6 +613,12 @@ final class Agend_WooCommerce_Bridge_Sync {
 		}
 		$status = 0;
 		if ( '' !== Agend_WooCommerce_Bridge_Settings::base_url() && '' !== $headers['Agend-Connection'] && '' !== Agend_WooCommerce_Bridge_Settings::secret() ) {
+			foreach ( $batch as $option => $job ) {
+				if ( 'user_membership' === $job['item']['type'] ) {
+					$key = substr( $option, strlen( self::QUEUE_PREFIX ) );
+					update_option( self::ATTEMPT_PREFIX . $key, time(), false );
+				}
+			}
 			$response = wp_remote_request(
 				Agend_WooCommerce_Bridge_Settings::base_url() . '/webhooks/woocommerce',
 				array(
@@ -714,17 +752,32 @@ final class Agend_WooCommerce_Bridge_Sync {
 	 * @return array Delivered, failed, permanent, orphaned and busy counts.
 	 */
 	public static function sweep( bool $retry_permanent = false ): array {
-		return self::run( $retry_permanent );
+		self::ensure_cron();
+		$counts = self::run( $retry_permanent );
+		if ( ! $counts['busy'] ) {
+			$permanent = 0;
+			$scope     = self::scope();
+			foreach ( self::options( self::QUEUE_PREFIX ) as $option ) {
+				$job = self::fresh( $option );
+				if ( ! empty( $job['permanent'] ) && ( '' === $job['scope'] || $scope === $job['scope'] ) ) {
+					++$permanent;
+				}
+			}
+			$counts['failed']   += $permanent - $counts['permanent'];
+			$counts['permanent'] = $permanent;
+		}
+		return $counts;
 	}
 
 	/**
-	 * A seat can retire an individual only after this site delivered that id.
+	 * A seat can retire an individual after this site attempted delivery, even if its reply was lost.
 	 *
 	 * @param string $external_id Membership id.
-	 * @return bool Whether a successful individual fingerprint exists.
+	 * @return bool Whether an individual attempt or a legacy successful fingerprint exists.
 	 */
 	private static function was_individual( string $external_id ): bool {
-		return (bool) self::fresh( self::STATE_PREFIX . self::key( $external_id ) );
+		$key = self::key( $external_id );
+		return (bool) self::fresh( self::ATTEMPT_PREFIX . $key ) || (bool) self::fresh( self::STATE_PREFIX . $key );
 	}
 
 	/**

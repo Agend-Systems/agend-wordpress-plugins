@@ -105,6 +105,9 @@ final class Agend_Test_WP {
 	/** @var callable|null Observer invoked after recording an HTTP request. */
 	public static $request_observer = null;
 
+	/** @var callable|null Observer invoked before cron schedule/removal mutations. */
+	public static $cron_observer = null;
+
 	/** @var array Queries issued through get_posts(). */
 	public static array $post_queries = array();
 
@@ -258,6 +261,7 @@ final class Agend_Test_WP {
 		self::$object_cache      = array();
 		self::$requests          = array();
 		self::$request_observer = null;
+		self::$cron_observer = null;
 		self::$post_queries = array();
 		self::$rest_routes       = array();
 		self::$meta_boxes        = array();
@@ -1421,6 +1425,9 @@ if ( ! function_exists( 'wp_schedule_event' ) ) {
 	 * @return bool
 	 */
 	function wp_schedule_event( int $timestamp, string $recurrence, string $hook, array $args = array() ): bool {
+		if ( is_callable( Agend_Test_WP::$cron_observer ) ) {
+			( Agend_Test_WP::$cron_observer )( 'schedule', $hook );
+		}
 		Agend_Test_WP::$scheduled_events[] = array(
 			'timestamp'  => $timestamp,
 			'hook'       => $hook,
@@ -4094,6 +4101,9 @@ if ( ! function_exists( 'get_comment' ) ) {
 if ( ! function_exists( 'wp_unschedule_hook' ) ) {
 	/** Removes all events for the given hook, regardless of argument values. */
 	function wp_unschedule_hook( string $hook ) {
+		if ( is_callable( Agend_Test_WP::$cron_observer ) ) {
+			( Agend_Test_WP::$cron_observer )( 'unschedule', $hook );
+		}
 		$before = count( Agend_Test_WP::$scheduled_events );
 		Agend_Test_WP::$scheduled_events = array_values( array_filter( Agend_Test_WP::$scheduled_events, static fn( $event ) => $event['hook'] !== $hook ) );
 		return $before - count( Agend_Test_WP::$scheduled_events );

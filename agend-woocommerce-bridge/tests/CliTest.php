@@ -117,4 +117,45 @@ final class CliTest extends TestCase {
 		$this->assertSame( 'Delivered: 1; failed: 0; permanent: 0; orphaned: 0; busy: 0.', array_values( \WP_CLI::$messages )[1] );
 		$this->assertCount( 2, Agend_Test_WP::$requests );
 	}
+	#[Test]
+	#[RunInSeparateProcess]
+	#[PreserveGlobalState( false )]
+	public function sweep_reports_parked_jobs_after_the_100_due_row_cut_and_exits_unsuccessfully(): void {
+		require_once __DIR__ . '/fixtures.php';
+		require_once __DIR__ . '/fixtures-cli.php';
+		define( 'WP_CLI', true );
+		require_once AGEND_TESTS_ROOT . '/agend-woocommerce-bridge/agend-woocommerce-bridge.php';
+		\agend_woocommerce_bridge_bootstrap();
+		update_option( 'agend_apps_root_url_for_tests', 'https://api.example.test' );
+		Settings::store( 'connection-example', 'unit-test-signing-value' );
+		for ( $id = 100; $id < 203; ++$id ) {
+			Sync::push(
+				array(
+					'type'                => 'team',
+					'external_id'         => 'team-' . $id,
+					'team_id'             => $id,
+					'plan_id'             => '31',
+					'subscription_status' => 'active',
+					'start_date'          => null,
+					'end_date'            => null,
+				)
+			);
+		}
+		$options = array_filter( array_keys( Agend_Test_WP::$options ), static fn( $name ) => str_starts_with( $name, Sync::QUEUE_PREFIX ) );
+		sort( $options );
+		$last             = $options[ count( $options ) - 1 ];
+		$job              = get_option( $last );
+		$job['permanent'] = true;
+		update_option( $last, $job, false );
+		$class = \WP_CLI::$commands['agend woocommerce-bridge'];
+		try {
+			( new $class() )->sweep( array(), array() );
+			$this->fail( 'A parked job beyond the delivery cap must still fail the sweep.' );
+		} catch ( \RuntimeException $error ) {
+			$this->assertSame( 'Delivered: 100; failed: 1; permanent: 1; orphaned: 0; busy: 0.', $error->getMessage() );
+		}
+		$this->assertCount( 1, Agend_Test_WP::$requests );
+		$this->assertTrue( get_option( $last )['permanent'] );
+		$this->assertCount( 3, array_filter( array_keys( Agend_Test_WP::$options ), static fn( $name ) => str_starts_with( $name, Sync::QUEUE_PREFIX ) ) );
+	}
 }

@@ -670,7 +670,7 @@ final class BridgeTest extends TestCase {
 	}
 
 	#[Test]
-	public function an_unseen_seat_and_an_undelivered_individual_do_not_emit_tombstones(): void {
+	public function an_unseen_seat_and_a_never_attempted_individual_do_not_emit_tombstones(): void {
 		$this->team();
 		Sync::membership_changed( 20 ); // Captured as an individual but never delivered.
 		$GLOBALS['agend_test_post_meta'][20]['_team_id'] = 42;
@@ -740,5 +740,127 @@ final class BridgeTest extends TestCase {
 		$this->assertCount( 1, Agend_Test_WP::$scheduled_events );
 		do_action( Sync::RETRY_HOOK );
 		$this->assertCount( 0, Agend_Test_WP::$scheduled_events );
+	}
+	#[Test]
+	public function capture_is_durable_before_scheduling_and_admin_guard_repairs_a_failed_schedule(): void {
+		Agend_Test_WP::$cron_observer = function ( $operation, $hook ): void {
+			if ( 'schedule' === $operation && Sync::RETRY_HOOK === $hook ) {
+				$this->assertCount( 1, $this->jobs() );
+				$this->assertNotEmpty( get_option( Sync::WORK_OPTION ) );
+				throw new \RuntimeException( 'Simulated scheduling interruption' );
+			}
+		};
+		try {
+			Sync::membership_changed( 20 );
+			$this->fail( 'Scheduling must have been interrupted.' );
+		} catch ( \RuntimeException $error ) {
+			$this->assertSame( 'Simulated scheduling interruption', $error->getMessage() );
+		}
+		Agend_Test_WP::$cron_observer = null;
+		$this->assertCount( 1, $this->jobs() );
+		$this->assertCount( 0, Agend_Test_WP::$scheduled_events );
+		$GLOBALS['wpdb']->queries                    = array();
+		$GLOBALS['agend_wc_bridge_membership_reads'] = array();
+		do_action( 'admin_init' );
+		$this->assertCount( 1, Agend_Test_WP::$scheduled_events );
+		$this->assertSame( array(), $GLOBALS['wpdb']->queries );
+		$this->assertSame( array(), $GLOBALS['agend_wc_bridge_membership_reads'] );
+		$this->assertCount( 0, Agend_Test_WP::$requests );
+	}
+
+	#[Test]
+	public function subscription_descriptor_is_also_written_before_its_cron_schedule(): void {
+		$observed                     = false;
+		Agend_Test_WP::$cron_observer = function ( $operation, $hook ) use ( &$observed ): void {
+			if ( 'schedule' === $operation && Sync::RETRY_HOOK === $hook ) {
+				$observed = true;
+				$this->assertCount( 1, $this->jobs( Sync::FANOUT_PREFIX ) );
+				$this->assertNotEmpty( get_option( Sync::WORK_OPTION ) );
+			}
+		};
+		Sync::subscription_changed( 70 );
+		$this->assertTrue( $observed );
+		$this->assertCount( 0, Agend_Test_WP::$requests );
+	}
+
+	#[Test]
+	public function capture_racing_with_idle_unscheduling_keeps_its_row_and_drainer(): void {
+		Sync::membership_changed( 20 );
+		$this->membership( 21 );
+		$armed                        = true;
+		Agend_Test_WP::$cron_observer = static function ( $operation, $hook ) use ( &$armed ): void {
+			if ( $armed && 'unschedule' === $operation && Sync::RETRY_HOOK === $hook ) {
+				$armed = false;
+				// The old event still exists here, so this capture's schedule() sees it.
+				Sync::membership_changed( 21 );
+			}
+		};
+		Sync::flush();
+		Agend_Test_WP::$cron_observer = null;
+		$this->assertFalse( $armed );
+		$this->assertCount( 1, $this->jobs() );
+		$this->assertSame( '21', array_values( $this->jobs() )[0]['item']['external_id'] );
+		$this->assertNotEmpty( get_option( Sync::WORK_OPTION ) );
+		$this->assertCount( 1, Agend_Test_WP::$scheduled_events );
+		Sync::flush();
+		$this->assertCount( 0, $this->jobs() );
+		$this->assertFalse( get_option( Sync::WORK_OPTION, false ) );
+		$this->assertCount( 0, Agend_Test_WP::$scheduled_events );
+	}
+
+	#[Test]
+	public function a_drain_restores_the_event_when_backed_off_work_remains(): void {
+		$this->failNext();
+		$this->attempt( $this->item() );
+		wp_unschedule_hook( Sync::RETRY_HOOK );
+		delete_option( Sync::WORK_OPTION ); // Simulate a legacy or restored queue without its flag.
+		$GLOBALS['agend_wc_bridge_membership_reads'] = array();
+		Sync::flush();
+		$this->assertCount( 1, $this->jobs() );
+		$this->assertCount( 1, Agend_Test_WP::$scheduled_events );
+		$this->assertNotEmpty( get_option( Sync::WORK_OPTION ) );
+		$this->assertSame( array(), $GLOBALS['agend_wc_bridge_membership_reads'] );
+		$this->assertCount( 1, Agend_Test_WP::$requests );
+	}
+
+	#[Test]
+	public function sweep_guard_repairs_missing_cron_even_while_the_worker_is_busy(): void {
+		Sync::membership_changed( 20 );
+		wp_unschedule_hook( Sync::RETRY_HOOK );
+		update_option( 'agend_wc_bridge_worker_lock', time() . ':other-owner', false );
+		$GLOBALS['wpdb']->queries = array();
+		$this->assertSame( $this->counts( 0, 0, 0, 0, 1 ), Sync::sweep() );
+		$this->assertCount( 1, Agend_Test_WP::$scheduled_events );
+		$this->assertStringNotContainsString( ' LIKE ', implode( "\n", $GLOBALS['wpdb']->queries ) );
+		$this->assertCount( 0, Agend_Test_WP::$requests );
+	}
+
+	#[Test]
+	public function an_idle_admin_guard_does_not_scan_the_queue_or_create_an_event(): void {
+		$GLOBALS['wpdb']->queries = array();
+		do_action( 'admin_init' );
+		$this->assertSame( array(), $GLOBALS['wpdb']->queries );
+		$this->assertCount( 0, Agend_Test_WP::$scheduled_events );
+	}
+
+	#[Test]
+	public function an_individual_attempt_is_recorded_before_http_and_a_lost_reply_still_allows_retirement(): void {
+		Agend_Test_WP::$request_observer   = function ( $url, $args ): void {
+			unset( $url, $args );
+			$this->assertCount( 1, $this->jobs( Sync::ATTEMPT_PREFIX ) );
+			$this->assertCount( 0, $this->jobs( Sync::STATE_PREFIX ) );
+		};
+		Agend_Test_WP::$canned_responses[] = array( 'error' => new \WP_Error( 'timeout', 'Simulated lost response' ) );
+		$this->assertFalse( $this->attempt( $this->item() ) );
+		Agend_Test_WP::$request_observer = null;
+		$this->assertCount( 0, $this->jobs( Sync::STATE_PREFIX ) );
+		$this->assertCount( 1, $this->jobs( Sync::ATTEMPT_PREFIX ) );
+		$this->team();
+		$GLOBALS['agend_test_post_meta'][20]['_team_id'] = 42;
+		Sync::membership_changed( 20 );
+		$this->assertSame( $this->counts( 2 ), Sync::sweep() );
+		$items = array_column( array_slice( $this->items(), 1 ), null, 'external_id' );
+		$this->assertSame( 'deleted', $items[20]['membership_status'] );
+		$this->assertSame( 'team', $items['team-42']['type'] );
 	}
 }

@@ -20,7 +20,7 @@ final class UninstallTest extends TestCase {
 	#[RunInSeparateProcess]
 	#[PreserveGlobalState( false )]
 	public function uninstall_removes_only_owned_options_and_every_bridge_cron_event(): void {
-		foreach ( array( 'agend_woocommerce_bridge_secret', 'agend_woocommerce_bridge_connection', 'agend_wc_bridge_queue_example', 'agend_wc_bridge_fanout_example', 'agend_wc_bridge_delivered_example', 'agend_wc_bridge_lock_example', 'agend_wc_bridge_worker_lock', 'agend_wc_bridge_cron_version', 'agend_wc_bridge_seats_dirty_42' ) as $name ) {
+		foreach ( array( 'agend_woocommerce_bridge_secret', 'agend_woocommerce_bridge_connection', 'agend_wc_bridge_queue_example', 'agend_wc_bridge_fanout_example', 'agend_wc_bridge_delivered_example', 'agend_wc_bridge_lock_example', 'agend_wc_bridge_worker_lock', 'agend_wc_bridge_cron_version', 'agend_wc_bridge_seats_dirty_42', 'agend_wc_bridge_has_work', 'agend_wc_bridge_attempted_example' ) as $name ) {
 			update_option( $name, 'synthetic-test-value', false );
 		}
 		update_option( 'agend_apps_unrelated', 'preserve' );
