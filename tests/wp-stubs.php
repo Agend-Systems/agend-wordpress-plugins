@@ -83,6 +83,9 @@ final class Agend_Test_WP {
 	/** @var array<string, mixed> The "database": what get_option()/update_option() persist. */
 	public static array $options = array();
 
+	/** @var array<string, mixed> Explicit autoload arguments supplied by option writers. */
+	public static array $option_autoloads = array();
+
 	/**
 	 * The per-request object cache, modelled faithfully enough that a value
 	 * fetched once stays pinned for the rest of "the request" even if
@@ -98,6 +101,15 @@ final class Agend_Test_WP {
 
 	/** @var array<int, array{url: string, headers: array<string, string>}> */
 	public static array $requests = array();
+
+	/** @var callable|null Observer invoked after recording an HTTP request. */
+	public static $request_observer = null;
+
+	/** @var callable|null Observer invoked before cron schedule/removal mutations. */
+	public static $cron_observer = null;
+
+	/** @var array Queries issued through get_posts(). */
+	public static array $post_queries = array();
 
 	/** @var array<int, array{namespace: string, route: string, args: array}> Routes passed to register_rest_route(), in call order. */
 	public static array $rest_routes = array();
@@ -245,8 +257,12 @@ final class Agend_Test_WP {
 		self::$filters           = array();
 		self::$filter_registry   = array();
 		self::$options           = array();
+		self::$option_autoloads  = array();
 		self::$object_cache      = array();
 		self::$requests          = array();
+		self::$request_observer = null;
+		self::$cron_observer = null;
+		self::$post_queries = array();
 		self::$rest_routes       = array();
 		self::$meta_boxes        = array();
 		self::$registered_post_meta   = array();
@@ -612,6 +628,7 @@ function get_option( string $key, $default = false ) {
 
 function update_option( string $key, $value, $autoload = null ): bool {
 	Agend_Test_WP::$options[ $key ] = $value;
+	Agend_Test_WP::$option_autoloads[ $key ] = $autoload;
 	wp_cache_set( $key, $value, 'options' );
 	agend_test_forget_notoption( $key );
 	return true;
@@ -628,6 +645,7 @@ function add_option( string $key, $value, string $deprecated = '', $autoload = n
 	}
 
 	Agend_Test_WP::$options[ $key ] = $value;
+	Agend_Test_WP::$option_autoloads[ $key ] = $autoload;
 	wp_cache_set( $key, $value, 'options' );
 	agend_test_forget_notoption( $key );
 	return true;
@@ -746,13 +764,13 @@ if ( ! class_exists( 'wpdb' ) ) {
 				$new  = stripslashes( $m[1] );
 				$name = stripslashes( $m[2] );
 				$old  = stripslashes( $m[3] );
-				if ( array_key_exists( $name, Agend_Test_WP::$options ) && (string) Agend_Test_WP::$options[ $name ] === $old ) {
+				if ( array_key_exists( $name, Agend_Test_WP::$options ) && (string) maybe_serialize( Agend_Test_WP::$options[ $name ] ) === $old ) {
 					// As MySQL does: a row the UPDATE matches but leaves unchanged
 					// is not counted as affected.
 					if ( $new === $old ) {
 						return 0;
 					}
-					Agend_Test_WP::$options[ $name ] = $new;
+					Agend_Test_WP::$options[ $name ] = maybe_unserialize( $new );
 					$this->rows_affected             = 1;
 					return 1;
 				}
@@ -762,7 +780,7 @@ if ( ! class_exists( 'wpdb' ) ) {
 			if ( 1 === preg_match( "/^DELETE FROM .*? WHERE option_name = '(.*?)' AND option_value = '(.*?)'$/s", $query, $m ) ) {
 				$name  = stripslashes( $m[1] );
 				$value = stripslashes( $m[2] );
-				if ( array_key_exists( $name, Agend_Test_WP::$options ) && (string) Agend_Test_WP::$options[ $name ] === $value ) {
+				if ( array_key_exists( $name, Agend_Test_WP::$options ) && (string) maybe_serialize( Agend_Test_WP::$options[ $name ] ) === $value ) {
 					unset( Agend_Test_WP::$options[ $name ] );
 					$this->rows_affected = 1;
 					return 1;
@@ -833,6 +851,14 @@ if ( ! class_exists( 'wpdb' ) ) {
 					}
 				}
 				return $ids;
+			}
+
+			if ( preg_match( "/^SELECT option_name FROM .*? WHERE option_name LIKE '(.*?)' ORDER BY option_name$/s", $query, $matches ) ) {
+				$prefix = str_replace( array( '\\_', '\\%' ), array( '_', '%' ), stripslashes( $matches[1] ) );
+				$prefix = substr( $prefix, 0, -1 );
+				$keys   = array_filter( array_keys( Agend_Test_WP::$options ), static fn( $name ) => str_starts_with( $name, $prefix ) );
+				sort( $keys );
+				return array_values( $keys );
 			}
 
 			// The posts that carry any of two meta keys AND have a comment, which is what the
@@ -1123,10 +1149,10 @@ function _n( $single, $plural, $number, $domain = null ): string {
 }
 
 /**
- * The site timezone, fixed to UTC for deterministic test fixtures.
+ * The configured site timezone, defaulting to UTC for deterministic fixtures.
  */
 function wp_timezone(): DateTimeZone {
-	return new DateTimeZone( 'UTC' );
+	return new DateTimeZone( (string) get_option( 'timezone_string', 'UTC' ) );
 }
 
 /**
@@ -1195,6 +1221,10 @@ function wp_remote_request( string $url, array $args = array() ) {
 		'headers' => $args['headers'] ?? array(),
 		'body'    => $args['body'] ?? null,
 	);
+
+	if ( is_callable( Agend_Test_WP::$request_observer ) ) {
+		( Agend_Test_WP::$request_observer )( $url, $args );
+	}
 
 	if ( ! empty( Agend_Test_WP::$canned_responses ) ) {
 		$next = array_shift( Agend_Test_WP::$canned_responses );
@@ -1367,7 +1397,7 @@ if ( ! function_exists( 'wp_clear_scheduled_hook' ) ) {
 	 * Removes every recorded event for a hook.
 	 *
 	 * @param string            $hook Cron hook name.
-	 * @param array<int, mixed> $args Unused; every event for the hook is removed.
+	 * @param array<int, mixed> $args Only matching event arguments are removed.
 	 * @return int Number of events removed.
 	 */
 	function wp_clear_scheduled_hook( string $hook, array $args = array() ): int {
@@ -1375,7 +1405,7 @@ if ( ! function_exists( 'wp_clear_scheduled_hook' ) ) {
 		Agend_Test_WP::$scheduled_events = array_values(
 			array_filter(
 				Agend_Test_WP::$scheduled_events,
-				static fn( array $event ): bool => $event['hook'] !== $hook
+				static fn( array $event ): bool => $event['hook'] !== $hook || $event['args'] !== $args
 			)
 		);
 
@@ -1395,6 +1425,9 @@ if ( ! function_exists( 'wp_schedule_event' ) ) {
 	 * @return bool
 	 */
 	function wp_schedule_event( int $timestamp, string $recurrence, string $hook, array $args = array() ): bool {
+		if ( is_callable( Agend_Test_WP::$cron_observer ) ) {
+			( Agend_Test_WP::$cron_observer )( 'schedule', $hook );
+		}
 		Agend_Test_WP::$scheduled_events[] = array(
 			'timestamp'  => $timestamp,
 			'hook'       => $hook,
@@ -3733,6 +3766,7 @@ if ( ! function_exists( 'get_posts' ) ) {
 	 * the code under test passes: type, status and a title sort.
 	 */
 	function get_posts( array $args = array() ): array {
+		Agend_Test_WP::$post_queries[] = $args;
 		$types  = (array) ( $args['post_type'] ?? 'post' );
 		$status = $args['post_status'] ?? 'publish';
 		$found  = array();
@@ -3744,7 +3778,15 @@ if ( ! function_exists( 'get_posts' ) ) {
 				continue;
 			}
 
-			if ( 'any' !== $status && $post->post_status !== $status ) {
+			if ( 'any' !== $status && ! in_array( $post->post_status, (array) $status, true ) ) {
+				continue;
+			}
+
+			if ( isset( $args['meta_key'] ) && (string) get_post_meta( $id, $args['meta_key'], true ) !== (string) ( $args['meta_value'] ?? '' ) ) {
+				continue;
+			}
+
+			if ( isset( $args['meta_query'] ) && ! agend_test_meta_query_matches( $id, $args['meta_query'] ) ) {
 				continue;
 			}
 
@@ -3763,8 +3805,32 @@ if ( ! function_exists( 'get_posts' ) ) {
 			}
 		);
 
-		return $found;
+		if ( 'ID' === ( $args['orderby'] ?? '' ) ) {
+			usort( $found, static fn( $a, $b ) => $a->ID <=> $b->ID );
+		}
+		if ( isset( $args['posts_per_page'] ) && $args['posts_per_page'] > 0 ) {
+			$found = array_slice( $found, $args['offset'] ?? 0, $args['posts_per_page'] );
+		}
+		return 'ids' === ( $args['fields'] ?? '' ) ? array_column( $found, 'ID' ) : $found;
 	}
+}
+
+/** Evaluates the nested metadata conditions the holding queries use. */
+function agend_test_meta_query_matches( int $id, array $query ): bool {
+	if ( isset( $query['key'] ) ) {
+		$meta = $GLOBALS['agend_test_post_meta'][ $id ] ?? array();
+		if ( 'NOT EXISTS' === ( $query['compare'] ?? '' ) ) {
+			return ! array_key_exists( $query['key'], $meta );
+		}
+		return array_key_exists( $query['key'], $meta ) && in_array( (string) $meta[ $query['key'] ], (array) ( $query['value'] ?? '' ), true );
+	}
+	$checks = array();
+	foreach ( $query as $key => $clause ) {
+		if ( is_int( $key ) ) {
+			$checks[] = agend_test_meta_query_matches( $id, $clause );
+		}
+	}
+	return 'OR' === ( $query['relation'] ?? 'AND' ) ? in_array( true, $checks, true ) : ! in_array( false, $checks, true );
 }
 
 if ( ! function_exists( 'rest_ensure_response' ) ) {
@@ -4029,5 +4095,17 @@ if ( ! function_exists( 'get_comment' ) ) {
 			'comment_ID'      => (int) $comment_id,
 			'comment_post_ID' => (int) $post_id,
 		);
+	}
+}
+
+if ( ! function_exists( 'wp_unschedule_hook' ) ) {
+	/** Removes all events for the given hook, regardless of argument values. */
+	function wp_unschedule_hook( string $hook ) {
+		if ( is_callable( Agend_Test_WP::$cron_observer ) ) {
+			( Agend_Test_WP::$cron_observer )( 'unschedule', $hook );
+		}
+		$before = count( Agend_Test_WP::$scheduled_events );
+		Agend_Test_WP::$scheduled_events = array_values( array_filter( Agend_Test_WP::$scheduled_events, static fn( $event ) => $event['hook'] !== $hook ) );
+		return $before - count( Agend_Test_WP::$scheduled_events );
 	}
 }

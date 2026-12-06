@@ -39,9 +39,13 @@ Restricts WordPress content, whole pages/posts and (with Elementor) individual p
 
 Mirrors Upbeat entitlement grants into Agend CRM entitlement grants so directory and content-gating segments react to entitlements granted or revoked in Upbeat. Converts each Upbeat category/type pair to a namespaced `gate_key` (guarded against reserved platform keys) and reconciles full state through the entitlement types and grants gateway endpoints, only ever touching grants owned by its own source key. Triggers on Upbeat webhooks, a throttled login safety net, SSO assertion time, and a manual admin action, with a WP-Cron retry and a `wp agend-apps entitlement-mirror sweep` WP-CLI command for nightly server cron. Extracted from Apps Core so Upbeat-coupled logic never ships to non-Pro installs.
 
+## Agend WooCommerce Bridge (`agend-woocommerce-bridge/`)
+
+Pushes WooCommerce Memberships and Subscriptions state to Agend through a signed webhook. Team seats are excluded from individual memberships; subscription changes fan out to individual memberships and corporate team holdings. Uses Core's configured API base, connection-scoped fingerprints, a durable failed-push queue, WP-Cron backoff and `wp agend woocommerce-bridge sweep` recovery. Team seat roster reconciliation is reserved for a later version. See `agend-woocommerce-bridge/README.md`.
+
 ## Testing
 
-A repo-level PHPUnit 10.5 harness (`composer test`) runs fast, WordPress-free unit tests against stubs in `tests/`. Test suites exist for agend-apps-core, agend-apps-shop, agend-content-access, agend-elementor, agend-entitlement-mirror, agend-directory-sync and agend-loop-sync; the remaining plugins have no suites yet, and there is no integration suite against a real WordPress install.
+A repo-level PHPUnit 10.5 harness (`composer test`) runs fast, WordPress-free unit tests against stubs in `tests/`. Test suites exist for agend-apps-core, agend-apps-shop, agend-content-access, agend-elementor, agend-entitlement-mirror, agend-directory-sync, agend-loop-sync and agend-woocommerce-bridge; the remaining plugins have no suites yet, and there is no integration suite against a real WordPress install.
 
 Run the whole suite, not one testsuite at a time: `--testsuite agend-elementor` on its own fails, because those tests depend on function definitions that other suites load into the shared process. `./vendor/bin/phpunit` with no arguments is the authoritative check, and is what CI runs.
 
