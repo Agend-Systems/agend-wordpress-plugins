@@ -28,7 +28,7 @@ final class Agend_WooCommerce_Bridge_CLI_Command {
 			return;
 		}
 		$counts  = Agend_WooCommerce_Bridge_Sync::sweep();
-		$message = sprintf( 'Delivered: %d; failed: %d.', $counts['delivered'], $counts['failed'] );
+		$message = sprintf( 'Delivered: %d; failed: %d; permanent: %d; orphaned: %d.', $counts['delivered'], $counts['failed'], $counts['permanent'], $counts['orphaned'] );
 		if ( $counts['failed'] ) {
 			WP_CLI::error( $message );
 			return;

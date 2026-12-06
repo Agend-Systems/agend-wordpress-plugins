@@ -30,9 +30,9 @@ final class Agend_WooCommerce_Bridge_Settings {
 		return (string) get_option( self::SECRET, '' );
 	}
 
-	/** Reuses Core's environment selection and base URL filter. */
+	/** Reuses Core's unversioned API root and root URL filter. */
 	public static function base_url(): string {
-		return class_exists( 'Agend_Apps_Settings' ) ? rtrim( Agend_Apps_Settings::get_base_url(), '/' ) : '';
+		return class_exists( 'Agend_Apps_Settings' ) ? rtrim( Agend_Apps_Settings::get_root_url(), '/' ) : '';
 	}
 
 	/** Adds the settings page. */

@@ -102,6 +102,12 @@ final class Agend_Test_WP {
 	/** @var array<int, array{url: string, headers: array<string, string>}> */
 	public static array $requests = array();
 
+	/** @var callable|null Observer invoked after recording an HTTP request. */
+	public static $request_observer = null;
+
+	/** @var array Queries issued through get_posts(). */
+	public static array $post_queries = array();
+
 	/** @var array<int, array{namespace: string, route: string, args: array}> Routes passed to register_rest_route(), in call order. */
 	public static array $rest_routes = array();
 
@@ -251,6 +257,8 @@ final class Agend_Test_WP {
 		self::$option_autoloads  = array();
 		self::$object_cache      = array();
 		self::$requests          = array();
+		self::$request_observer = null;
+		self::$post_queries = array();
 		self::$rest_routes       = array();
 		self::$meta_boxes        = array();
 		self::$registered_post_meta   = array();
@@ -1209,6 +1217,10 @@ function wp_remote_request( string $url, array $args = array() ) {
 		'headers' => $args['headers'] ?? array(),
 		'body'    => $args['body'] ?? null,
 	);
+
+	if ( is_callable( Agend_Test_WP::$request_observer ) ) {
+		( Agend_Test_WP::$request_observer )( $url, $args );
+	}
 
 	if ( ! empty( Agend_Test_WP::$canned_responses ) ) {
 		$next = array_shift( Agend_Test_WP::$canned_responses );
@@ -3747,6 +3759,7 @@ if ( ! function_exists( 'get_posts' ) ) {
 	 * the code under test passes: type, status and a title sort.
 	 */
 	function get_posts( array $args = array() ): array {
+		Agend_Test_WP::$post_queries[] = $args;
 		$types  = (array) ( $args['post_type'] ?? 'post' );
 		$status = $args['post_status'] ?? 'publish';
 		$found  = array();
@@ -3766,6 +3779,10 @@ if ( ! function_exists( 'get_posts' ) ) {
 				continue;
 			}
 
+			if ( isset( $args['meta_query'] ) && ! agend_test_meta_query_matches( $id, $args['meta_query'] ) ) {
+				continue;
+			}
+
 			// `has_password => false` leaves password-protected posts out, as core does.
 			if ( false === ( $args['has_password'] ?? null ) && '' !== $post->post_password ) {
 				continue;
@@ -3781,8 +3798,32 @@ if ( ! function_exists( 'get_posts' ) ) {
 			}
 		);
 
-		return $found;
+		if ( 'ID' === ( $args['orderby'] ?? '' ) ) {
+			usort( $found, static fn( $a, $b ) => $a->ID <=> $b->ID );
+		}
+		if ( isset( $args['posts_per_page'] ) && $args['posts_per_page'] > 0 ) {
+			$found = array_slice( $found, $args['offset'] ?? 0, $args['posts_per_page'] );
+		}
+		return 'ids' === ( $args['fields'] ?? '' ) ? array_column( $found, 'ID' ) : $found;
 	}
+}
+
+/** Evaluates the nested metadata conditions the holding queries use. */
+function agend_test_meta_query_matches( int $id, array $query ): bool {
+	if ( isset( $query['key'] ) ) {
+		$meta = $GLOBALS['agend_test_post_meta'][ $id ] ?? array();
+		if ( 'NOT EXISTS' === ( $query['compare'] ?? '' ) ) {
+			return ! array_key_exists( $query['key'], $meta );
+		}
+		return array_key_exists( $query['key'], $meta ) && in_array( (string) $meta[ $query['key'] ], (array) ( $query['value'] ?? '' ), true );
+	}
+	$checks = array();
+	foreach ( $query as $key => $clause ) {
+		if ( is_int( $key ) ) {
+			$checks[] = agend_test_meta_query_matches( $id, $clause );
+		}
+	}
+	return 'OR' === ( $query['relation'] ?? 'AND' ) ? in_array( true, $checks, true ) : ! in_array( false, $checks, true );
 }
 
 if ( ! function_exists( 'rest_ensure_response' ) ) {
@@ -4047,5 +4088,14 @@ if ( ! function_exists( 'get_comment' ) ) {
 			'comment_ID'      => (int) $comment_id,
 			'comment_post_ID' => (int) $post_id,
 		);
+	}
+}
+
+if ( ! function_exists( 'wp_unschedule_hook' ) ) {
+	/** Removes all events for the given hook, regardless of argument values. */
+	function wp_unschedule_hook( string $hook ) {
+		$before = count( Agend_Test_WP::$scheduled_events );
+		Agend_Test_WP::$scheduled_events = array_values( array_filter( Agend_Test_WP::$scheduled_events, static fn( $event ) => $event['hook'] !== $hook ) );
+		return $before - count( Agend_Test_WP::$scheduled_events );
 	}
 }

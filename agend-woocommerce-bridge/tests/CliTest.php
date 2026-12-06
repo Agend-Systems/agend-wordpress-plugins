@@ -28,6 +28,7 @@ final class CliTest extends TestCase {
 		require_once AGEND_TESTS_ROOT . '/agend-woocommerce-bridge/agend-woocommerce-bridge.php';
 		\agend_woocommerce_bridge_bootstrap();
 		$this->assertArrayHasKey( 'agend woocommerce-bridge', \WP_CLI::$commands );
+		update_option( 'agend_apps_root_url_for_tests', 'https://api.example.test' );
 		Settings::store( 'connection-example', 'unit-test-signing-value' );
 		$item                              = array(
 			'type'                => 'team',
@@ -45,12 +46,14 @@ final class CliTest extends TestCase {
 		$this->assertFalse( Sync::push( $item ) );
 		$class = \WP_CLI::$commands['agend woocommerce-bridge'];
 		( new $class() )->sweep( array(), array() );
-		$this->assertSame( array( 'Delivered: 1; failed: 0.' ), \WP_CLI::$messages );
+		$this->assertSame( array( 'Delivered: 1; failed: 0; permanent: 0; orphaned: 0.' ), \WP_CLI::$messages );
 		$this->assertCount( 2, Agend_Test_WP::$requests );
 		$this->assertSame(
 			array(
 				'delivered' => 0,
 				'failed'    => 0,
+				'permanent' => 0,
+				'orphaned'  => 0,
 			),
 			Sync::sweep()
 		);
@@ -64,7 +67,7 @@ final class CliTest extends TestCase {
 			'status' => 401,
 			'body'   => '{}',
 		);
-		$this->expectExceptionMessage( 'Delivered: 0; failed: 1.' );
+		$this->expectExceptionMessage( 'Delivered: 0; failed: 1; permanent: 0; orphaned: 0.' );
 		( new $class() )->sweep( array(), array() );
 	}
 }

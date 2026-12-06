@@ -1,70 +1,70 @@
 # Agend WooCommerce Bridge
 
-Read-only WordPress bridge for WooCommerce Memberships, Memberships for Teams and WooCommerce Subscriptions. Sends holding state to Agend; it never updates WooCommerce memberships, teams, subscriptions, users or metadata.
+Read-only WordPress bridge for WooCommerce Memberships, Memberships for Teams and WooCommerce Subscriptions. It sends holding state to Agend and never updates WooCommerce memberships, teams, subscriptions, users or metadata.
 
 ## Setup
 
-Activate Agend Apps Core, WooCommerce Memberships and WooCommerce Subscriptions, then activate this plugin. Memberships for Teams is optional. Under **Settings → Agend WooCommerce Bridge**, enter the Agend connection ID and connection secret. The secret is stored in a separate non-autoloaded option; the settings form never returns the saved value. Leave the secret field blank to retain it. Access and saving require `manage_options`, and saving requires the form nonce.
+Activate Agend Apps Core, WooCommerce Memberships and WooCommerce Subscriptions, then activate this plugin. Memberships for Teams is optional. Under **Settings → Agend WooCommerce Bridge**, enter the Agend connection ID and connection secret. The secret has its own non-autoloaded option and is never rendered back into the form. Leave it blank to retain the saved value. Saving requires `manage_options` and the form nonce.
 
-The API base URL comes from `Agend_Apps_Settings::get_base_url()`, including Core's environment selection and `agend_apps_base_url` filter. Core's API key is not used for webhook authentication. A change of API base or connection ID starts a separate fingerprint scope. Jobs captured for a previous connection are retained, and will only send if that connection is selected again; they are never redirected to the new connection. Jobs captured before initial configuration bind to the first configured connection.
+The unversioned API root comes from `Agend_Apps_Settings::get_root_url()`, including Core's environment selection and `agend_apps_root_url` filter. Delivery uses `/webhooks/woocommerce`, with no `/v1` segment. The optional `x-vercel-protection-bypass` header comes from Core's `get_vercel_bypass_token()`, exactly as in Core's API client. Core's API key is not used for webhook authentication.
 
-When Memberships or Subscriptions is inactive, capture and delivery silently do nothing. Settings and the CLI command still load without fatal errors. With missing connection credentials, captured items remain queued for recovery.
+A root or connection-ID change starts a separate fingerprint scope. Jobs from another scope are never redirected and do not make a sweep fail. They expire after seven days from capture, including their permitted personal fields. Jobs captured before initial configuration bind to the first configured connection.
 
-## Captured changes
+When Memberships or Subscriptions is inactive, capture and delivery do nothing; settings and CLI still load without fatal errors. Missing connection credentials leave captures queued for recovery.
 
-- Memberships: `wc_memberships_user_membership_status_changed`, `wc_memberships_user_membership_saved`, `wc_memberships_user_membership_deleted`, `wc_memberships_user_membership_transferred`.
-- Subscriptions: `woocommerce_subscription_status_updated`, `woocommerce_subscription_deleted`, `woocommerce_subscription_trashed`. Each change finds all linked individual memberships and team holdings, including teams with no allocated seats.
-- Teams: `wc_memberships_for_teams_add_team_member` and `wc_memberships_for_teams_after_remove_team_member` mark local membership state dirty for a later reconcile. This version sends no seat roster and implements no reconcile endpoint.
+## Captures and bounded delivery
 
-Membership changes are collected after WooCommerce finishes saving, at shutdown in the originating request, rather than waiting for WP-Cron or another visitor. This targets delivery within 60 seconds of the hook under normal request and network conditions. Failed requests are recoverable rather than guaranteed delivered within that interval. Each HTTP request has a 10-second timeout. A `before_delete_post` snapshot preserves fields before permanent deletion removes them.
+- Membership hooks: `wc_memberships_user_membership_status_changed`, `wc_memberships_user_membership_saved`, `wc_memberships_user_membership_deleted`, `wc_memberships_user_membership_transferred`.
+- Subscription hooks: `woocommerce_subscription_status_updated`, `woocommerce_subscription_deleted`, `woocommerce_subscription_trashed`. Subscription changes create a durable fan-out descriptor before resolving holdings. Queries return at most 100 IDs per page, exclude seats through both supported team metadata keys, and query team holdings separately, including teams without allocated seats. Progress is persisted after each page, after its holding captures are written.
+- Teams' add hook uses `(member, team, user_membership)` to retire the former individual holding and capture its team. The removal hook has no roster side effect. No unused seat-dirty options are written; full seat reconciliation remains a later feature.
+- WordPress trash and pre-delete hooks capture membership/team tombstones while fields are still readable. Pre-delete subscription hooks snapshot linked holdings before legacy or HPOS deletion can erase their linkage.
 
-A membership with `_team_id` or Teams' native `_wc_memberships_for_teams_team_id` is always represented by its team holding. There is no individual fallback if the team cannot be read. Final post-save lookup and retry-time checks prevent an individual snapshot from being sent after that membership has become a team seat.
+Each hook writes its capture without making an HTTP request. Delivery refreshes final post-save metadata while retaining a snapshot for deleted records. At shutdown, the bridge expands at most two fan-out pages and sends **one request with at most 100 items**. All remaining captures and fan-out progress are already durable and are handled by the shared cron event. No per-holding cron entries are created; legacy entries are removed once, and registration restores a missing drainer when queued work exists. A single HTTP attempt has a 10-second timeout; a web request never loops through HTTP batches.
+
+Normal hook traffic targets delivery within 60 seconds. A bulk backlog, an outage or a site without a working cron runner can take longer; its captures remain recoverable. WP-Cron requires traffic or a server cron runner for timely background recovery.
 
 ## Wire contract
 
-`POST {agend_api_base}/webhooks/woocommerce`, with `Content-Type: application/json`, `Agend-Connection: <connection id>` and `Agend-Signature: t=<unix seconds>,v1=<hex HMAC-SHA256>`.
+`POST {agend_api_root}/webhooks/woocommerce`, with `Content-Type: application/json`, `Agend-Connection: <connection id>` and `Agend-Signature: t=<unix seconds>,v1=<hex HMAC-SHA256>`.
 
-The HMAC input is the timestamp, a literal dot, and the exact JSON body bytes. Every attempt uses a fresh timestamp and signature. Redirects are disabled so the connection headers cannot follow an HTTP redirect.
+The HMAC input is the timestamp, a literal dot and the exact JSON bytes sent. Each batch attempt has a fresh timestamp and signature. Redirects are disabled so connection headers cannot follow redirects.
 
-Bodies contain only `version: 1`, `kind: membership_change`, `site_url`, UTC `sent_at`, and `items`. Each request currently carries one item:
+Bodies contain only `version: 1`, `kind: membership_change`, `site_url`, UTC `sent_at` and up to 100 `items`:
 
 - Individual: `type`, `external_id`, `wp_user_id`, `email`, `first_name`, `last_name`, `plan_id`, `membership_status`, `subscription_status`, `start_date`, `end_date`, `fingerprint`.
 - Team: `type`, `external_id` (`team-<id>`), `team_id`, `plan_id`, `subscription_status`, `start_date`, `end_date`, `fingerprint`.
 
-Membership statuses come directly from the post (`wcm-*`); subscription statuses come directly from Subscriptions, without a `wc-` prefix, or are null for an unlinked membership. Dates are UTC ISO 8601 or null when unavailable. The fingerprint is SHA-256 of the JSON item without `fingerprint`. No status mapping, company name, team name, roster, address, phone number, billing data or response body is sent or persisted by the bridge.
+Statuses are raw, except the contract's `deleted` marker. A trashed or hard-deleted membership sends `membership_status: deleted`; a removed team sends `subscription_status: deleted`. When an individual becomes a team seat, its individual holding is sent as `deleted` alongside the team holding, so its previous individual access ends. An individual tombstone clears its retired subscription association to null, avoiding an unknown `trash` subscription status. An active team seat is never sent as an individual membership, and an unavailable team never causes an active individual fallback. Dates remain UTC ISO 8601 or null when unavailable. Fingerprints are SHA-256 of the JSON item without `fingerprint`.
 
-HTTP **200** means delivered, including per-item `skipped` and `refused` outcomes. The successful fingerprint is retained without an expiry; identical state is skipped. Every non-200 response (including 401 and 422) or transport error retains the item for retry, so credentials or payload issues can be repaired without losing the captured state. Diagnostics persist only the HTTP status and attempt count, never remote messages, signatures or secrets.
+Personal fields are limited to email, first name, last name and WordPress/WooCommerce identifiers. Team names, owners, rosters, addresses, phone numbers and billing data are excluded. Remote response bodies, signatures and secrets are never persisted as diagnostics.
 
-The fixed contract has no deletion/tombstone field. Permanent deletion therefore captures the last raw upstream status, without inventing a cancellation status. An unchanged deletion snapshot is skipped under the same fingerprint rule. Deletion-driven revocation needs an agreed contract extension; this plugin does not imply that deletion alone revokes a holding in Agend.
+## Retry and sweep
 
-## Recovery
+HTTP **200** means delivered, including per-item `skipped` and `refused` results. Successful fingerprints are retained without expiry; identical payloads are skipped.
 
-A per-holding, non-autoloaded option stores the latest undelivered payload. A separate option stores its last successful fingerprint. Per-holding delivery locks avoid overlapping sends. Failures schedule one `agend_woocommerce_bridge_retry` WP-Cron event with delays of 60, 120, 240, 480, 960 and 1,920 seconds, then a cap of 3,600 seconds. Retries continue until HTTP 200. Normal WP-Cron traffic or a server cron runner is needed for scheduled recovery.
+Transport errors, 401, 429 and server errors remain retryable. Other 4xx responses mark affected jobs **failed-permanent**. They stay visible to sweep and are not automatically sent every hour. Capturing changed state resets that permanent failure; an identical capture stays parked. Diagnostics contain only attempt count and HTTP status.
 
-For a server cron recovery sweep:
+A single recurring `agend_woocommerce_bridge_retry` event runs every minute. Each job stores its own `next_attempt_at`, with backoff of 60, 120, 240, 480, 960 and 1,920 seconds, capped at 3,600 seconds. Each cron invocation sends at most one batch. Atomic `INSERT IGNORE` leases prevent overlapping deliveries; exact-value comparisons ensure a stale owner cannot erase another owner's lease or a newer capture.
 
 ```sh
 wp agend woocommerce-bridge sweep
 ```
 
-The sweep retries every pending/failed holding, including snapshots whose WooCommerce record was deleted. It prints counts only and exits unsuccessfully if jobs remain failed. This is failure recovery, not the future full membership/seat reconcile. Jobs are retained until delivered; the only personal fields retained in failed individual jobs are the three permitted name/email fields and numeric identifiers.
+Sweep expands pending fan-outs, retries every retryable holding once in batches, and reports delivered, failed, permanent and orphaned counts. It bypasses due times, but does not resend permanent failures. Active failures cause an unsuccessful exit; captures bound to an old scope are reported separately and excluded from that exit code. This is failure recovery, not the future full membership/seat reconcile.
+
+Deleting the plugin through WordPress runs `uninstall.php`, which removes its connection ID, secret, captures, fan-out progress, delivered fingerprints, leases, legacy dirty markers and all bridge cron entries on the current site. Unrelated plugin settings are preserved.
 
 ## Development
 
-The suite uses the repository's WordPress-free PHPUnit harness. Run the complete suite for repository acceptance:
+The suite uses the repository's WordPress-free PHPUnit harness:
 
 ```sh
 php vendor/bin/phpunit
-```
-
-Focused bridge tests and code style checks:
-
-```sh
 php vendor/bin/phpunit --testsuite agend-woocommerce-bridge
 php vendor/squizlabs/php_codesniffer/bin/phpcs --standard=agend-woocommerce-bridge/phpcs.xml.dist agend-woocommerce-bridge
 find agend-woocommerce-bridge -name '*.php' -print0 | xargs -0 -n1 php -l
 ```
 
-The plugin PHPCS rules use WordPress standards with the existing repository's short class filenames and PHPUnit naming/fixture conventions. PHP_CodeSniffer and WordPress Coding Standards must be installed locally; they are not currently root Composer dependencies. Unit tests cover exact signatures and body shape, raw statuses, successful fingerprint skips, team exclusion, subscription fan-out, cron backoff, sweep recovery, optional dependencies and secret rendering/storage. Real WooCommerce hook ordering and network timing still require integration testing on an isolated WordPress install.
+The plugin PHPCS rules use WordPress standards with the repository's short class filenames and PHPUnit naming/fixture conventions. PHP_CodeSniffer and WordPress Coding Standards are local development tools, not root Composer dependencies. Tests cover signatures, batching, interruption recovery, tombstones, seat conversion, permanent errors, atomic leases, bounded fan-out, scope expiry and uninstall, alongside the original fingerprint/settings/dependency cases. Real WooCommerce hook ordering and network timing still require an isolated WordPress integration test.
 
-Version `0.1.0` is discovered automatically by the repository's release scripts. The existing zip builder excludes tests. No JavaScript build is needed.
+Version `0.1.0` is discovered automatically by the release scripts. Tests are excluded from the release archive; no JavaScript build is needed.

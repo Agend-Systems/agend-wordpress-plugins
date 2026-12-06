@@ -36,6 +36,25 @@ final class Agend_WooCommerce_Bridge_Collector {
 		if ( $team_id ) {
 			return self::team( $team_id, $subscription_status );
 		}
+		return self::individual( $membership, $subscription_status );
+	}
+
+	/**
+	 * Reads individual fields, including the identity needed to retire a former individual.
+	 *
+	 * @param int|object  $membership Membership id or object.
+	 * @param string|null $subscription_status Optional hook status.
+	 * @return array|null Individual item (callers must tombstone team seats).
+	 */
+	public static function individual( $membership, ?string $subscription_status = null ): ?array {
+		if ( ! self::available() ) {
+			return null;
+		}
+		$membership = is_object( $membership ) ? $membership : wc_memberships_get_user_membership( (int) $membership );
+		if ( ! $membership || is_wp_error( $membership ) ) {
+			return null;
+		}
+		$id   = (int) $membership->get_id();
 		$user = get_userdata( $membership->get_user_id() );
 		if ( ! $user ) {
 			return null;
@@ -48,11 +67,27 @@ final class Agend_WooCommerce_Bridge_Collector {
 			'first_name'          => (string) $user->first_name,
 			'last_name'           => (string) $user->last_name,
 			'plan_id'             => (string) $membership->get_plan_id(),
-			'membership_status'   => (string) get_post_status( $id ),
+			'membership_status'   => 'trash' === get_post_status( $id ) ? 'deleted' : (string) get_post_status( $id ),
 			'subscription_status' => $subscription_status ?? self::subscription_status( (int) get_post_meta( $id, '_subscription_id', true ) ),
 			'start_date'          => self::date( $membership->get_start_date( 'timestamp' ) ),
 			'end_date'            => self::date( $membership->get_end_date( 'timestamp' ) ),
 		);
+	}
+
+	/**
+	 * Applies the contract's sole synthetic status when a holding is removed.
+	 *
+	 * @param array $item Last known holding fields.
+	 * @return array Tombstone without an outdated fingerprint.
+	 */
+	public static function deleted( array $item ): array {
+		unset( $item['fingerprint'] );
+		$item[ 'team' === $item['type'] ? 'subscription_status' : 'membership_status' ] = 'deleted';
+		if ( 'user_membership' === $item['type'] ) {
+			// The retired individual holding no longer owns a subscription; do not send a raw trash state.
+			$item['subscription_status'] = null;
+		}
+		return $item;
 	}
 
 	/**
@@ -86,7 +121,7 @@ final class Agend_WooCommerce_Bridge_Collector {
 			'external_id'         => 'team-' . $team_id,
 			'team_id'             => $team_id,
 			'plan_id'             => (string) $team->get_plan_id(),
-			'subscription_status' => $subscription_status ?? self::subscription_status( (int) get_post_meta( $team_id, '_subscription_id', true ) ),
+			'subscription_status' => 'trash' === get_post_status( $team_id ) ? 'deleted' : ( $subscription_status ?? self::subscription_status( (int) get_post_meta( $team_id, '_subscription_id', true ) ) ),
 			'start_date'          => self::date( get_post_meta( $team_id, '_membership_start_date', true ) ),
 			'end_date'            => self::date( get_post_meta( $team_id, '_membership_end_date', true ) ),
 		);

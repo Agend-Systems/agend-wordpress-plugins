@@ -45,6 +45,10 @@ final class Agend_Test_WC_Bridge_Team {
 
 /** Subscription methods used by capture and collection. */
 final class Agend_Test_WC_Bridge_Subscription {
+	private $status;
+	public function __construct( string $status = 'on-hold' ) {
+		$this->status = $status;
+	}
 	public function get_id(): int {
 		return 70;
 	}
@@ -52,11 +56,12 @@ final class Agend_Test_WC_Bridge_Subscription {
 		return 'shop_subscription';
 	}
 	public function get_status(): string {
-		return 'on-hold';
+		return $this->status;
 	}
 }
 
 function wc_memberships_get_user_membership( $id ) {
+	$GLOBALS['agend_wc_bridge_membership_reads'][] = $id;
 	return $GLOBALS['agend_wc_bridge_memberships'][ $id ] ?? false;
 }
 

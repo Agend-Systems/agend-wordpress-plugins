@@ -1,6 +1,6 @@
 <?php
 /**
- * Hook capture, durable per-holding queue, signed delivery and cron recovery.
+ * Durable captures, bounded batch delivery and one recurring queue drainer.
  *
  * @package Agend_WooCommerce_Bridge
  */
@@ -11,61 +11,133 @@ if ( ! defined( 'ABSPATH' ) ) {
 
 /** Sends complete holding state; never updates WooCommerce data. */
 final class Agend_WooCommerce_Bridge_Sync {
-	const RETRY_HOOK   = 'agend_woocommerce_bridge_retry';
-	const QUEUE_PREFIX = 'agend_wc_bridge_queue_';
-	const STATE_PREFIX = 'agend_wc_bridge_delivered_';
-	const RETRY_DELAY  = 60;
-	const MAX_DELAY    = 3600;
+	const RETRY_HOOK    = 'agend_woocommerce_bridge_retry';
+	const QUEUE_PREFIX  = 'agend_wc_bridge_queue_';
+	const STATE_PREFIX  = 'agend_wc_bridge_delivered_';
+	const FANOUT_PREFIX = 'agend_wc_bridge_fanout_';
+	const RETRY_DELAY   = 60;
+	const MAX_DELAY     = 3600;
+	const BATCH_SIZE    = 100;
+	const SCOPE_TTL     = 604800;
 
-	/**
-	 * Request-local captures, refreshed after WooCommerce finishes saving.
-	 *
-	 * @var array
-	 */
-	private static $pending = array();
-
-	/** Registers hooks even when dependencies are absent; callbacks then no-op. */
+	/** Registers callbacks; optional dependencies are checked at use time. */
 	public static function register(): void {
 		add_action( 'wc_memberships_user_membership_status_changed', array( __CLASS__, 'membership_changed' ), 20, 3 );
 		add_action( 'wc_memberships_user_membership_saved', array( __CLASS__, 'membership_saved' ), 20, 2 );
-		add_action( 'wc_memberships_user_membership_deleted', array( __CLASS__, 'membership_changed' ), 20, 1 );
+		add_action( 'wc_memberships_user_membership_deleted', array( __CLASS__, 'membership_deleted' ), 20, 1 );
 		add_action( 'wc_memberships_user_membership_transferred', array( __CLASS__, 'membership_changed' ), 20, 3 );
-		add_action( 'wc_memberships_for_teams_add_team_member', array( __CLASS__, 'seat_changed' ), 20, 3 );
-		add_action( 'wc_memberships_for_teams_after_remove_team_member', array( __CLASS__, 'seat_changed' ), 20, 3 );
+		add_action( 'wc_memberships_for_teams_add_team_member', array( __CLASS__, 'seat_added' ), 20, 3 );
+		add_action( 'wc_memberships_for_teams_after_remove_team_member', array( __CLASS__, 'seat_removed' ), 20, 3 );
 		add_action( 'woocommerce_subscription_status_updated', array( __CLASS__, 'subscription_changed' ), 20, 3 );
-		add_action( 'woocommerce_subscription_deleted', array( __CLASS__, 'subscription_changed' ), 20, 1 );
-		add_action( 'woocommerce_subscription_trashed', array( __CLASS__, 'subscription_changed' ), 20, 1 );
-		// Keep a snapshot while metadata still exists for hard-deleted memberships.
+		add_action( 'woocommerce_subscription_deleted', array( __CLASS__, 'subscription_deleted' ), 20, 1 );
+		add_action( 'woocommerce_subscription_trashed', array( __CLASS__, 'subscription_deleted' ), 20, 1 );
 		add_action( 'before_delete_post', array( __CLASS__, 'before_delete' ), 20, 2 );
+		add_action( 'wp_trash_post', array( __CLASS__, 'before_trash' ), 20, 1 );
 		add_action( 'woocommerce_before_delete_order', array( __CLASS__, 'before_delete_order' ), 20, 2 );
 		add_action( 'shutdown', array( __CLASS__, 'flush' ), 20 );
-		add_action( self::RETRY_HOOK, array( __CLASS__, 'retry' ), 10, 1 );
+		add_action( self::RETRY_HOOK, array( __CLASS__, 'flush' ) );
+		// phpcs:ignore WordPress.WP.CronInterval.CronSchedulesInterval -- One shared minute drainer provides the required delivery/recovery latency.
+		add_filter( 'cron_schedules', array( __CLASS__, 'cron_schedules' ) );
+		if ( Agend_WooCommerce_Bridge_Collector::available() && ( self::options( self::QUEUE_PREFIX ) || self::options( self::FANOUT_PREFIX ) ) ) {
+			self::schedule();
+		}
 	}
 
 	/**
-	 * Captures a membership hook; defers reading final meta until request shutdown.
+	 * Adds the single minute schedule used by all holdings.
+	 *
+	 * @param array $schedules WordPress schedules.
+	 * @return array Schedules including the bridge interval.
+	 */
+	public static function cron_schedules( array $schedules ): array {
+		$schedules['agend_wc_bridge_minute'] = array(
+			'interval' => 60,
+			'display'  => 'Agend WooCommerce Bridge',
+		);
+		return $schedules;
+	}
+
+	/** Ensures recovery exists before writing the first capture. */
+	private static function schedule(): void {
+		if ( 2 !== (int) get_option( 'agend_wc_bridge_cron_version', 0 ) ) {
+			// Replace any events with legacy per-holding arguments once, including their autoloaded cron entries.
+			wp_unschedule_hook( self::RETRY_HOOK );
+			update_option( 'agend_wc_bridge_cron_version', 2, false );
+		}
+		if ( ! wp_next_scheduled( self::RETRY_HOOK ) ) {
+			wp_schedule_event( time() + self::RETRY_DELAY, 'agend_wc_bridge_minute', self::RETRY_HOOK );
+		}
+	}
+
+	/**
+	 * Persists a membership immediately, then refreshes post-save fields at delivery.
 	 *
 	 * @param int|object $membership Membership id or object.
 	 */
 	public static function membership_changed( $membership ): void {
-		if ( ! Agend_WooCommerce_Bridge_Collector::available() ) {
+		self::capture_membership( $membership );
+	}
+
+	/**
+	 * Captures an explicit removal without mapping other upstream statuses.
+	 *
+	 * @param int|object $membership Removed membership.
+	 */
+	public static function membership_deleted( $membership ): void {
+		self::capture_membership( $membership, null, true );
+	}
+
+	/**
+	 * Captures membership and replacement team, including an individual tombstone.
+	 *
+	 * @param int|object  $membership Membership id or object.
+	 * @param string|null $status Optional subscription status.
+	 * @param bool        $deleted Whether the individual holding was removed.
+	 */
+	private static function capture_membership( $membership, ?string $status = null, bool $deleted = false ): void {
+		$item = Agend_WooCommerce_Bridge_Collector::individual( $membership, $status );
+		if ( ! $item ) {
 			return;
 		}
-		$id   = is_object( $membership ) ? (int) $membership->get_id() : (int) $membership;
-		$item = Agend_WooCommerce_Bridge_Collector::membership( $membership );
+		$id      = (int) $item['external_id'];
+		$team_id = Agend_WooCommerce_Bridge_Collector::team_id( $id );
+		$source  = array(
+			'membership_id'       => $id,
+			'deleted'             => $deleted,
+			'subscription_status' => $status,
+		);
+		self::enqueue( $deleted || $team_id ? Agend_WooCommerce_Bridge_Collector::deleted( $item ) : $item, $source );
+		if ( $team_id && ! $deleted ) {
+			self::capture_team( $team_id, $status );
+		}
+	}
+
+	/**
+	 * Captures a team holding without roster data.
+	 *
+	 * @param int         $team_id Team id.
+	 * @param string|null $status Optional subscription status.
+	 * @param bool        $deleted Whether the holding was removed.
+	 */
+	private static function capture_team( int $team_id, ?string $status = null, bool $deleted = false ): void {
+		$item = Agend_WooCommerce_Bridge_Collector::team( $team_id, $status );
 		if ( $item ) {
-			self::$pending[ 'membership-' . $id ] = array(
-				'membership_id' => $id,
-				'item'          => $item,
+			self::enqueue(
+				$deleted ? Agend_WooCommerce_Bridge_Collector::deleted( $item ) : $item,
+				array(
+					'team_id'             => $team_id,
+					'deleted'             => $deleted,
+					'subscription_status' => $status,
+				)
 			);
 		}
 	}
 
 	/**
-	 * Adapts Memberships' (plan, args) saved hook.
+	 * Adapts Memberships' saved hook.
 	 *
-	 * @param object|false $plan Membership plan (unused).
-	 * @param array        $args Context containing user_membership_id.
+	 * @param object|false $plan Plan (unused).
+	 * @param array        $args Save context.
 	 */
 	public static function membership_saved( $plan, $args ): void {
 		unset( $plan );
@@ -75,324 +147,557 @@ final class Agend_WooCommerce_Bridge_Sync {
 	}
 
 	/**
-	 * Captures before permanent deletion destroys the required source fields.
+	 * Snapshots removals before WordPress erases metadata.
 	 *
-	 * @param int    $post_id Deleted post id.
+	 * @param int    $post_id Post id.
 	 * @param object $post Post being deleted.
 	 */
 	public static function before_delete( $post_id, $post ): void {
 		if ( 'wc_user_membership' === $post->post_type ) {
-			self::membership_changed( $post_id );
+			self::membership_deleted( $post_id );
+		} elseif ( 'wc_memberships_team' === $post->post_type ) {
+			self::capture_team( (int) $post_id, null, true );
 		} elseif ( 'shop_subscription' === $post->post_type ) {
-			self::subscription_changed( $post_id );
+			self::subscription_deleted( $post_id );
+			self::expand_fanouts( true );
 		}
 	}
 
 	/**
-	 * Captures subscriptions before HPOS deletes their order data.
+	 * Captures tombstones while a trashed holding is still readable.
 	 *
-	 * @param int    $order_id Order id.
+	 * @param int $post_id Post being trashed.
+	 */
+	public static function before_trash( $post_id ): void {
+		$post = get_post( $post_id );
+		if ( $post ) {
+			self::before_delete( $post_id, $post );
+		}
+	}
+
+	/**
+	 * Captures subscriptions before HPOS destroys their linkage source.
+	 *
+	 * @param int    $order_id Order id (unused).
 	 * @param object $order Order being deleted.
 	 */
 	public static function before_delete_order( $order_id, $order ): void {
-		if ( is_object( $order ) && method_exists( $order, 'get_type' ) && 'shop_subscription' === $order->get_type() ) {
-			self::subscription_changed( $order );
-		}
 		unset( $order_id );
-	}
-
-	/**
-	 * Records membership-state dirtiness only. No roster is sent in this version.
-	 *
-	 * @param object|int  $member Team member (add) or user id (remove).
-	 * @param object|null $context Team (add) or team member (remove).
-	 * @param object|null $team Team supplied by the removal hook.
-	 */
-	public static function seat_changed( $member, $context = null, $team = null ): void {
-		if ( ! Agend_WooCommerce_Bridge_Collector::available() ) {
-			return;
-		}
-		if ( ! $team && is_object( $context ) && method_exists( $context, 'get_plan_id' ) ) {
-			$team = $context;
-		}
-		if ( $team && method_exists( $team, 'get_id' ) ) {
-			$id = (int) $team->get_id();
-		} elseif ( is_object( $member ) && method_exists( $member, 'get_team_id' ) ) {
-			$id = (int) $member->get_team_id();
-		} elseif ( is_object( $member ) && method_exists( $member, 'get_team' ) ) {
-			$team = $member->get_team();
-			$id   = $team ? (int) $team->get_id() : 0;
-		} else {
-			return;
-		}
-		if ( $id > 0 ) {
-			update_option( 'agend_wc_bridge_seats_dirty_' . $id, time(), false );
+		if ( is_object( $order ) && method_exists( $order, 'get_type' ) && 'shop_subscription' === $order->get_type() ) {
+			self::subscription_deleted( $order );
+			self::expand_fanouts( true );
 		}
 	}
 
 	/**
-	 * Fans a subscription out to all individual memberships and team holdings.
+	 * Teams passes (member, team, user_membership); retire only the individual holding.
 	 *
-	 * @param object|int  $subscription Subscription object or id.
-	 * @param string|null $new_status Raw hook status, when present.
+	 * @param object      $member Team member (unused).
+	 * @param object      $team Team object (unused).
+	 * @param object|null $user_membership Membership receiving the seat.
 	 */
-	public static function subscription_changed( $subscription, ?string $new_status = null ): void {
+	public static function seat_added( $member, $team, $user_membership = null ): void {
+		unset( $member, $team );
+		if ( $user_membership ) {
+			self::membership_changed( $user_membership );
+		}
+	}
+
+	/**
+	 * Seat removal does not publish a roster; that belongs to the later reconcile.
+	 *
+	 * @param int         $user_id Removed user id (unused).
+	 * @param object      $member Removed team member (unused).
+	 * @param object|null $team Team object (unused).
+	 */
+	public static function seat_removed( $user_id, $member, $team = null ): void {
+		unset( $user_id, $member, $team );
+	}
+
+	/**
+	 * Persists a resumable subscription fan-out instead of loading every seat.
+	 *
+	 * @param int|object  $subscription Subscription id or object.
+	 * @param string|null $new_status Optional new raw status.
+	 * @param string|null $old_status Previous status (unused).
+	 */
+	public static function subscription_changed( $subscription, ?string $new_status = null, $old_status = null ): void {
+		unset( $old_status );
+		self::queue_subscription( $subscription, $new_status, false );
+	}
+
+	/**
+	 * Stores a resumable subscription descriptor before doing any fan-out work.
+	 *
+	 * @param int|object  $subscription Subscription id or object.
+	 * @param string|null $new_status Raw subscription status.
+	 * @param bool        $deleted Whether the holding is removed.
+	 */
+	private static function queue_subscription( $subscription, ?string $new_status, bool $deleted ): void {
 		if ( ! Agend_WooCommerce_Bridge_Collector::available() ) {
 			return;
 		}
-		$id           = is_object( $subscription ) ? (int) $subscription->get_id() : (int) $subscription;
-		$subscription = is_object( $subscription ) ? $subscription : wcs_get_subscription( $id );
-		if ( ! $subscription && null === $new_status ) {
-			return; // Keep the pre-delete capture when the post/HPOS order is already gone.
+		$id     = is_object( $subscription ) ? (int) $subscription->get_id() : (int) $subscription;
+		$object = is_object( $subscription ) ? $subscription : wcs_get_subscription( $id );
+		if ( ! $object && null === $new_status && ! $deleted ) {
+			return;
 		}
-		$status   = $new_status ?? $subscription->get_status();
-		$statuses = function_exists( 'wc_memberships_get_user_membership_statuses' )
-			? array_merge( array_keys( wc_memberships_get_user_membership_statuses() ), array( 'publish', 'private', 'draft' ) )
-			: 'any';
-		$posts    = get_posts(
+		self::schedule();
+		update_option(
+			self::FANOUT_PREFIX . self::key( 'subscription-' . $id ),
 			array(
-				'post_type'      => array( 'wc_user_membership', 'wc_memberships_team' ),
-				'post_status'    => $statuses,
-				'posts_per_page' => -1,
-				'meta_key'       => '_subscription_id', // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_key -- Documented linkage for membership and team posts; subscription storage may be HPOS.
-				'meta_value'     => $id, // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_value -- Only holdings of this subscription are read.
-			)
+				'subscription_id' => $id,
+				'status'          => $new_status ?? ( $object ? $object->get_status() : null ),
+				'deleted'         => $deleted,
+				'phase'           => 0,
+				'offset'          => 0,
+				'scope'           => self::scope(),
+				'created_at'      => time(),
+			),
+			false
 		);
-		foreach ( $posts as $post ) {
-			$item = 'wc_memberships_team' === $post->post_type
-				? Agend_WooCommerce_Bridge_Collector::team( (int) $post->ID, $status )
-				: Agend_WooCommerce_Bridge_Collector::membership( (int) $post->ID, $status );
-			if ( $item ) {
-				$capture = array(
-					'item'                => $item,
-					'subscription_status' => $status,
-				);
-				$capture[ 'wc_memberships_team' === $post->post_type ? 'team_id' : 'membership_id' ] = (int) $post->ID;
-				self::$pending[ 'subscription-' . $item['external_id'] ]                             = $capture;
-			}
-		}
-	}
-
-	/** Sends in the originating request, without depending on cron traffic. */
-	public static function flush(): void {
-		$pending       = self::$pending;
-		self::$pending = array();
-		$items         = array();
-		foreach ( $pending as $capture ) {
-			$item = $capture['item'];
-			if ( isset( $capture['membership_id'] ) ) {
-				// The final lookup avoids sending pre-save status, owner or team meta.
-				$current = Agend_WooCommerce_Bridge_Collector::membership( $capture['membership_id'], $capture['subscription_status'] ?? null );
-				if ( ! $current && Agend_WooCommerce_Bridge_Collector::team_id( $capture['membership_id'] ) ) {
-					continue; // An unavailable team must never fall back to an individual snapshot.
-				}
-				$item = $current ?? $item;
-			} elseif ( isset( $capture['team_id'] ) ) {
-				$item = Agend_WooCommerce_Bridge_Collector::team( $capture['team_id'], $capture['subscription_status'] ?? null ) ?? $item;
-			}
-			$items[ $item['external_id'] ] = $item;
-		}
-		foreach ( $items as $item ) {
-			self::push( $item );
-		}
 	}
 
 	/**
-	 * Queues the latest full state durably before attempting a signed request.
+	 * Records a removed subscription without inventing another raw status.
 	 *
-	 * @param array $item Contract item, without fingerprint.
-	 * @return bool Delivered or already delivered.
+	 * @param int|object $subscription Subscription id or object.
+	 */
+	public static function subscription_deleted( $subscription ): void {
+		self::queue_subscription( $subscription, null, true );
+	}
+
+	/**
+	 * Expands at most two pages per web/cron request; CLI can finish all pages.
+	 *
+	 * @param bool $all Expand every pending page (CLI or pre-delete).
+	 */
+	private static function expand_fanouts( bool $all ): void {
+		$budget = $all ? PHP_INT_MAX : 2;
+		foreach ( self::options( self::FANOUT_PREFIX ) as $option ) {
+			while ( $budget > 0 ) {
+				$job = self::fresh( $option );
+				if ( ! $job || self::orphaned( $option, $job ) ) {
+					break;
+				}
+				--$budget;
+				$args = array(
+					'post_type'              => 0 === $job['phase'] ? 'wc_user_membership' : 'wc_memberships_team',
+					'post_status'            => array_merge( array_keys( wc_memberships_get_user_membership_statuses() ), array( 'publish', 'private', 'draft', 'trash' ) ),
+					'fields'                 => 'ids',
+					'no_found_rows'          => true,
+					'posts_per_page'         => self::BATCH_SIZE,
+					'offset'                 => $job['offset'],
+					'orderby'                => 'ID',
+					'order'                  => 'ASC',
+					'update_post_meta_cache' => false,
+					'meta_key'               => '_subscription_id', // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_key -- Documented holding linkage, including HPOS subscriptions.
+					'meta_value'             => $job['subscription_id'], // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_value -- Query only this subscription's holdings.
+				);
+				if ( 0 === $job['phase'] ) {
+					$args['meta_query'] = array( 'relation' => 'AND' ); // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_query -- Exclude team seats before loading membership objects.
+					foreach ( array( '_team_id', '_wc_memberships_for_teams_team_id' ) as $meta_key ) {
+						$args['meta_query'][] = array(
+							'relation' => 'OR',
+							array(
+								'key'     => $meta_key,
+								'compare' => 'NOT EXISTS',
+							),
+							array(
+								'key'     => $meta_key,
+								'value'   => array( '', '0' ),
+								'compare' => 'IN',
+							),
+						);
+					}
+				}
+				$ids = get_posts( $args );
+				foreach ( $ids as $id ) {
+					if ( 0 === $job['phase'] ) {
+						self::capture_membership( (int) $id, $job['status'], $job['deleted'] );
+					} else {
+						self::capture_team( (int) $id, $job['status'], $job['deleted'] );
+					}
+				}
+				$next            = $job;
+				$next['offset'] += count( $ids );
+				if ( count( $ids ) < self::BATCH_SIZE ) {
+					++$next['phase'];
+					$next['offset'] = 0;
+				}
+				self::replace_job( $option, $job, $next['phase'] > 1 ? null : $next );
+				if ( $next['phase'] > 1 ) {
+					break;
+				}
+			}
+		}
+	}
+
+	/** Drains one HTTP batch after every capture has already been persisted. */
+	public static function flush(): void {
+		self::run();
+	}
+
+	/**
+	 * Persists one item; useful to integrations needing an immediate attempt.
+	 *
+	 * @param array $item Contract item.
+	 * @return bool Delivered or unchanged.
 	 */
 	public static function push( array $item ): bool {
 		if ( ! Agend_WooCommerce_Bridge_Collector::available() ) {
 			return false;
 		}
-		unset( $item['fingerprint'] );
-		$item['fingerprint'] = hash( 'sha256', wp_json_encode( $item ) );
-		$key                 = self::key( $item['external_id'] );
-		$previous            = get_option( self::QUEUE_PREFIX . $key, array() );
-		$job                 = array(
-			'item'     => $item,
-			'scope'    => self::scope(),
-			'attempts' => ( $previous['item']['fingerprint'] ?? '' ) === $item['fingerprint'] ? (int) $previous['attempts'] : 0,
-		);
-		update_option( self::QUEUE_PREFIX . $key, $job, false );
-		return self::retry( $key );
+		$key = self::enqueue( $item );
+		self::run( true, false, array( self::QUEUE_PREFIX . $key ) );
+		return ! self::fresh( self::QUEUE_PREFIX . $key );
 	}
 
 	/**
-	 * Attempts a queued payload. Only HTTP 200 advances the last-success state.
+	 * Compatibility entry point for a manually selected retry.
 	 *
-	 * @param string $key Opaque per-connection holding key, never a credential.
-	 * @return bool Delivered or already delivered.
+	 * @param string $key Opaque holding key.
+	 * @return bool Delivered.
 	 */
 	public static function retry( string $key ): bool {
 		if ( ! Agend_WooCommerce_Bridge_Collector::available() || ! preg_match( '/^[a-f0-9]{64}$/D', $key ) ) {
 			return false;
 		}
-		$option = self::QUEUE_PREFIX . $key;
-		$job    = get_option( $option, array() );
-		if ( empty( $job['item'] ) ) {
-			return false;
-		}
-		if ( self::scope() !== $job['scope'] ) {
-			if ( '' !== $job['scope'] ) {
-				return false; // Never redirect a previously bound job to another account or environment.
-			}
-			// Jobs captured before initial setup bind to the first configured connection.
-			$delivered = self::push( $job['item'] );
-			if ( self::replace_job( $option, $job ) ) {
-				wp_clear_scheduled_hook( self::RETRY_HOOK, array( $key ) );
-			}
-			return $delivered;
-		}
-		// A failed individual may have become a team seat before its retry.
-		if ( 'user_membership' === $job['item']['type'] && Agend_WooCommerce_Bridge_Collector::team_id( (int) $job['item']['external_id'] ) ) {
-			$team = Agend_WooCommerce_Bridge_Collector::team( Agend_WooCommerce_Bridge_Collector::team_id( (int) $job['item']['external_id'] ) );
-			if ( ! $team ) {
-				self::schedule( $key, self::RETRY_DELAY );
-				return false;
-			}
-			$delivered = self::push( $team );
-			if ( self::replace_job( $option, $job ) ) {
-				wp_clear_scheduled_hook( self::RETRY_HOOK, array( $key ) );
-			}
+		self::run( true, false, array( self::QUEUE_PREFIX . $key ) );
+		return ! self::fresh( self::QUEUE_PREFIX . $key );
+	}
 
-			return $delivered;
-		}
-		$args = array( $key );
-		$lock = 'agend_wc_bridge_lock_' . $key;
-		if ( (int) get_option( $lock, 0 ) < time() - 60 ) {
-			delete_option( $lock );
-		}
-		if ( ! add_option( $lock, time(), '', false ) ) {
-			self::schedule( $key, self::RETRY_DELAY );
-			return false;
-		}
-		try {
-			$fingerprint = $job['item']['fingerprint'];
-			$delivered   = get_option( self::STATE_PREFIX . $key, '' ) === $fingerprint;
-			$status      = 0;
-			if ( ! $delivered && '' !== Agend_WooCommerce_Bridge_Settings::connection() && '' !== Agend_WooCommerce_Bridge_Settings::secret() && '' !== Agend_WooCommerce_Bridge_Settings::base_url() ) {
-				$timestamp = time();
-				$body      = wp_json_encode(
-					array(
-						'version'  => 1,
-						'kind'     => 'membership_change',
-						'site_url' => home_url(),
-						'sent_at'  => gmdate( 'Y-m-d\TH:i:s\Z', $timestamp ),
-						'items'    => array( $job['item'] ),
-					)
-				);
-				$response  = wp_remote_request(
-					Agend_WooCommerce_Bridge_Settings::base_url() . '/webhooks/woocommerce',
-					array(
-						'method'      => 'POST',
-						'timeout'     => 10,
-						'redirection' => 0,
-						'headers'     => array(
-							'Content-Type'     => 'application/json',
-							'Agend-Connection' => Agend_WooCommerce_Bridge_Settings::connection(),
-							'Agend-Signature'  => 't=' . $timestamp . ',v1=' . hash_hmac( 'sha256', $timestamp . '.' . $body, Agend_WooCommerce_Bridge_Settings::secret() ),
-						),
-						'body'        => $body,
-					)
-				);
-				$status    = is_wp_error( $response ) ? 0 : wp_remote_retrieve_response_code( $response );
-				$delivered = 200 === $status;
-			}
-			if ( $delivered ) {
-				update_option( self::STATE_PREFIX . $key, $fingerprint, false );
-				// Compare in the database: get_option() can retain a stale request-local cache.
-				if ( self::replace_job( $option, $job ) ) {
-					wp_clear_scheduled_hook( self::RETRY_HOOK, $args );
-				} else {
-					self::schedule( $key, 1 );
+	/**
+	 * Writes captures without ever starting network work.
+	 *
+	 * @param array $item Holding fields.
+	 * @param array $source Optional post-save refresh context.
+	 * @return string Storage key.
+	 */
+	private static function enqueue( array $item, array $source = array() ): string {
+		self::schedule();
+		unset( $item['fingerprint'] );
+		$item['fingerprint'] = hash( 'sha256', wp_json_encode( $item ) );
+		$key                 = self::key( $item['external_id'] );
+		$previous            = self::fresh( self::QUEUE_PREFIX . $key );
+		$same                = ( $previous['item']['fingerprint'] ?? '' ) === $item['fingerprint'];
+		$job                 = array(
+			'item'            => $item,
+			'source'          => $source,
+			'scope'           => self::scope(),
+			'created_at'      => $previous['created_at'] ?? time(),
+			'attempts'        => $same ? (int) $previous['attempts'] : 0,
+			'next_attempt_at' => $same ? (int) ( $previous['next_attempt_at'] ?? 0 ) : 0,
+			'permanent'       => $same && ! empty( $previous['permanent'] ),
+			'http_status'     => $same ? (int) ( $previous['http_status'] ?? 0 ) : 0,
+		);
+		update_option( self::QUEUE_PREFIX . $key, $job, false );
+		return $key;
+	}
+
+	/**
+	 * Refreshes final metadata, retiring individuals that have become team seats.
+	 *
+	 * @param string $option Queue option.
+	 * @param array  $job Captured state.
+	 * @return array Additional team option names.
+	 */
+	private static function refresh( string $option, array $job ): array {
+		$source = $job['source'] ?? array();
+		$item   = $job['item'];
+		$extra  = array();
+		if ( empty( $source['deleted'] ) ) {
+			if ( 'user_membership' === $item['type'] ) {
+				$id      = (int) $item['external_id'];
+				$team_id = Agend_WooCommerce_Bridge_Collector::team_id( $id );
+				if ( $team_id ) {
+					$item = Agend_WooCommerce_Bridge_Collector::deleted( $item );
+					self::capture_team( $team_id, $source['subscription_status'] ?? null );
+					$extra[] = self::QUEUE_PREFIX . self::key( 'team-' . $team_id );
+				} elseif ( isset( $source['membership_id'] ) ) {
+					$item = Agend_WooCommerce_Bridge_Collector::individual( $id, $source['subscription_status'] ?? null ) ?? $item;
 				}
-				return true;
+			} elseif ( isset( $source['team_id'] ) ) {
+				$item = Agend_WooCommerce_Bridge_Collector::team( $source['team_id'], $source['subscription_status'] ?? null ) ?? $item;
 			}
-			$original = $job;
-			++$job['attempts'];
-			$job['http_status'] = $status;
-			self::replace_job( $option, $original, $job );
-			self::schedule( $key, min( self::MAX_DELAY, self::RETRY_DELAY * ( 2 ** min( 6, $job['attempts'] - 1 ) ) ) );
-			return false;
-		} finally {
-			delete_option( $lock );
 		}
-	}
-
-
-	/**
-	 * Replaces only the exact captured job, preserving concurrent newer changes.
-	 *
-	 * @param string     $option Queue option name.
-	 * @param array      $original Job read for this attempt.
-	 * @param array|null $replacement Updated failure, or null to remove delivery.
-	 * @return bool Whether the database still held this job.
-	 */
-	private static function replace_job( string $option, array $original, ?array $replacement = null ): bool {
-		global $wpdb;
-		if ( null === $replacement ) {
-			$sql = $wpdb->prepare( "DELETE FROM {$wpdb->options} WHERE option_name = %s AND option_value = %s", $option, maybe_serialize( $original ) );
-		} else {
-			$sql = $wpdb->prepare( "UPDATE {$wpdb->options} SET option_value = %s WHERE option_name = %s AND option_value = %s", maybe_serialize( $replacement ), $option, maybe_serialize( $original ) );
+		unset( $item['fingerprint'] );
+		$item['fingerprint'] = hash( 'sha256', wp_json_encode( $item ) );
+		if ( $item['fingerprint'] !== $job['item']['fingerprint'] ) {
+			$next                    = $job;
+			$next['item']            = $item;
+			$next['attempts']        = 0;
+			$next['next_attempt_at'] = 0;
+			$next['permanent']       = false;
+			self::replace_job( $option, $job, $next );
 		}
-		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching,WordPress.DB.PreparedSQL.NotPrepared -- Prepared above; compare-and-set cannot use update_option(). Cache is invalidated below.
-		$changed = $wpdb->query( $sql );
-		wp_cache_delete( $option, 'options' );
-		return 1 === $changed;
+		return $extra;
 	}
 
 	/**
-	 * Schedules one retry, allowing WP-Cron failures to remain sweep-recoverable.
+	 * Runs one batch for web/cron, or every batch once for an explicit sweep.
 	 *
-	 * @param string $key Queue key.
-	 * @param int    $delay Backoff in seconds.
+	 * @param bool       $force Ignore due times (never permanent failures).
+	 * @param bool       $all Allow multiple HTTP batches (CLI only).
+	 * @param array|null $selected Optional selected option names.
+	 * @return array Count-only outcomes, with orphans separate from failures.
 	 */
-	private static function schedule( string $key, int $delay ): void {
-		if ( ! wp_next_scheduled( self::RETRY_HOOK, array( $key ) ) ) {
-			wp_schedule_single_event( time() + $delay, self::RETRY_HOOK, array( $key ) );
-		}
-	}
-
-	/**
-	 * Retries every outstanding holding, including captured deletions.
-	 *
-	 * @return array Counts only; no credentials or personal data are printed.
-	 */
-	public static function sweep(): array {
-		global $wpdb;
+	private static function run( bool $force = false, bool $all = false, ?array $selected = null ): array {
 		$counts = array(
 			'delivered' => 0,
 			'failed'    => 0,
+			'permanent' => 0,
+			'orphaned'  => 0,
 		);
-		// Queue keys are independent options, so simultaneous hooks cannot lose a shared failure index.
-		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- Enumerate durable queue records, including ones whose WooCommerce post no longer exists.
-		$options = $wpdb->get_col( $wpdb->prepare( "SELECT option_name FROM {$wpdb->options} WHERE option_name LIKE %s ORDER BY option_name", $wpdb->esc_like( self::QUEUE_PREFIX ) . '%' ) );
-		foreach ( $options as $option ) {
-			$result = self::retry( substr( $option, strlen( self::QUEUE_PREFIX ) ) );
-			++$counts[ $result ? 'delivered' : 'failed' ];
+		if ( ! Agend_WooCommerce_Bridge_Collector::available() ) {
+			return $counts;
+		}
+		$worker = self::lock( 'agend_wc_bridge_worker_lock' );
+		if ( null === $worker ) {
+			$counts['failed'] = 1;
+			return $counts;
+		}
+		$batch = array();
+		$locks = array();
+		try {
+			self::expand_fanouts( $all );
+			$options = $selected ?? self::options( self::QUEUE_PREFIX );
+			$i       = 0;
+			while ( isset( $options[ $i ] ) ) {
+				$option = $options[ $i++ ];
+				$job    = self::fresh( $option );
+				if ( ! $job ) {
+					continue;
+				}
+				if ( self::orphaned( $option, $job ) ) {
+					++$counts['orphaned'];
+					continue;
+				}
+				if ( '' === $job['scope'] && '' !== self::scope() ) {
+					$key = self::enqueue( $job['item'], $job['source'] ?? array() );
+					self::replace_job( $option, $job );
+					$options[] = self::QUEUE_PREFIX . $key;
+					continue;
+				}
+				$extra   = self::refresh( $option, $job );
+				$options = array_values( array_unique( array_merge( $options, $extra ) ) );
+				$job     = self::fresh( $option );
+				if ( ! empty( $job['permanent'] ) ) {
+					++$counts['failed'];
+					++$counts['permanent'];
+					continue;
+				}
+				if ( ! $force && ( $job['next_attempt_at'] ?? 0 ) > time() ) {
+					continue;
+				}
+				$key  = substr( $option, strlen( self::QUEUE_PREFIX ) );
+				$lock = self::lock( 'agend_wc_bridge_lock_' . $key );
+				if ( null === $lock ) {
+					++$counts['failed'];
+					continue;
+				}
+				$locks[ 'agend_wc_bridge_lock_' . $key ] = $lock;
+				// Read after the atomic lock; another request may have captured newer state.
+				$job = self::fresh( $option );
+				if ( self::fresh( self::STATE_PREFIX . $key ) === $job['item']['fingerprint'] ) {
+					self::replace_job( $option, $job );
+					++$counts['delivered'];
+				} else {
+					$batch[ $option ] = $job;
+				}
+				if ( count( $batch ) === self::BATCH_SIZE ) {
+					self::send_batch( $batch, $counts );
+					$batch = array();
+					foreach ( $locks as $name => $token ) {
+						self::replace_job( $name, $token );
+					}
+					$locks = array();
+					if ( ! $all ) {
+						break;
+					}
+				}
+			}
+			if ( $batch ) {
+				self::send_batch( $batch, $counts );
+			}
+		} finally {
+			foreach ( $locks as $name => $token ) {
+				self::replace_job( $name, $token );
+			}
+			self::replace_job( 'agend_wc_bridge_worker_lock', $worker );
 		}
 		return $counts;
 	}
 
 	/**
-	 * Separates environments and connections so a new target receives full state.
+	 * Signs one bounded batch and records each outcome without remote messages.
 	 *
-	 * @return string Scope hash (never the connection secret).
+	 * @param array $batch Queue options and jobs.
+	 * @param array $counts Running outcomes.
 	 */
-	private static function scope(): string {
-		$base       = Agend_WooCommerce_Bridge_Settings::base_url();
-		$connection = Agend_WooCommerce_Bridge_Settings::connection();
-		return '' !== $base && '' !== $connection ? hash( 'sha256', $base . '|' . $connection ) : '';
+	private static function send_batch( array $batch, array &$counts ): void {
+		$timestamp = time();
+		$body      = wp_json_encode(
+			array(
+				'version'  => 1,
+				'kind'     => 'membership_change',
+				'site_url' => home_url(),
+				'sent_at'  => gmdate( 'Y-m-d\TH:i:s\Z', $timestamp ),
+				'items'    => array_values( array_column( $batch, 'item' ) ),
+			)
+		);
+		$headers   = array(
+			'Content-Type'     => 'application/json',
+			'Agend-Connection' => Agend_WooCommerce_Bridge_Settings::connection(),
+			'Agend-Signature'  => 't=' . $timestamp . ',v1=' . hash_hmac( 'sha256', $timestamp . '.' . $body, Agend_WooCommerce_Bridge_Settings::secret() ),
+		);
+		if ( class_exists( 'Agend_Apps_Settings' ) && '' !== Agend_Apps_Settings::get_vercel_bypass_token() ) {
+			$headers['x-vercel-protection-bypass'] = Agend_Apps_Settings::get_vercel_bypass_token();
+		}
+		$status = 0;
+		if ( '' !== Agend_WooCommerce_Bridge_Settings::base_url() && '' !== $headers['Agend-Connection'] && '' !== Agend_WooCommerce_Bridge_Settings::secret() ) {
+			$response = wp_remote_request(
+				Agend_WooCommerce_Bridge_Settings::base_url() . '/webhooks/woocommerce',
+				array(
+					'method'      => 'POST',
+					'timeout'     => 10,
+					'redirection' => 0,
+					'headers'     => $headers,
+					'body'        => $body,
+				)
+			);
+			$status   = is_wp_error( $response ) ? 0 : wp_remote_retrieve_response_code( $response );
+		}
+		foreach ( $batch as $option => $job ) {
+			if ( 200 === $status ) {
+				$key = substr( $option, strlen( self::QUEUE_PREFIX ) );
+				update_option( self::STATE_PREFIX . $key, $job['item']['fingerprint'], false );
+				self::replace_job( $option, $job );
+				++$counts['delivered'];
+			} else {
+				$next = $job;
+				++$next['attempts'];
+				$next['http_status']     = $status;
+				$next['permanent']       = $status >= 400 && $status < 500 && ! in_array( $status, array( 401, 429 ), true );
+				$next['next_attempt_at'] = $next['permanent'] ? 0 : time() + min( self::MAX_DELAY, self::RETRY_DELAY * ( 2 ** min( 6, $next['attempts'] - 1 ) ) );
+				self::replace_job( $option, $job, $next );
+				++$counts['failed'];
+				if ( $next['permanent'] ) {
+					++$counts['permanent'];
+				}
+			}
+		}
 	}
 
 	/**
-	 * Builds a per-holding storage key.
+	 * Obtains an atomic insert-only lease, deleting expired leases by exact value.
 	 *
-	 * @param string $external_id Holding identifier.
-	 * @return string Queue/state key.
+	 * @param string $name Lock option.
+	 * @return string|null Unique owner token, or null if already held.
+	 */
+	private static function lock( string $name ): ?string {
+		global $wpdb;
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- Lease reads must bypass request-local option caches.
+		$old = $wpdb->get_var( $wpdb->prepare( "SELECT option_value FROM {$wpdb->options} WHERE option_name = %s", $name ) );
+		if ( null !== $old && (int) $old < time() - 60 ) {
+			self::replace_job( $name, $old );
+		}
+		$token = time() . ':' . bin2hex( random_bytes( 8 ) );
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- INSERT IGNORE is atomic; add_option() uses an upsert.
+		$inserted = $wpdb->query( $wpdb->prepare( "INSERT IGNORE INTO {$wpdb->options} (option_name, option_value, autoload) VALUES (%s, %s, 'no')", $name, $token ) );
+		wp_cache_delete( $name, 'options' );
+		return 1 === $inserted ? $token : null;
+	}
+
+	/**
+	 * Compares exact stored state before replacing or deleting a queue row or lease.
+	 *
+	 * @param string $option Option name.
+	 * @param mixed  $original Captured value.
+	 * @param mixed  $replacement Replacement, or null to delete.
+	 * @return bool Whether the original still existed.
+	 */
+	private static function replace_job( string $option, $original, $replacement = null ): bool {
+		global $wpdb;
+		$sql = null === $replacement
+			? $wpdb->prepare( "DELETE FROM {$wpdb->options} WHERE option_name = %s AND option_value = %s", $option, maybe_serialize( $original ) )
+			: $wpdb->prepare( "UPDATE {$wpdb->options} SET option_value = %s WHERE option_name = %s AND option_value = %s", maybe_serialize( $replacement ), $option, maybe_serialize( $original ) );
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching,WordPress.DB.PreparedSQL.NotPrepared -- Both alternatives are prepared above; invalidate the option cache below.
+		$result = $wpdb->query( $sql );
+		wp_cache_delete( $option, 'options' );
+		return 1 === $result;
+	}
+
+	/**
+	 * Reads current database-backed state instead of a stale request-local value.
+	 *
+	 * @param string $name Option name.
+	 * @return mixed Option value or empty array.
+	 */
+	private static function fresh( string $name ) {
+		wp_cache_delete( $name, 'options' );
+		wp_cache_delete( 'notoptions', 'options' );
+		return get_option( $name, array() );
+	}
+
+	/**
+	 * Lists this plugin's independent option names, without loading their payloads.
+	 *
+	 * @param string $prefix Owned option prefix.
+	 * @return array Option names.
+	 */
+	private static function options( string $prefix ): array {
+		global $wpdb;
+		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- Enumerate durable captures including deleted source records.
+		return $wpdb->get_col( $wpdb->prepare( "SELECT option_name FROM {$wpdb->options} WHERE option_name LIKE %s ORDER BY option_name", $wpdb->esc_like( $prefix ) . '%' ) );
+	}
+
+	/**
+	 * Excludes old scopes from delivery/failure counts and removes them after seven days.
+	 *
+	 * @param string $option Queue or fan-out option.
+	 * @param array  $job Stored capture.
+	 * @return bool Whether this capture is bound to another scope.
+	 */
+	private static function orphaned( string $option, array $job ): bool {
+		if ( '' === $job['scope'] || self::scope() === $job['scope'] ) {
+			return false;
+		}
+		if ( ! isset( $job['created_at'] ) ) {
+			$next               = $job;
+			$next['created_at'] = time();
+			self::replace_job( $option, $job, $next );
+		} elseif ( $job['created_at'] <= time() - self::SCOPE_TTL ) {
+			self::replace_job( $option, $job );
+		}
+		return true;
+	}
+
+	/**
+	 * Retries retryable jobs once; permanent failures are reported without sending.
+	 *
+	 * @return array Delivered, failed, permanent and orphaned counts.
+	 */
+	public static function sweep(): array {
+		return self::run( true, true );
+	}
+
+	/**
+	 * Resolves connection isolation without including the secret in persisted keys.
+	 *
+	 * @return string Scope hash or empty for initial unconfigured capture.
+	 */
+	private static function scope(): string {
+		$root       = Agend_WooCommerce_Bridge_Settings::base_url();
+		$connection = Agend_WooCommerce_Bridge_Settings::connection();
+		return '' !== $root && '' !== $connection ? hash( 'sha256', $root . '|' . $connection ) : '';
+	}
+
+	/**
+	 * Resolves a per-scope holding or subscription key.
+	 *
+	 * @param string $external_id External id.
+	 * @return string Opaque storage key.
 	 */
 	private static function key( string $external_id ): string {
 		return hash( 'sha256', self::scope() . '|' . $external_id );
