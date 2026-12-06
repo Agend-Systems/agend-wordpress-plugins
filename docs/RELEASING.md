@@ -1,6 +1,6 @@
 # Releasing
 
-This repo ships eight WordPress plugins from one place. Each plugin gets
+This repo ships nine WordPress plugins from one place. Each plugin gets
 its own GitHub Release, cut automatically by
 `.github/workflows/release.yml` when its header `Version` changes on
 `main`. A static `manifest.json`, republished to the `gh-pages` branch
@@ -35,7 +35,7 @@ the `release` job matrix runs one plugin at a time (`max-parallel: 1`)
 so the manifest step never races a half-finished release.
 
 Release notes only include commits under that plugin's own directory --
-not repo-wide noise from the other seven plugins.
+not repo-wide noise from the other plugins.
 
 ### Every PR must bump the Version it ships
 

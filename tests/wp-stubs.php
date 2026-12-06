@@ -83,6 +83,9 @@ final class Agend_Test_WP {
 	/** @var array<string, mixed> The "database": what get_option()/update_option() persist. */
 	public static array $options = array();
 
+	/** @var array<string, mixed> Explicit autoload arguments supplied by option writers. */
+	public static array $option_autoloads = array();
+
 	/**
 	 * The per-request object cache, modelled faithfully enough that a value
 	 * fetched once stays pinned for the rest of "the request" even if
@@ -245,6 +248,7 @@ final class Agend_Test_WP {
 		self::$filters           = array();
 		self::$filter_registry   = array();
 		self::$options           = array();
+		self::$option_autoloads  = array();
 		self::$object_cache      = array();
 		self::$requests          = array();
 		self::$rest_routes       = array();
@@ -612,6 +616,7 @@ function get_option( string $key, $default = false ) {
 
 function update_option( string $key, $value, $autoload = null ): bool {
 	Agend_Test_WP::$options[ $key ] = $value;
+	Agend_Test_WP::$option_autoloads[ $key ] = $autoload;
 	wp_cache_set( $key, $value, 'options' );
 	agend_test_forget_notoption( $key );
 	return true;
@@ -628,6 +633,7 @@ function add_option( string $key, $value, string $deprecated = '', $autoload = n
 	}
 
 	Agend_Test_WP::$options[ $key ] = $value;
+	Agend_Test_WP::$option_autoloads[ $key ] = $autoload;
 	wp_cache_set( $key, $value, 'options' );
 	agend_test_forget_notoption( $key );
 	return true;
@@ -746,13 +752,13 @@ if ( ! class_exists( 'wpdb' ) ) {
 				$new  = stripslashes( $m[1] );
 				$name = stripslashes( $m[2] );
 				$old  = stripslashes( $m[3] );
-				if ( array_key_exists( $name, Agend_Test_WP::$options ) && (string) Agend_Test_WP::$options[ $name ] === $old ) {
+				if ( array_key_exists( $name, Agend_Test_WP::$options ) && (string) maybe_serialize( Agend_Test_WP::$options[ $name ] ) === $old ) {
 					// As MySQL does: a row the UPDATE matches but leaves unchanged
 					// is not counted as affected.
 					if ( $new === $old ) {
 						return 0;
 					}
-					Agend_Test_WP::$options[ $name ] = $new;
+					Agend_Test_WP::$options[ $name ] = maybe_unserialize( $new );
 					$this->rows_affected             = 1;
 					return 1;
 				}
@@ -762,7 +768,7 @@ if ( ! class_exists( 'wpdb' ) ) {
 			if ( 1 === preg_match( "/^DELETE FROM .*? WHERE option_name = '(.*?)' AND option_value = '(.*?)'$/s", $query, $m ) ) {
 				$name  = stripslashes( $m[1] );
 				$value = stripslashes( $m[2] );
-				if ( array_key_exists( $name, Agend_Test_WP::$options ) && (string) Agend_Test_WP::$options[ $name ] === $value ) {
+				if ( array_key_exists( $name, Agend_Test_WP::$options ) && (string) maybe_serialize( Agend_Test_WP::$options[ $name ] ) === $value ) {
 					unset( Agend_Test_WP::$options[ $name ] );
 					$this->rows_affected = 1;
 					return 1;
@@ -833,6 +839,14 @@ if ( ! class_exists( 'wpdb' ) ) {
 					}
 				}
 				return $ids;
+			}
+
+			if ( preg_match( "/^SELECT option_name FROM .*? WHERE option_name LIKE '(.*?)' ORDER BY option_name$/s", $query, $matches ) ) {
+				$prefix = str_replace( array( '\\_', '\\%' ), array( '_', '%' ), stripslashes( $matches[1] ) );
+				$prefix = substr( $prefix, 0, -1 );
+				$keys   = array_filter( array_keys( Agend_Test_WP::$options ), static fn( $name ) => str_starts_with( $name, $prefix ) );
+				sort( $keys );
+				return array_values( $keys );
 			}
 
 			// The posts that carry any of two meta keys AND have a comment, which is what the
@@ -1367,7 +1381,7 @@ if ( ! function_exists( 'wp_clear_scheduled_hook' ) ) {
 	 * Removes every recorded event for a hook.
 	 *
 	 * @param string            $hook Cron hook name.
-	 * @param array<int, mixed> $args Unused; every event for the hook is removed.
+	 * @param array<int, mixed> $args Only matching event arguments are removed.
 	 * @return int Number of events removed.
 	 */
 	function wp_clear_scheduled_hook( string $hook, array $args = array() ): int {
@@ -1375,7 +1389,7 @@ if ( ! function_exists( 'wp_clear_scheduled_hook' ) ) {
 		Agend_Test_WP::$scheduled_events = array_values(
 			array_filter(
 				Agend_Test_WP::$scheduled_events,
-				static fn( array $event ): bool => $event['hook'] !== $hook
+				static fn( array $event ): bool => $event['hook'] !== $hook || $event['args'] !== $args
 			)
 		);
 
@@ -3744,7 +3758,11 @@ if ( ! function_exists( 'get_posts' ) ) {
 				continue;
 			}
 
-			if ( 'any' !== $status && $post->post_status !== $status ) {
+			if ( 'any' !== $status && ! in_array( $post->post_status, (array) $status, true ) ) {
+				continue;
+			}
+
+			if ( isset( $args['meta_key'] ) && (string) get_post_meta( $id, $args['meta_key'], true ) !== (string) ( $args['meta_value'] ?? '' ) ) {
 				continue;
 			}
 
