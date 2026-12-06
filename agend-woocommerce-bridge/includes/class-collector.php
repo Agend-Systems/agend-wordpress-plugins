@@ -44,7 +44,7 @@ final class Agend_WooCommerce_Bridge_Collector {
 	 *
 	 * @param int|object  $membership Membership id or object.
 	 * @param string|null $subscription_status Optional hook status.
-	 * @return array|null Individual item (callers must tombstone team seats).
+	 * @return array|null Individual fields; callers must never publish an active team seat.
 	 */
 	public static function individual( $membership, ?string $subscription_status = null ): ?array {
 		if ( ! self::available() ) {
@@ -135,7 +135,7 @@ final class Agend_WooCommerce_Bridge_Collector {
 	 */
 	private static function subscription_status( int $subscription_id ): ?string {
 		$subscription = $subscription_id ? wcs_get_subscription( $subscription_id ) : false;
-		return $subscription ? $subscription->get_status() : null;
+		return $subscription && 'trash' !== $subscription->get_status() ? $subscription->get_status() : null;
 	}
 
 	/**

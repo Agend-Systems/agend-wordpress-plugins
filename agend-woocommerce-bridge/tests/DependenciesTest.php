@@ -27,7 +27,7 @@ final class DependenciesTest extends TestCase {
 		do_action( 'woocommerce_subscription_status_updated', 70, 'on-hold', 'active' );
 		do_action( 'wc_memberships_for_teams_add_team_member', 42, 10 );
 		do_action( 'shutdown' );
-		$this->assertFalse( \Agend_WooCommerce_Bridge_Sync::retry( str_repeat( 'a', 64 ) ) );
+		$this->assertFalse( \Agend_WooCommerce_Bridge_Sync::push( array() ) );
 		$this->assertNull( \Agend_WooCommerce_Bridge_Collector::membership( 20 ) );
 		$this->assertSame( array(), Agend_Test_WP::$requests );
 		$this->assertSame( array(), Agend_Test_WP::$options );

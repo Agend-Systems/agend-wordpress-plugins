@@ -92,9 +92,24 @@ final class BridgeTest extends TestCase {
 		}
 		return $items;
 	}
-	private function counts( int $delivered = 0, int $failed = 0, int $permanent = 0, int $orphaned = 0 ): array {
-		return compact( 'delivered', 'failed', 'permanent', 'orphaned' );
+	private function counts( int $delivered = 0, int $failed = 0, int $permanent = 0, int $orphaned = 0, int $busy = 0 ): array {
+		return compact( 'delivered', 'failed', 'permanent', 'orphaned', 'busy' );
 	}
+	private function attempt( array $item ): bool {
+		Sync::push( $item );
+		$this->sweepDue();
+		foreach ( $this->jobs() as $job ) {
+			if ( $job['item']['external_id'] === $item['external_id'] ) {
+				return false;
+			}
+		}
+		return true;
+	}
+	private function sweepDue(): array {
+		$this->makeDue();
+		return Sync::sweep();
+	}
+
 	private function makeDue(): void {
 		foreach ( $this->jobs() as $option => $job ) {
 			$job['next_attempt_at'] = 0;
@@ -104,7 +119,7 @@ final class BridgeTest extends TestCase {
 
 	#[Test]
 	public function signature_covers_the_exact_body_and_unversioned_root_endpoint(): void {
-		$this->assertTrue( Sync::push( $this->item() ) );
+		$this->assertTrue( $this->attempt( $this->item() ) );
 		$request = Agend_Test_WP::$requests[0];
 		$this->assertSame( 'https://api.example.test/webhooks/woocommerce', $request['url'] );
 		$this->assertSame( 'POST', $request['method'] );
@@ -133,22 +148,22 @@ final class BridgeTest extends TestCase {
 
 	#[Test]
 	public function bypass_header_matches_core_and_is_absent_when_unconfigured(): void {
-		Sync::push( $this->item() );
+		$this->attempt( $this->item() );
 		$this->assertArrayNotHasKey( 'x-vercel-protection-bypass', Agend_Test_WP::$requests[0]['headers'] );
 		update_option( 'agend_apps_vercel_bypass_for_tests', 'unit-test-bypass-value' );
 		$item                      = $this->item();
 		$item['membership_status'] = 'wcm-expired';
-		Sync::push( $item );
+		$this->attempt( $item );
 		$this->assertSame( 'unit-test-bypass-value', Agend_Test_WP::$requests[1]['headers']['x-vercel-protection-bypass'] );
 	}
 
 	#[Test]
 	public function fingerprints_skip_unchanged_success_but_send_changed_state(): void {
-		Sync::push( $this->item() );
-		Sync::push( $this->item() );
+		$this->attempt( $this->item() );
+		$this->attempt( $this->item() );
 		$this->assertCount( 1, Agend_Test_WP::$requests );
 		$GLOBALS['agend_test_posts'][20]->post_status = 'wcm-expired';
-		Sync::push( $this->item() );
+		$this->attempt( $this->item() );
 		$this->assertSame( 'wcm-expired', $this->items()[1]['membership_status'] );
 	}
 
@@ -170,8 +185,8 @@ final class BridgeTest extends TestCase {
 			);
 			$item                              = $this->item();
 			$item['last_name']                 = $outcome;
-			$this->assertTrue( Sync::push( $item ) );
-			$this->assertTrue( Sync::push( $item ) );
+			$this->assertTrue( $this->attempt( $item ) );
+			$this->assertTrue( $this->attempt( $item ) );
 		}
 		$this->assertCount( 2, Agend_Test_WP::$requests );
 		$this->assertCount( 0, $this->jobs() );
@@ -179,41 +194,41 @@ final class BridgeTest extends TestCase {
 
 	#[Test]
 	public function retryable_responses_and_transport_errors_never_advance_the_success_fingerprint(): void {
-		foreach ( array( 401, 429, 500, 201 ) as $status ) {
+		foreach ( array( 401, 403, 404, 408, 409, 429, 500, 201 ) as $status ) {
 			$this->failNext( $status );
-			$this->assertFalse( Sync::push( $this->item() ) );
+			$this->assertFalse( $this->attempt( $this->item() ) );
 			$this->assertSame( $status, array_values( $this->jobs() )[0]['http_status'] );
 			$this->assertFalse( array_values( $this->jobs() )[0]['permanent'] );
 		}
 		Agend_Test_WP::$canned_responses[] = array( 'error' => new \WP_Error( 'transport_error', 'Untrusted remote message' ) );
-		$this->assertFalse( Sync::push( $this->item() ) );
+		$this->assertFalse( $this->attempt( $this->item() ) );
 		$this->assertStringNotContainsString( 'Untrusted remote message', wp_json_encode( $this->jobs() ) );
-		$this->assertTrue( Sync::push( $this->item() ) );
-		$this->assertCount( 6, Agend_Test_WP::$requests );
+		$this->assertTrue( $this->attempt( $this->item() ) );
+		$this->assertCount( 10, Agend_Test_WP::$requests );
 	}
 
 	#[Test]
 	public function permanent_4xx_failures_are_parked_and_reported_until_payload_changes(): void {
-		foreach ( array( 400, 403, 404, 422 ) as $status ) {
+		foreach ( array( 400, 413, 422 ) as $status ) {
 			$item              = $this->item();
 			$item['last_name'] = 'Example ' . $status;
 			$this->failNext( $status );
-			$this->assertFalse( Sync::push( $item ) );
+			$this->assertFalse( $this->attempt( $item ) );
 			$this->assertTrue( array_values( $this->jobs() )[0]['permanent'] );
 			$requests = count( Agend_Test_WP::$requests );
 			$this->makeDue();
 			do_action( Sync::RETRY_HOOK );
-			$this->assertSame( $this->counts( 0, 1, 1 ), Sync::sweep() );
+			$this->assertSame( $this->counts( 0, 1, 1 ), $this->sweepDue() );
 			$this->assertCount( $requests, Agend_Test_WP::$requests );
 		}
-		$this->assertTrue( Sync::push( $this->item() ) );
+		$this->assertTrue( $this->attempt( $this->item() ) );
 	}
 
 	#[Test]
 	public function one_recurring_event_honours_per_job_backoff_and_does_not_retry_early(): void {
 		foreach ( array( 60, 120, 240, 480, 960, 1920, 3600, 3600 ) as $delay ) {
 			$this->failNext();
-			$this->assertFalse( Sync::push( $this->item() ) );
+			$this->assertFalse( $this->attempt( $this->item() ) );
 			$job = array_values( $this->jobs() )[0];
 			$this->assertEqualsWithDelta( time() + $delay, $job['next_attempt_at'], 1 );
 			$count = count( Agend_Test_WP::$requests );
@@ -230,7 +245,7 @@ final class BridgeTest extends TestCase {
 	}
 
 	#[Test]
-	public function every_capture_is_durable_before_the_first_http_and_shutdown_sends_only_100(): void {
+	public function every_capture_is_durable_before_the_first_cron_http_and_each_run_sends_only_100(): void {
 		for ( $id = 100; $id < 205; ++$id ) {
 			$this->membership( $id );
 			do_action( 'wc_memberships_user_membership_saved', false, array( 'user_membership_id' => $id ) );
@@ -242,7 +257,7 @@ final class BridgeTest extends TestCase {
 			$this->assertCount( 105, $this->jobs() );
 			$this->assertCount( 100, json_decode( $args['body'], true )['items'] );
 		};
-		do_action( 'shutdown' );
+		do_action( Sync::RETRY_HOOK );
 		Agend_Test_WP::$request_observer = null;
 		$this->assertCount( 1, Agend_Test_WP::$requests );
 		$this->assertCount( 5, $this->jobs() );
@@ -270,7 +285,8 @@ final class BridgeTest extends TestCase {
 		$this->assertCount( 105, $this->jobs() );
 		$this->assertCount( 1, Agend_Test_WP::$scheduled_events );
 		Agend_Test_WP::$request_observer = null;
-		$this->assertSame( $this->counts( 105 ), Sync::sweep() );
+		$this->assertSame( $this->counts( 100 ), $this->sweepDue() );
+		$this->assertSame( $this->counts( 5 ), $this->sweepDue() );
 		$this->assertCount( 0, $this->jobs() );
 	}
 
@@ -279,13 +295,13 @@ final class BridgeTest extends TestCase {
 		$this->membership( 21 );
 		foreach ( array( 20, 21 ) as $id ) {
 			$this->failNext();
-			Sync::push( Collector::membership( $id ) );
+			$this->attempt( Collector::membership( $id ) );
 		}
 		unset( $GLOBALS['agend_wc_bridge_memberships'][20], $GLOBALS['agend_test_posts'][20], $GLOBALS['agend_test_post_meta'][20] );
-		$this->assertSame( $this->counts( 2 ), Sync::sweep() );
+		$this->assertSame( $this->counts( 2 ), $this->sweepDue() );
 		$this->assertCount( 3, Agend_Test_WP::$requests );
 		$this->assertCount( 0, $this->jobs() );
-		$this->assertSame( $this->counts(), Sync::sweep() );
+		$this->assertSame( $this->counts(), $this->sweepDue() );
 	}
 
 	#[Test]
@@ -298,9 +314,10 @@ final class BridgeTest extends TestCase {
 		do_action( 'woocommerce_subscription_status_updated', new \Agend_Test_WC_Bridge_Subscription(), 'on-hold', 'active' );
 		$this->assertCount( 1, $this->jobs( Sync::FANOUT_PREFIX ) );
 		$this->assertSame( array(), $GLOBALS['agend_wc_bridge_membership_reads'] );
-		do_action( 'shutdown' );
+		do_action( Sync::RETRY_HOOK );
 		$this->assertCount( 1, Agend_Test_WP::$requests );
 		$this->assertCount( 1, $this->jobs( Sync::FANOUT_PREFIX ) );
+		do_action( Sync::RETRY_HOOK );
 		do_action( Sync::RETRY_HOOK );
 		do_action( Sync::RETRY_HOOK );
 		$this->assertCount( 206, $this->items() );
@@ -312,29 +329,32 @@ final class BridgeTest extends TestCase {
 			$this->assertSame( 100, $query['posts_per_page'] );
 		}
 		$this->assertCount( 0, $this->jobs( Sync::FANOUT_PREFIX ) );
-		$this->assertCount( 1, Agend_Test_WP::$scheduled_events );
+		$this->assertCount( 0, Agend_Test_WP::$scheduled_events );
 	}
 
 	#[Test]
 	public function late_team_assignment_retires_the_individual_and_sends_the_team(): void {
+		$this->attempt( $this->item() );
 		Sync::membership_changed( 20 );
 		$this->team();
 		$GLOBALS['agend_test_post_meta'][20]['_team_id'] = 42;
-		do_action( 'shutdown' );
+		do_action( Sync::RETRY_HOOK );
 		$items = array_column( $this->items(), null, 'external_id' );
 		$this->assertSame( 'deleted', $items[20]['membership_status'] );
 		$this->assertSame( 'team', $items['team-42']['type'] );
-		$this->assertCount( 1, Agend_Test_WP::$requests );
+		$this->assertCount( 2, Agend_Test_WP::$requests );
 	}
 
 	#[Test]
 	public function retry_of_a_former_individual_sends_its_tombstone_and_team(): void {
+		$this->attempt( $this->item() );
+		$GLOBALS['agend_test_posts'][20]->post_status = 'wcm-expired';
 		$this->failNext();
-		Sync::push( $this->item() );
+		$this->attempt( $this->item() );
 		$this->team();
 		$GLOBALS['agend_test_post_meta'][20]['_team_id'] = 42;
-		$this->assertSame( $this->counts( 2 ), Sync::sweep() );
-		$items = array_column( array_slice( $this->items(), 1 ), null, 'external_id' );
+		$this->assertSame( $this->counts( 2 ), $this->sweepDue() );
+		$items = array_column( array_slice( $this->items(), 2 ), null, 'external_id' );
 		$this->assertSame( 'deleted', $items[20]['membership_status'] );
 		$this->assertArrayHasKey( 'team-42', $items );
 	}
@@ -345,19 +365,19 @@ final class BridgeTest extends TestCase {
 		$this->assertNull( Collector::membership( 20 ) );
 		Sync::membership_changed( 20 );
 		Sync::flush();
-		$this->assertSame( 'deleted', $this->items()[0]['membership_status'] );
+		$this->assertSame( array(), $this->items() );
 	}
 
 	#[Test]
 	public function saved_transfer_and_scheduled_expiry_send_final_fields(): void {
 		do_action( 'wc_memberships_user_membership_saved', false, array( 'user_membership_id' => 20 ) );
-		do_action( 'shutdown' );
+		do_action( Sync::RETRY_HOOK );
 		$GLOBALS['agend_test_users'][0]->user_email = 'replacement@example.test';
 		do_action( 'wc_memberships_user_membership_transferred', $GLOBALS['agend_wc_bridge_memberships'][20], 10, 11 );
-		do_action( 'shutdown' );
+		do_action( Sync::RETRY_HOOK );
 		$GLOBALS['agend_test_posts'][20]->post_status = 'wcm-expired';
 		do_action( 'wc_memberships_user_membership_status_changed', $GLOBALS['agend_wc_bridge_memberships'][20], 'active', 'expired' );
-		do_action( 'shutdown' );
+		do_action( Sync::RETRY_HOOK );
 		$this->assertSame( 'replacement@example.test', $this->items()[1]['email'] );
 		$this->assertSame( 'wcm-expired', $this->items()[2]['membership_status'] );
 	}
@@ -369,7 +389,7 @@ final class BridgeTest extends TestCase {
 		do_action( 'before_delete_post', 42, $GLOBALS['agend_test_posts'][42] );
 		unset( $GLOBALS['agend_wc_bridge_memberships'][20], $GLOBALS['agend_test_posts'][20], $GLOBALS['agend_wc_bridge_teams'][42], $GLOBALS['agend_test_posts'][42] );
 		do_action( 'wc_memberships_user_membership_deleted', 20 );
-		do_action( 'shutdown' );
+		do_action( Sync::RETRY_HOOK );
 		$items = array_column( $this->items(), null, 'external_id' );
 		$this->assertSame( 'deleted', $items[20]['membership_status'] );
 		$this->assertSame( 'deleted', $items['team-42']['subscription_status'] );
@@ -400,14 +420,15 @@ final class BridgeTest extends TestCase {
 		do_action( 'woocommerce_subscription_deleted', 70 );
 		Sync::flush();
 		$items = array_column( $this->items(), null, 'external_id' );
-		$this->assertSame( 'deleted', $items[20]['membership_status'] );
-		$this->assertSame( 'deleted', $items['team-42']['subscription_status'] );
+		$this->assertSame( 'wcm-active', $items[20]['membership_status'] );
+		$this->assertNull( $items[20]['subscription_status'] );
+		$this->assertNull( $items['team-42']['subscription_status'] );
 	}
 
 	#[Test]
 	public function seat_hook_uses_the_third_argument_as_membership_and_leaves_no_dirty_options(): void {
 		$this->team();
-		Sync::push( $this->item() );
+		$this->attempt( $this->item() );
 		$GLOBALS['agend_test_post_meta'][20]['_team_id'] = 42;
 		do_action( 'wc_memberships_for_teams_add_team_member', new \Agend_Test_WC_Bridge_Team_Member(), new \Agend_Test_WC_Bridge_Team(), $GLOBALS['agend_wc_bridge_memberships'][20] );
 		do_action( 'wc_memberships_for_teams_after_remove_team_member', 10, new \Agend_Test_WC_Bridge_Team_Member(), new \Agend_Test_WC_Bridge_Team() );
@@ -431,24 +452,24 @@ final class BridgeTest extends TestCase {
 	#[Test]
 	public function atomic_insert_lock_cannot_be_acquired_from_a_stale_absent_option_cache(): void {
 		$this->failNext();
-		Sync::push( $this->item() );
+		$this->attempt( $this->item() );
 		$key  = substr( array_keys( $this->jobs() )[0], strlen( Sync::QUEUE_PREFIX ) );
 		$lock = 'agend_wc_bridge_lock_' . $key;
 		wp_cache_set( $lock, false, 'options' );
 		$owner                           = time() . ':other-owner';
 		Agend_Test_WP::$options[ $lock ] = $owner;
-		$this->assertSame( $this->counts( 0, 1 ), Sync::sweep() );
+		$this->assertSame( $this->counts( 0, 1 ), $this->sweepDue() );
 		$this->assertCount( 1, Agend_Test_WP::$requests );
 		$this->assertSame( $owner, Agend_Test_WP::$options[ $lock ] );
 		$this->assertStringContainsString( 'INSERT IGNORE', implode( "\n", $GLOBALS['wpdb']->queries ) );
 		Agend_Test_WP::$options[ $lock ] = ( time() - 120 ) . ':expired-owner';
-		$this->assertSame( $this->counts( 1 ), Sync::sweep() );
+		$this->assertSame( $this->counts( 1 ), $this->sweepDue() );
 	}
 
 	#[Test]
 	public function delivery_cannot_delete_a_newer_concurrently_queued_capture_or_another_owners_lock(): void {
 		$this->failNext();
-		Sync::push( $this->item() );
+		$this->attempt( $this->item() );
 		$option                               = array_keys( $this->jobs() )[0];
 		$new_job                              = $this->jobs()[ $option ];
 		$new_job['item']['membership_status'] = 'wcm-expired';
@@ -460,12 +481,12 @@ final class BridgeTest extends TestCase {
 			Agend_Test_WP::$options[ $option ] = $new_job;
 			Agend_Test_WP::$options[ $lock ]   = time() . ':replacement-owner';
 		};
-		Sync::sweep();
+		$this->sweepDue();
 		Agend_Test_WP::$request_observer = null;
 		$this->assertCount( 1, $this->jobs() );
 		$this->assertStringContainsString( ':replacement-owner', Agend_Test_WP::$options[ $lock ] );
 		delete_option( $lock );
-		Sync::sweep();
+		$this->sweepDue();
 		$this->assertCount( 0, $this->jobs() );
 		$this->assertSame( 'wcm-expired', $this->items()[2]['membership_status'] );
 	}
@@ -473,30 +494,30 @@ final class BridgeTest extends TestCase {
 	#[Test]
 	public function old_scope_jobs_are_excluded_from_failures_and_expire_after_seven_days(): void {
 		$this->failNext();
-		Sync::push( $this->item() );
+		$this->attempt( $this->item() );
 		Settings::store( 'connection-other', '' );
-		$this->assertSame( $this->counts( 0, 0, 0, 1 ), Sync::sweep() );
+		$this->assertSame( $this->counts( 0, 0, 0, 1 ), $this->sweepDue() );
 		$this->assertCount( 1, Agend_Test_WP::$requests );
 		foreach ( $this->jobs() as $option => $job ) {
 			$job['created_at'] = time() - Sync::SCOPE_TTL - 1;
 			update_option( $option, $job, false );
 		}
-		$this->assertSame( $this->counts( 0, 0, 0, 1 ), Sync::sweep() );
+		$this->assertSame( $this->counts( 0, 0, 0, 1 ), $this->sweepDue() );
 		$this->assertCount( 0, $this->jobs() );
-		Sync::push( $this->item() );
+		$this->attempt( $this->item() );
 		$this->assertCount( 2, Agend_Test_WP::$requests );
 	}
 
 	#[Test]
 	public function unconfigured_connection_and_secret_can_recover_after_setup(): void {
 		Settings::store( '', '' );
-		$this->assertFalse( Sync::push( $this->item() ) );
+		$this->assertFalse( $this->attempt( $this->item() ) );
 		$this->assertCount( 0, Agend_Test_WP::$requests );
 		Settings::store( 'connection-example', '' );
 		update_option( Settings::SECRET, '', false );
-		$this->assertSame( $this->counts( 0, 1 ), Sync::sweep() );
+		$this->assertSame( $this->counts( 0, 1 ), $this->sweepDue() );
 		Settings::store( 'connection-example', 'unit-test-signing-value' );
-		$this->assertSame( $this->counts( 1 ), Sync::sweep() );
+		$this->assertSame( $this->counts( 1 ), $this->sweepDue() );
 		$this->assertCount( 0, $this->jobs() );
 	}
 
@@ -513,16 +534,17 @@ final class BridgeTest extends TestCase {
 		$this->assertStringContainsString( 'type="password"', $html );
 	}
 	#[Test]
-	public function trashed_subscription_retires_holdings_without_an_unknown_trash_status(): void {
+	public function trashed_subscription_resends_existing_holdings_without_tombstones(): void {
 		$this->membership( 20, 70 );
 		$this->team();
 		$GLOBALS['agend_wc_bridge_subscriptions'][70] = new \Agend_Test_WC_Bridge_Subscription( 'trash' );
 		do_action( 'woocommerce_subscription_trashed', 70 );
 		Sync::flush();
+		Sync::flush();
 		$items = array_column( $this->items(), null, 'external_id' );
-		$this->assertSame( 'deleted', $items[20]['membership_status'] );
+		$this->assertSame( 'wcm-active', $items[20]['membership_status'] );
 		$this->assertNull( $items[20]['subscription_status'] );
-		$this->assertSame( 'deleted', $items['team-42']['subscription_status'] );
+		$this->assertNull( $items['team-42']['subscription_status'] );
 		$this->assertStringNotContainsString( '"trash"', Agend_Test_WP::$requests[0]['body'] );
 	}
 
@@ -534,24 +556,189 @@ final class BridgeTest extends TestCase {
 			update_option( $option, $job, false );
 		}
 		Settings::store( 'connection-other', '' );
-		$this->assertSame( $this->counts(), Sync::sweep() );
+		$this->assertSame( $this->counts(), $this->sweepDue() );
 		$this->assertCount( 0, $this->jobs( Sync::FANOUT_PREFIX ) );
 		$this->assertCount( 0, Agend_Test_WP::$requests );
 	}
 	#[Test]
-	public function registration_migrates_legacy_holding_events_and_restores_missing_queue_cron(): void {
+	public function capture_migrates_legacy_holding_events_and_reschedules_missing_queue_cron(): void {
 		Sync::membership_changed( 20 );
 		wp_unschedule_hook( Sync::RETRY_HOOK );
 		delete_option( 'agend_wc_bridge_cron_version' );
 		wp_schedule_single_event( time() + 60, Sync::RETRY_HOOK, array( 'legacy-one' ) );
 		wp_schedule_single_event( time() + 60, Sync::RETRY_HOOK, array( 'legacy-two' ) );
-		Sync::register();
+		Sync::membership_changed( 20 );
 		$this->assertCount( 1, Agend_Test_WP::$scheduled_events );
 		$this->assertSame( array(), Agend_Test_WP::$scheduled_events[0]['args'] );
 		$this->assertSame( 'agend_wc_bridge_minute', Agend_Test_WP::$scheduled_events[0]['recurrence'] );
 		wp_unschedule_hook( Sync::RETRY_HOOK );
-		Sync::register();
+		Sync::membership_changed( 20 );
 		$this->assertCount( 1, Agend_Test_WP::$scheduled_events );
 		$this->assertCount( 0, Agend_Test_WP::$requests );
+	}
+	#[Test]
+	public function a_batch_422_is_isolated_without_parking_good_items_or_validating_fields_locally(): void {
+		$good               = $this->item();
+		$bad                = $good;
+		$bad['external_id'] = '21';
+		$bad['email']       = '';
+		$bad['first_name']  = str_repeat( 'a', 161 );
+		Sync::push( $good );
+		Sync::push( $bad );
+		$this->failNext( 422 );
+		// Queue order is opaque; answer each singleton based on its external id.
+		Agend_Test_WP::$request_observer = static function ( $url, $args ): void {
+			unset( $url );
+			$items = json_decode( $args['body'], true )['items'];
+			if ( 1 === count( $items ) ) {
+				Agend_Test_WP::$canned_responses[] = array(
+					'status' => '21' === $items[0]['external_id'] ? 422 : 200,
+					'body'   => '{}',
+				);
+			}
+		};
+		$this->assertSame( $this->counts( 1, 1, 1 ), Sync::sweep() );
+		Agend_Test_WP::$request_observer = null;
+		$this->assertCount( 3, Agend_Test_WP::$requests );
+		$this->assertCount( 1, $this->jobs() );
+		$job = array_values( $this->jobs() )[0];
+		$this->assertSame( '21', $job['item']['external_id'] );
+		$this->assertTrue( $job['permanent'] );
+		$this->assertSame( '', $job['item']['email'] );
+		$this->assertSame( $bad['first_name'], $job['item']['first_name'] );
+		$this->assertSame( $this->counts( 0, 1, 1 ), Sync::sweep() );
+		$this->assertCount( 3, Agend_Test_WP::$requests );
+		$this->assertSame( $this->counts( 1 ), Sync::sweep( true ) );
+		$this->assertCount( 0, $this->jobs() );
+		foreach ( Agend_Test_WP::$requests as $request ) {
+			preg_match( '/^t=(\d+),v1=(.*)$/', $request['headers']['Agend-Signature'], $parts );
+			$this->assertSame( hash_hmac( 'sha256', $parts[1] . '.' . $request['body'], 'unit-test-signing-value' ), $parts[2] );
+		}
+	}
+
+	#[Test]
+	public function ordinary_registration_and_shutdown_neither_scan_nor_drain_a_backlog(): void {
+		Sync::membership_changed( 20 );
+		$before                                      = Agend_Test_WP::$options;
+		$GLOBALS['agend_wc_bridge_membership_reads'] = array();
+		$GLOBALS['wpdb']->queries                    = array();
+		Sync::register();
+		do_action( 'shutdown' );
+		$this->assertSame( array(), $GLOBALS['wpdb']->queries );
+		$this->assertSame( array(), $GLOBALS['agend_wc_bridge_membership_reads'] );
+		$this->assertSame( $before, Agend_Test_WP::$options );
+		$this->assertCount( 0, Agend_Test_WP::$requests );
+		do_action( Sync::RETRY_HOOK );
+		$this->assertCount( 1, Agend_Test_WP::$requests );
+	}
+
+	#[Test]
+	public function backed_off_and_permanent_jobs_never_load_memberships_during_drain(): void {
+		for ( $id = 100; $id < 300; ++$id ) {
+			$this->membership( $id );
+			Sync::membership_changed( $id );
+		}
+		foreach ( $this->jobs() as $option => $job ) {
+			$job['next_attempt_at'] = time() + 3600;
+			$job['permanent']       = (int) $job['item']['external_id'] < 110;
+			update_option( $option, $job, false );
+		}
+		$GLOBALS['agend_wc_bridge_membership_reads'] = array();
+		$this->assertSame( $this->counts( 0, 10, 10 ), Sync::sweep() );
+		$this->assertSame( array(), $GLOBALS['agend_wc_bridge_membership_reads'] );
+		$this->assertCount( 0, Agend_Test_WP::$requests );
+		$this->assertCount( 200, $this->jobs() );
+	}
+
+	#[Test]
+	public function the_100_row_cap_also_counts_unchanged_due_jobs(): void {
+		for ( $id = 100; $id < 250; ++$id ) {
+			$this->membership( $id );
+			Sync::membership_changed( $id );
+		}
+		foreach ( $this->jobs() as $option => $job ) {
+			$key = substr( $option, strlen( Sync::QUEUE_PREFIX ) );
+			update_option( Sync::STATE_PREFIX . $key, $job['item']['fingerprint'], false );
+		}
+		$GLOBALS['agend_wc_bridge_membership_reads'] = array();
+		$this->assertSame( $this->counts( 100 ), Sync::sweep() );
+		$this->assertCount( 100, $GLOBALS['agend_wc_bridge_membership_reads'] );
+		$this->assertCount( 50, $this->jobs() );
+		$this->assertCount( 0, Agend_Test_WP::$requests );
+		$this->assertSame( $this->counts( 50 ), Sync::sweep() );
+		$this->assertCount( 0, Agend_Test_WP::$scheduled_events );
+	}
+
+	#[Test]
+	public function an_unseen_seat_and_an_undelivered_individual_do_not_emit_tombstones(): void {
+		$this->team();
+		Sync::membership_changed( 20 ); // Captured as an individual but never delivered.
+		$GLOBALS['agend_test_post_meta'][20]['_team_id'] = 42;
+		Sync::membership_changed( 20 );
+		$this->membership( 21, 70, 42 );
+		Sync::membership_changed( 21 );
+		Sync::flush();
+		$this->assertSame( array( 'team-42' ), array_column( $this->items(), 'external_id' ) );
+		$this->assertCount( 0, $this->jobs() );
+	}
+
+	#[Test]
+	public function restoring_memberships_and_teams_resends_their_current_state(): void {
+		$this->team();
+		do_action( 'wp_trash_post', 20 );
+		do_action( 'wp_trash_post', 42 );
+		$GLOBALS['agend_test_posts'][20]->post_status = 'trash';
+		$GLOBALS['agend_test_posts'][42]->post_status = 'trash';
+		Sync::flush();
+		$GLOBALS['agend_test_posts'][20]->post_status = 'wcm-active';
+		$GLOBALS['agend_test_posts'][42]->post_status = 'publish';
+		do_action( 'untrashed_post', 20 );
+		do_action( 'untrashed_post', 42 );
+		Sync::flush();
+		$items = array_column( array_slice( $this->items(), 2 ), null, 'external_id' );
+		$this->assertSame( 'wcm-active', $items[20]['membership_status'] );
+		$this->assertSame( 'on-hold', $items['team-42']['subscription_status'] );
+	}
+
+	#[Test]
+	public function restoring_a_subscription_refreshes_existing_holdings_without_deletion_markers(): void {
+		$this->membership( 20, 70 );
+		$this->team();
+		$GLOBALS['agend_test_posts'][70]              = new \WP_Post(
+			array(
+				'ID'        => 70,
+				'post_type' => 'shop_subscription',
+			)
+		);
+		$GLOBALS['agend_wc_bridge_subscriptions'][70] = new \Agend_Test_WC_Bridge_Subscription( 'trash' );
+		do_action( 'woocommerce_subscription_trashed', 70 );
+		Sync::flush();
+		Sync::flush();
+		$GLOBALS['agend_wc_bridge_subscriptions'][70] = new \Agend_Test_WC_Bridge_Subscription( 'active' );
+		do_action( 'untrashed_post', 70 );
+		Sync::flush();
+		Sync::flush();
+		$items = array_column( array_slice( $this->items(), 2 ), null, 'external_id' );
+		$this->assertSame( 'wcm-active', $items[20]['membership_status'] );
+		$this->assertSame( 'active', $items[20]['subscription_status'] );
+		$this->assertSame( 'active', $items['team-42']['subscription_status'] );
+		foreach ( $this->items() as $item ) {
+			$this->assertNotSame( 'deleted', $item['subscription_status'] );
+			$this->assertNotSame( 'deleted', $item['membership_status'] ?? '' );
+		}
+	}
+
+	#[Test]
+	public function the_cron_event_is_removed_when_empty_and_rescheduled_by_the_next_capture(): void {
+		Sync::membership_changed( 20 );
+		$this->assertCount( 1, Agend_Test_WP::$scheduled_events );
+		do_action( Sync::RETRY_HOOK );
+		$this->assertCount( 0, $this->jobs() );
+		$this->assertCount( 0, Agend_Test_WP::$scheduled_events );
+		$this->membership( 21 );
+		Sync::membership_changed( 21 );
+		$this->assertCount( 1, Agend_Test_WP::$scheduled_events );
+		do_action( Sync::RETRY_HOOK );
+		$this->assertCount( 0, Agend_Test_WP::$scheduled_events );
 	}
 }
