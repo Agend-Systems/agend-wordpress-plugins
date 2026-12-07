@@ -211,6 +211,10 @@ class Agend_Apps_Cache {
 			'label'       => 'Site Config',
 			'default_ttl' => 3600,
 		),
+		'crm_form_definition'      => array(
+			'label'       => 'CRM Form Definition',
+			'default_ttl' => 60,
+		),
 	);
 
 	/**

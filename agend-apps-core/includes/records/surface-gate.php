@@ -83,6 +83,10 @@ function agend_apps_records_surface_map(): array {
 		),
 		// The Community surfaces also read the channel list, to hold every post to
 		// the channels the site allows, so each needs both scopes.
+		'form'                      => array(
+			'label'  => __( 'Agend Form', 'agend-apps-core' ),
+			'scopes' => array( 'sites.config.browse', 'crm.forms.read', 'crm.forms.submit' ),
+		),
 		'community-announcements'   => array(
 			'label'  => __( 'Agend Community Announcements', 'agend-apps-core' ),
 			'scopes' => array( 'loop.activity.read', 'loop.channels.browse' ),

@@ -128,6 +128,11 @@ class Agend_Elementor {
 			$widgets_manager->register( new Agend_Elementor_Credential_Check() );
 		}
 
+		if ( function_exists( 'agend_apps_records_render_form' ) ) {
+			require_once AGEND_ELEMENTOR_DIR . 'includes/widgets/class-agend-elementor-form.php';
+			$widgets_manager->register( new Agend_Elementor_Form() );
+		}
+
 		// Needs a core that ships the member-summary surface (1.75.0).
 		if ( function_exists( 'agend_apps_records_render_member_summary' ) ) {
 			require_once AGEND_ELEMENTOR_DIR . 'includes/widgets/class-agend-elementor-member-summary.php';

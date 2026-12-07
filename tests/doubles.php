@@ -42,7 +42,7 @@ if ( ! class_exists( 'Agend_Apps_Settings' ) ) {
 		}
 
 		public static function get_vercel_bypass_token(): string {
-			return '';
+			return (string) get_option( 'agend_apps_vercel_bypass_for_tests', '' );
 		}
 
 		/**
