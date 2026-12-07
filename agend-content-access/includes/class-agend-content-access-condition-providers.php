@@ -9,18 +9,22 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
+require_once __DIR__ . '/class-agend-content-access-event-ticket.php';
+
 /**
  * Supplies the facts the condition engine evaluates against
  * (SPEC-CMS-20260727 US-6.1, reframed as ESAC feature parity).
  *
- * Four built-in sources. The first three match the ESAC families found in real
- * data; the fourth is new and has no legacy alias:
+ * Five built-in sources. The first three match the ESAC families found in real
+ * data; the remaining sources have no legacy aliases:
  *
  *   - `agend_wordpress`     login state and roles, read locally, no network.
  *   - `agend_membership`    member standing and tiers, from the Agend API.
  *   - `agend_segments`      segment membership, by id or slug, from the Agend API.
  *   - `agend_entitlements`  the entitlements the visitor holds, from the Agend
  *                           API. The value is a `gate_key`.
+ *   - `agend_event_ticket`  eligibility for the current event's restricted tickets,
+ *                           from Core's member-specific tickets response.
  *
  * Any other provider is answered by a site through the
  * `agend_content_access_check_condition` filter, and an unanswered one is
@@ -38,6 +42,8 @@ if ( ! defined( 'ABSPATH' ) ) {
  * could not tell", and the engine denies on null while reporting it. Collapsing
  * the two would turn an outage into a silent mass-denial with no diagnostic, or
  * worse, if inverted, into a mass-disclosure.
+ * The event-ticket rules deliberately treat an unavailable answer as not
+ * eligible, so the eligibility form can still be shown during an outage.
  */
 class Agend_Content_Access_Condition_Providers {
 
@@ -46,6 +52,7 @@ class Agend_Content_Access_Condition_Providers {
 	const MEMBERSHIP   = 'agend_membership';
 	const SEGMENTS     = 'agend_segments';
 	const ENTITLEMENTS = 'agend_entitlements';
+	const EVENT_TICKET = Agend_Content_Access_Event_Ticket::PROVIDER;
 
 	/**
 	 * Legacy ESAC prefixes accepted verbatim.
@@ -70,7 +77,7 @@ class Agend_Content_Access_Condition_Providers {
 	 * @return string|null Canonical key, or null when unrecognised.
 	 */
 	public static function canonical( string $provider ): ?string {
-		if ( in_array( $provider, array( self::WORDPRESS, self::MEMBERSHIP, self::SEGMENTS, self::ENTITLEMENTS ), true ) ) {
+		if ( in_array( $provider, array( self::WORDPRESS, self::MEMBERSHIP, self::SEGMENTS, self::ENTITLEMENTS, self::EVENT_TICKET ), true ) ) {
 			return $provider;
 		}
 
@@ -82,7 +89,7 @@ class Agend_Content_Access_Condition_Providers {
 	 *
 	 * This is a provider registry, not a fixed set of arguments. The built-in
 	 * providers (`agend_wordpress`, `agend_membership`, `agend_segments`,
-	 * `agend_entitlements`) are explicit branches below, each fed by ONE fact resolver looked up by its
+	 * `agend_entitlements`, `agend_event_ticket`) are explicit branches below, each fed by ONE fact resolver looked up by its
 	 * canonical key. Adding a built-in provider is therefore one resolver entry
 	 * plus one branch, and never another positional argument on this method.
 	 *
@@ -125,6 +132,16 @@ class Agend_Content_Access_Condition_Providers {
 
 			if ( null === $resolver ) {
 				return null;
+			}
+
+			// Event facts are scoped to the current record frame, not just the viewer.
+			// Resolve on each check so nested templates cannot reuse another event's gate.
+			if ( self::EVENT_TICKET === $canonical ) {
+				if ( ! in_array( $value, array( 'eligible', 'not_eligible' ), true ) ) {
+					return null;
+				}
+				$event = $resolver();
+				return 'eligible' === $value ? true === ( $event['eligible'] ?? false ) : true !== ( $event['eligible'] ?? false );
 			}
 
 			if ( ! isset( $loaded[ $canonical ] ) ) {

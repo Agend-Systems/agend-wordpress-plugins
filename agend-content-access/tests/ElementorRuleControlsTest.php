@@ -192,6 +192,8 @@ final class ElementorRuleControlsTest extends TestCase {
 				'agend_entitlements:entitlement.early_bird'          => 'Entitlement: Early bird',
 				'agend_wordpress:logged_in'                          => 'Signed in',
 				'agend_wordpress:logged_out'                         => 'Signed out',
+				'agend_event_ticket:eligible' => "This event: Eligible for this event's restricted ticket",
+				'agend_event_ticket:not_eligible' => "This event: Not yet eligible for this event's restricted ticket",
 			),
 			array_filter( $options, static fn( string $rule ): bool => ! str_starts_with( $rule, 'agend_wordpress:role_' ), ARRAY_FILTER_USE_KEY )
 		);

@@ -6,6 +6,17 @@ per-endpoint REST wrappers.
 
 ## Changelog
 
+### 1.108.0
+
+- Added ordered event category detail templates under Agend Widgets settings.
+  The first matching category wins; unmatched events use the default template.
+- Added the Agend Field "Eligible-only ticket note" for event detail templates.
+  It renders the text after a `[when eligible]` marker line only for members
+  eligible for that restricted ticket. Multiple eligible notes follow ticket
+  order. Eligibility comes from the member's own event tickets response.
+- Event eligibility rules and notes mark the response private and uncacheable.
+  Reloading after an eligibility form confirmation reads fresh ticket access.
+
 ### 1.107.0
 
 - Added Gravity Forms contact tag feeds with optional conditions. Active feeds
@@ -59,6 +70,9 @@ shape without a coordinated update to every consumer in this repository.
 | `agend_apps_crm_get_entitlement_types( array $query = array() )` | Function | Stable | Returns the entitlement type catalogue (scope `crm.entitlements.browse`). It is authorised by the API key alone and does NOT require a session. Core does not cache it. |
 | `Agend_Apps_Cache::build_key( string $endpoint_key, array $params = array() ): string` | Static method | Stable | Not session-dependent. See the identity warning below. |
 | `Agend_Apps_Settings::get_cache_ttl( string $endpoint_key ): int` | Static method | Stable | Not session-dependent. |
+| `Agend_Apps_Records_Event_Eligibility::current_slug(): string` | Static method | Stable | The current server-rendered event detail slug, or `''` outside an event detail. |
+| `Agend_Apps_Records_Event_Eligibility::eligible(): bool` | Static method | Stable | Returns `false`. Checks for at least one restricted ticket with `audience.eligible === true` from the current member's tickets response. |
+| `Agend_Apps_Records_Event_Eligibility::mark_uncacheable( int $post_id = 0 ): void` | Static method | Stable | Sets `DONOTCACHEPAGE`, sends `Cache-Control: private, no-store` and fires `agend_content_access_uncacheable_render` for the event's host page when no id is supplied. |
 
 ### `agend_apps_bearer_token`
 

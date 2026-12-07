@@ -319,7 +319,7 @@ final class BlockEditorTest extends TestCase {
 
 		$this->assertSame( array( 'groups', 'fallbacks', 'errors' ), array_keys( $payload ) );
 		$this->assertSame(
-			array( 'agend_membership', 'agend_segments', 'agend_entitlements', 'agend_wordpress' ),
+			array( 'agend_membership', 'agend_segments', 'agend_entitlements', 'agend_wordpress', 'agend_event_ticket' ),
 			array_column( $payload['groups'], 'key' )
 		);
 	}

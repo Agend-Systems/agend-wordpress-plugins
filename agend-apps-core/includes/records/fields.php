@@ -24,6 +24,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 // agend_apps_records_custom_field_value_labels(), which lives with the shared
 // formatters so the built-in detail can use it without loading this file.
 require_once __DIR__ . '/format.php';
+require_once __DIR__ . '/event-eligibility.php';
 
 /**
  * Field kinds. `agend_apps_records_format_field()` switches on these.
@@ -782,6 +783,13 @@ function agend_apps_records_field_registry(): array {
 	$all_types     = array( 'event', 'course', 'listing' );
 
 	$event = array(
+		'event:eligible_ticket_note' => array(
+			'label' => __( 'Eligible-only ticket note', 'agend-apps-core' ),
+			'kind'  => 'html',
+			'get'   => static function ( array $record, string $type, array $extra ) {
+				return Agend_Apps_Records_Event_Eligibility::note( $record, $extra );
+			},
+		),
 		'event:name'                  => array( 'label' => __( 'Name', 'agend-apps-core' ), 'kind' => 'text', 'get' => $text( 'name' ) ),
 		'event:short_description'     => array( 'label' => __( 'Short description', 'agend-apps-core' ), 'kind' => 'text', 'get' => $text( 'short_description' ) ),
 		'event:description'           => array( 'label' => __( 'Description (HTML)', 'agend-apps-core' ), 'kind' => 'html', 'get' => $text( 'description' ) ),

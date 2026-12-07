@@ -440,14 +440,14 @@ if ( ! function_exists( 'agend_apps_events_get_tickets' ) ) {
 	function agend_apps_events_get_tickets( string $slug ) {
 		Agend_Test_WP::$requests[] = array(
 			'url'     => '/events/' . $slug . '/tickets',
-			'headers' => array(),
+			'headers' => array( 'Authorization' => 'Bearer ' . agend_apps_get_bearer_token() ),
 		);
 
-		return array(
+		return apply_filters( 'agend_apps_events_get_tickets_response', array(
 			'data' => array(
 				array( 'ticket' => array( 'name' => 'General Admission', 'price' => 25 ) ),
 			),
-		);
+		), $slug );
 	}
 }
 

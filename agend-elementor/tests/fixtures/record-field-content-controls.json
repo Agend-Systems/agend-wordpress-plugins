@@ -92,7 +92,8 @@
                                     "event:price_non_member_from": "Non-member price from",
                                     "event:sold_out": "Sold out",
                                     "event:is_registered": "Viewer is registered",
-                                    "event:viewer_price_group": "Viewer price group"
+                                    "event:viewer_price_group": "Viewer price group",
+                                    "event:eligible_ticket_note": "Eligible-only ticket note"
                                 }
                             },
                             {
