@@ -1,8 +1,13 @@
 import { PostgrestClient } from '@supabase/postgrest-js';
 import { RealtimeClient } from '@supabase/realtime-js';
+import {
+	hideEmailDisplayNames,
+	readProfileEnrichment,
+	readProfilePhoto,
+} from './profile-data.mjs';
 
-const columns =
-	'id,author_id,content,created_at,parent_id,reply_count,thread_status,author:users!messages_author_id_fkey(display_name),reactions:message_reactions(id,emoji,user_id)';
+const authorColumns = 'author:users!messages_author_id_fkey(display_name)';
+const columns = `id,author_id,content,created_at,parent_id,reply_count,thread_status,${authorColumns},reactions:message_reactions(id,emoji,user_id)`;
 const denied = () =>
 	Object.assign(
 		new Error('This conversation is available to committee members.'),
@@ -18,6 +23,7 @@ export function connect(root, notify, status, onDenied) {
 	const endpoints = {
 		session: root.dataset.sessionUrl,
 		post: root.dataset.postUrl,
+		profile: root.dataset.profileUrl,
 	};
 	let session,
 		expires = 0,
@@ -27,7 +33,7 @@ export function connect(root, notify, status, onDenied) {
 		closed = false;
 	let visibleMessages = new Set(),
 		visibleReactions = new Set();
-	async function request(path, body, retryNonce = true) {
+	async function request(path, body, retryNonce = true, signal) {
 		const res = await fetch(endpoints[path], {
 			method: 'POST',
 			credentials: 'same-origin',
@@ -37,6 +43,7 @@ export function connect(root, notify, status, onDenied) {
 				'X-WP-Nonce': root.dataset.nonce,
 			},
 			body: JSON.stringify(body || {}),
+			signal,
 		});
 		if (
 			res.status === 403 &&
@@ -54,11 +61,12 @@ export function connect(root, notify, status, onDenied) {
 			const renewed = await fetch(root.dataset.nonceUrl, {
 				credentials: 'same-origin',
 				cache: 'no-store',
+				signal,
 			});
 			const nonce = (await renewed.text()).trim();
 			if (renewed.ok && /^[a-z0-9]{10}$/i.test(nonce)) {
 				root.dataset.nonce = nonce;
-				return request(path, body, false);
+				return request(path, body, false, signal);
 			}
 			if (nonce !== '0' && nonce !== '-1')
 				throw new Error(
@@ -66,7 +74,7 @@ export function connect(root, notify, status, onDenied) {
 				);
 		}
 		if ([401, 403].includes(res.status)) {
-			onDenied();
+			if (path !== 'profile') onDenied();
 			throw denied();
 		}
 		if (!res.ok)
@@ -173,9 +181,9 @@ export function connect(root, notify, status, onDenied) {
 		const { channel } = summary;
 		const rootMessage = parent
 			? unwrap(
-					await db
+					await hideEmailDisplayNames(db
 						.from('messages')
-						.select('id,content,thread_status')
+						.select(`id,author_id,content,thread_status,${authorColumns}`))
 						.eq('channel_id', id)
 						.eq('id', parent)
 						.is('parent_id', null)
@@ -185,9 +193,7 @@ export function connect(root, notify, status, onDenied) {
 			: null;
 		if (parent && !rootMessage)
 			return { channel, parent: null, rows: [], member: session.member };
-		let query = db
-			.from('messages')
-			.select(columns)
+		let query = hideEmailDisplayNames(db.from('messages').select(columns))
 			.eq('channel_id', id)
 			.eq('is_deleted', false);
 		query = parent
@@ -206,9 +212,7 @@ export function connect(root, notify, status, onDenied) {
 			anchor.created_at <= rows[0].created_at &&
 			!rows.some((row) => row.id === anchor.id)
 		) {
-			let windowQuery = db
-				.from('messages')
-				.select(columns)
+			let windowQuery = hideEmailDisplayNames(db.from('messages').select(columns))
 				.eq('channel_id', id)
 				.eq('is_deleted', false)
 				.gte('created_at', anchor.created_at);
@@ -230,6 +234,20 @@ export function connect(root, notify, status, onDenied) {
 			member: session.member,
 		};
 	}
+	async function profileRole(authorId, signal) {
+		try {
+			const { data, error } = await db
+				.from('channel_memberships')
+				.select('role')
+				.eq('channel_id', id)
+				.eq('user_id', authorId)
+				.abortSignal(signal)
+				.maybeSingle();
+			return error ? null : data?.role;
+		} catch {
+			return null;
+		}
+	}
 	async function react(row, emoji, enabled) {
 		const table = db.from('message_reactions');
 		const own = { message_id: row.id, emoji, user_id: session.member };
@@ -243,6 +261,18 @@ export function connect(root, notify, status, onDenied) {
 		open,
 		snapshot,
 		overview,
+		profile(authorId, messageId, signal) {
+			return {
+				role: profileRole(authorId, signal),
+				photo: readProfilePhoto(db, session?.url, id, authorId, messageId, signal),
+				enrichment: readProfileEnrichment(
+					(body, requestSignal) =>
+						endpoints.profile && request('profile', body, true, requestSignal),
+					messageId,
+					signal
+				),
+			};
+		},
 		async read(item) {
 			unwrap(
 				await db

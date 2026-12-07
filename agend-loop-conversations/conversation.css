@@ -114,17 +114,129 @@
 	justify-content: flex-start;
 	margin-top: 0.6rem;
 }
-.agend-conversation .initial {
+.agend-conversation .loop-author-label {
+	display: inline-flex;
+	align-items: center;
+	gap: 0.65rem;
+	max-width: 100%;
+	text-align: start;
+	overflow-wrap: anywhere;
+}
+.agend-conversation .loop-profile-trigger {
+	min-height: 2rem;
+	padding: 0;
+	border: 0;
+	border-radius: 0.4rem;
+	background: transparent;
+	color: inherit;
+}
+.agend-conversation .loop-profile-trigger:is(:hover, :focus-visible) strong {
+	text-decoration: underline;
+	text-underline-offset: 0.15em;
+}
+.agend-conversation .loop-thread-byline {
+	margin: 0.6rem 1.15rem 0;
+}
+.agend-conversation .loop-author-avatar,
+.agend-loop-member-card .loop-author-avatar {
 	width: 1.9rem;
 	height: 1.9rem;
 	border-radius: 50%;
-	background: color-mix(in srgb, var(--accent) 12%, white);
-	color: var(--accent);
+	background: color-mix(in srgb, var(--wp--preset--color--primary, #364467) 12%, white);
+	color: var(--wp--preset--color--primary, #364467);
 	display: inline-grid;
 	place-items: center;
 	font-size: 0.74em;
 	font-weight: 650;
 	flex: none;
+}
+.agend-loop-member-card {
+	position: fixed;
+	z-index: 100001;
+	visibility: hidden;
+	box-sizing: border-box;
+	width: 20rem;
+	display: flex;
+	align-items: flex-start;
+	gap: 0.75rem;
+	padding: 0.75rem;
+	overflow: auto;
+	border: 1px solid color-mix(in srgb, currentColor 20%, transparent);
+	border-radius: 0.75rem;
+	background: var(--wp--preset--color--base, #fff);
+	color: var(--wp--preset--color--contrast, #243049);
+	box-shadow: 0 0.5rem 1.5rem rgb(0 0 0 / 18%);
+}
+.agend-loop-member-card .loop-author-avatar {
+	width: 2.75rem;
+	height: 2.75rem;
+	font-size: 1em;
+	overflow: hidden;
+}
+.agend-loop-member-card .loop-author-avatar img {
+	width: 100%;
+	height: 100%;
+	object-fit: cover;
+}
+.agend-loop-member-card .loop-profile-details {
+	flex: 1;
+	min-width: 0;
+	overflow-wrap: anywhere;
+}
+.agend-loop-member-card .loop-profile-role {
+	display: block;
+	font-size: 0.875em;
+}
+.agend-loop-member-card .loop-profile-badges {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 0.35rem;
+	margin: 0.5rem 0 0;
+	padding: 0;
+	list-style: none;
+	font-size: 0.8em;
+}
+.agend-loop-member-card .loop-profile-badges li {
+	margin: 0;
+	padding: 0.2rem 0.5rem;
+	border: 1px solid color-mix(in srgb, currentColor 16%, transparent);
+	border-radius: 0.5rem;
+	background: color-mix(in srgb, currentColor 6%, transparent);
+}
+.agend-loop-member-card .loop-profile-directory-link {
+	display: inline-flex;
+	align-items: center;
+	min-height: 2.75rem;
+	margin-top: 0.25rem;
+	color: inherit;
+	font-size: 0.875em;
+	text-decoration: underline;
+	text-underline-offset: 0.15em;
+}
+.agend-loop-member-card .loop-profile-close {
+	order: 1;
+	flex: none;
+	display: grid;
+	place-items: center;
+	width: 2.75rem;
+	height: 2.75rem;
+	padding: 0;
+	border: 0;
+	border-radius: 0.45rem;
+	background: transparent;
+	color: inherit;
+	font: inherit;
+	font-size: 1.4em;
+	cursor: pointer;
+}
+.agend-loop-member-card .loop-profile-close:hover {
+	background: color-mix(in srgb, currentColor 9%, transparent);
+}
+.agend-conversation .loop-profile-trigger:focus-visible,
+.agend-loop-member-card .loop-profile-close:focus-visible,
+.agend-loop-member-card .loop-profile-directory-link:focus-visible {
+	outline: 2px solid currentColor;
+	outline-offset: 2px;
 }
 .agend-conversation header small {
 	display: inline-flex;
@@ -143,6 +255,9 @@
 	.agend-conversation .back {
 		min-height: 2.5rem;
 		min-width: 2.5rem;
+	}
+	.agend-conversation .loop-profile-trigger {
+		min-height: 2.75rem;
 	}
 }
 

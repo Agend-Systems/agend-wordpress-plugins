@@ -1,3 +1,6 @@
+import { MessageAuthor } from './member-profile';
+import { displayName } from './profile-data.mjs';
+
 const React = window.wp.element;
 const quickReactions = ['👍', '❤️', '🎉'];
 const time = new Intl.DateTimeFormat(undefined, {
@@ -6,16 +9,6 @@ const time = new Intl.DateTimeFormat(undefined, {
 	hour: 'numeric',
 	minute: '2-digit',
 });
-
-export function displayName(author) {
-	const name = author?.display_name?.trim();
-	if (!name) return 'Member';
-	if (!/^[\p{L}]+(?:[._][\p{L}]+)+$/u.test(name)) return name;
-	return name
-		.split(/[._]/)
-		.map((part) => part[0].toLocaleUpperCase() + part.slice(1))
-		.join(' ');
-}
 
 export function Message({
 	row,
@@ -26,9 +19,11 @@ export function Message({
 	pending,
 	react,
 	select,
+	loadProfile,
+	snapshot,
 }) {
 	const [picker, setPicker] = React.useState(false);
-	const name = displayName(row.author);
+	const name = displayName(row.author) || 'Member';
 	const trigger = React.useRef(null);
 	function toggle(emoji, enabled) {
 		react(row, emoji, enabled);
@@ -46,17 +41,7 @@ export function Message({
 		>
 			<div className="byline">
 				{!grouped && (
-					<>
-						<span className="initial" aria-hidden="true">
-							{name
-								.split(/\s+/)
-								.slice(0, 2)
-								.map((p) => p[0])
-								.join('')
-								.toLocaleUpperCase()}
-						</span>
-						<strong>{name}</strong>
-					</>
+					<MessageAuthor row={row} loadProfile={loadProfile} snapshot={snapshot} />
 				)}
 				<time dateTime={row.created_at}>
 					{time.format(new Date(row.created_at))}

@@ -1,8 +1,9 @@
 import { connect } from './live';
 import { Message } from './message';
+import { MessageAuthor } from './member-profile';
 import { startDirectories, conversationUrl } from './committees';
 const React = window.wp.element;
-const { useState, useRef, useEffect, useLayoutEffect } = React;
+const { useState, useRef, useEffect, useLayoutEffect, useCallback } = React;
 function Conversation({ root }) {
 	const [data, setData] = useState(null),
 		[status, setStatus] = useState('Connecting…');
@@ -43,6 +44,10 @@ function Conversation({ root }) {
 		changing = useRef(new Set());
 	const key = thread?.id || 'channel',
 		draft = drafts[key] || '';
+	const loadProfile = useCallback(
+		(authorId, messageId, signal) => api.current.profile(authorId, messageId, signal),
+		[]
+	);
 	useEffect(() => {
 		let active = true,
 			ready = false,
@@ -324,6 +329,9 @@ function Conversation({ root }) {
 			</header>
 			{thread?.content && (
 				<>
+					<div className="byline loop-thread-byline">
+						<MessageAuthor key={thread.id} row={thread} loadProfile={loadProfile} snapshot={data} />
+					</div>
 					<blockquote data-message={thread.id}>{thread.content}</blockquote>
 					<button
 						type="button"
@@ -406,6 +414,8 @@ function Conversation({ root }) {
 								pending={pending}
 								react={react}
 								select={select}
+								loadProfile={loadProfile}
+								snapshot={data}
 							/>
 						</React.Fragment>
 					);
