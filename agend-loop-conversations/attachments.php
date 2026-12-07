@@ -6,7 +6,7 @@ function agend_loop_attachment_invalid(): WP_Error {
 }
 
 function agend_loop_attachment_ids( $value ): bool {
-	if ( ! is_array( $value ) || ! array_is_list( $value ) || count( $value ) > 5 ) {
+	if ( ! is_array( $value ) || array_values( $value ) !== $value || count( $value ) > 5 ) {
 		return false;
 	}
 	foreach ( $value as $id ) {
@@ -14,7 +14,7 @@ function agend_loop_attachment_ids( $value ): bool {
 			return false;
 		}
 	}
-	return count( array_unique( $value ) ) === count( $value );
+	return count( array_unique( array_map( 'strtolower', $value ) ) ) === count( $value );
 }
 
 function agend_loop_attachment_post( $channel, $parent, $content, array $body, array $auth ) {
