@@ -118,6 +118,16 @@ test('guest buyer details copy only on request and offsite continuation falls ba
   assert.equal(dom.querySelector('.agend-shop-attendee-name').value, 'Alex');
 });
 
+test('a free course cart labels the final action as a free order', async (t) => {
+  const { dom } = await setup(t, { amount: 0, productType: 'courses' });
+  assert.equal(dom.querySelector('.agend-shop-btn-proceed-checkout').textContent, 'Confirm free order');
+});
+
+test('a cart with something to pay keeps the checkout amount on its final action', async (t) => {
+  const { dom } = await setup(t, { amount: 8900, productType: 'courses' });
+  assert.match(dom.querySelector('.agend-shop-btn-proceed-checkout').textContent, /^Proceed to Checkout — .*89\.00$/);
+});
+
 test('a free ticket explains the default attendee and labels the final action', async (t) => {
   const { dom } = await setup(t, { amount: 0 });
   assert.equal(dom.querySelector('.agend-shop-attendee-summary').textContent, 'Defaults to buyer');

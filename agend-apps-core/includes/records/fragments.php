@@ -518,7 +518,6 @@ function agend_apps_records_fragment_course_outcomes( array $item ): string {
  * @return string Panel HTML.
  */
 function agend_apps_records_fragment_course_enrolment( array $item, string $slug, array $extra = array() ): string {
-	$price       = agend_apps_records_ssr_lms_price( $item );
 	$host        = ( isset( $extra['host'] ) && $extra['host'] instanceof WP_Post ) ? $extra['host'] : null;
 	$host_url    = $host instanceof WP_Post ? get_permalink( $host->ID ) : '';
 	$detail_url  = trailingslashit( is_string( $host_url ) ? $host_url : '' ) . 'course/' . $slug . '/';
@@ -558,10 +557,7 @@ function agend_apps_records_fragment_course_enrolment( array $item, string $slug
 						?>
 						<div class="agend-lms-detail__panel agend-lms-detail__panel--pricing">
 							<h2 class="agend-lms-detail__panel-title"><?php esc_html_e( 'Course Pricing', 'agend-apps-core' ); ?></h2>
-							<div class="agend-lms-detail__price-row">
-								<span class="agend-lms-detail__price-label"><?php esc_html_e( 'Price', 'agend-apps-core' ); ?></span>
-								<span class="agend-lms-detail__price-value<?php echo ( __( 'Free', 'agend-apps-core' ) === $price ) ? ' is-free' : ''; ?>"><?php echo esc_html( $price ); ?></span>
-							</div>
+							<?php echo agend_apps_records_ssr_lms_price_rows_html( $item ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Rows escape internally. ?>
 							<?php if ( $cart_cta ) : ?>
 								<button type="button" class="agend-lms-detail__cta" data-agend-course-cart="<?php echo esc_attr( $course_id ); ?>"><?php esc_html_e( 'Add to Cart', 'agend-apps-core' ); ?></button>
 							<?php else : ?>
