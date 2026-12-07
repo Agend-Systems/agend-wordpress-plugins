@@ -11,6 +11,27 @@ require_once AGEND_TESTS_ROOT . '/agend-loop-conversations/agend-loop-conversati
 
 final class ConversationTest extends TestCase {
 	#[Test]
+	public function a_sign_in_return_url_preserves_only_valid_conversation_identifiers(): void {
+		$prior = $_GET;
+		$thread = 'fd5b93ff-0d56-4111-b679-330dad380825';
+		try {
+			$_GET = array( 'loop_thread' => $thread, 'loop_channel' => 'invalid', 'next' => 'other' );
+			self::assertSame( 'https://example.test/?p=42&loop_thread=' . $thread, agend_loop_reader_url( 'https://example.test/?p=42' ) );
+		} finally {
+			$_GET = $prior;
+		}
+	}
+
+	#[Test]
+	public function the_directory_finds_a_placement_inside_a_layout_block(): void {
+		$channel = 'fd5b93ff-0d56-4111-b679-330dad380825';
+		$blocks = array( array( 'blockName' => 'core/group', 'innerBlocks' => array(
+			array( 'blockName' => 'agend/loop-conversation', 'attrs' => array( 'channel' => $channel ) ),
+		) ) );
+		self::assertSame( array( $channel ), agend_loop_placement_channels( $blocks ) );
+	}
+
+	#[Test]
 	public function a_gateway_identity_refusal_keeps_its_access_status_and_hides_private_details(): void {
 		$result = agend_loop_conversation_gateway_error( new \WP_Error( 'upstream', 'Private upstream details', array( 'status_code' => 403, 'body' => 'Private conference notes' ) ) );
 		self::assertSame( array( 'status' => 403 ), $result->get_error_data() );

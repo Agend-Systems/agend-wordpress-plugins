@@ -145,3 +145,46 @@
 		min-width: 2.5rem;
 	}
 }
+
+.agend-conversation .loop-unread-marker {
+	display: flex;
+	align-items: center;
+	gap: 0.7rem;
+	margin: 0.65rem 0;
+	color: var(--accent);
+	font-size: 0.83em;
+	font-weight: 650;
+}
+.agend-conversation .loop-unread-marker::after {
+	content: '';
+	flex: 1;
+	border-top: 1px solid currentColor;
+}
+.agend-conversation article.loop-continuation {
+	padding-top: 0.4rem;
+}
+.agend-conversation article:has(+ .loop-continuation) {
+	border-bottom: 0;
+	padding-bottom: 0.3rem;
+}
+.agend-conversation .loop-continuation .byline {
+	font-size: 0.85em;
+}
+.agend-conversation .copy-link,
+.agend-conversation .link-status {
+	margin: 0 1.15rem 0.5rem;
+	overflow-wrap: anywhere;
+}
+[data-loop-count]:not([hidden]) {
+	margin-inline-start: 0.4em;
+	border-radius: 1em;
+	padding: 0.15em 0.5em;
+	background: var(--wp--preset--color--contrast, #283550);
+	color: var(--wp--preset--color--base, #fff);
+	font-size: 0.8em;
+	white-space: nowrap;
+}
+.agend-committees [data-loop-entry]:not([hidden]) {
+	display: block;
+	margin-block: 0.5em;
+}

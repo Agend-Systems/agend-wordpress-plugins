@@ -1,13 +1,17 @@
 {
   "name": "agend-loop-conversations",
   "private": true,
-  "version": "0.1.1",
+  "version": "0.2.0",
   "scripts": {
-    "build": "esbuild src/conversation.jsx --bundle --minify --target=es2020 --outfile=conversation.js"
+    "build": "esbuild src/conversation.jsx --bundle --minify --target=es2020 --outfile=conversation.js",
+    "test:browser": "node tests/return-visit.cjs"
   },
   "dependencies": {
     "@supabase/postgrest-js": "2.98.0",
     "@supabase/realtime-js": "2.98.0"
   },
-  "devDependencies": { "esbuild": "0.27.3" }
+  "devDependencies": {
+    "esbuild": "0.27.3",
+    "playwright": "1.59.1"
+  }
 }

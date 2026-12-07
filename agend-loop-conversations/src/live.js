@@ -2,7 +2,7 @@ import { PostgrestClient } from '@supabase/postgrest-js';
 import { RealtimeClient } from '@supabase/realtime-js';
 
 const columns =
-	'id,content,created_at,parent_id,reply_count,thread_status,author:users!messages_author_id_fkey(display_name),reactions:message_reactions(id,emoji,user_id)';
+	'id,author_id,content,created_at,parent_id,reply_count,thread_status,author:users!messages_author_id_fkey(display_name),reactions:message_reactions(id,emoji,user_id)';
 const denied = () =>
 	Object.assign(
 		new Error('This conversation is available to committee members.'),
@@ -88,7 +88,7 @@ export function connect(root, notify, status, onDenied) {
 			});
 		return inflight;
 	}
-	async function open() {
+	async function open(directory = false) {
 		await token();
 		db = new PostgrestClient(session.url + '/rest/v1', {
 			fetch: async (url, init) => {
@@ -103,12 +103,9 @@ export function connect(root, notify, status, onDenied) {
 			accessToken: token,
 		});
 		const live = socket.channel('wp-conversation:' + id);
-		for (const table of [
-			'messages',
-			'channels',
-			'message_reactions',
-			'channel_memberships',
-		]) {
+		for (const table of directory
+			? ['messages', 'channels', 'channel_memberships']
+			: ['messages', 'channels', 'message_reactions', 'channel_memberships']) {
 			const change = { schema: 'public', table, event: '*' };
 			if (table === 'messages') change.filter = 'channel_id=eq.' + id;
 			if (table === 'channels') change.filter = 'id=eq.' + id;
@@ -138,11 +135,11 @@ export function connect(root, notify, status, onDenied) {
 			})
 			.subscribe();
 	}
-	async function snapshot(parent) {
+	async function overview() {
 		const member = unwrap(
 			await db
 				.from('channel_memberships')
-				.select('channel_id')
+				.select('channel_id,last_read_at')
 				.eq('channel_id', id)
 				.eq('user_id', session.member)
 				.maybeSingle()
@@ -156,6 +153,24 @@ export function connect(root, notify, status, onDenied) {
 				.maybeSingle()
 		);
 		if (!channel || channel.is_archived) throw denied();
+		let unread = db
+			.from('messages')
+			.select('id,parent_id,created_at', { count: 'exact' })
+			.eq('channel_id', id)
+			.eq('is_deleted', false)
+			.is('system_event', null)
+			.neq('author_id', session.member);
+		if (member.last_read_at)
+			unread = unread.gt('created_at', member.last_read_at);
+		const result = await unread.order('created_at').order('id').limit(1);
+		return {
+			channel,
+			first: unwrap(result)[0] || null,
+			count: result.count || 0,
+		};
+	}
+	async function snapshot(parent, anchor, summary) {
+		const { channel } = summary;
 		const rootMessage = parent
 			? unwrap(
 					await db
@@ -178,12 +193,32 @@ export function connect(root, notify, status, onDenied) {
 		query = parent
 			? query.eq('parent_id', parent)
 			: query.is('parent_id', null);
-		const rows = unwrap(
+		let rows = unwrap(
 			await query
 				.order('created_at', { ascending: false })
 				.order('id', { ascending: false })
 				.limit(50)
-		);
+		).reverse();
+		if (
+			anchor &&
+			anchor.parent_id === parent &&
+			rows.length === 50 &&
+			anchor.created_at <= rows[0].created_at &&
+			!rows.some((row) => row.id === anchor.id)
+		) {
+			let windowQuery = db
+				.from('messages')
+				.select(columns)
+				.eq('channel_id', id)
+				.eq('is_deleted', false)
+				.gte('created_at', anchor.created_at);
+			windowQuery = parent
+				? windowQuery.eq('parent_id', parent)
+				: windowQuery.is('parent_id', null);
+			rows = unwrap(
+				await windowQuery.order('created_at').order('id').limit(50)
+			);
+		}
 		visibleMessages = new Set(rows.map((row) => row.id));
 		visibleReactions = new Set(
 			rows.flatMap((row) => row.reactions.map((reaction) => reaction.id))
@@ -191,7 +226,7 @@ export function connect(root, notify, status, onDenied) {
 		return {
 			channel,
 			parent: rootMessage,
-			rows: rows.reverse(),
+			rows,
 			member: session.member,
 		};
 	}
@@ -207,6 +242,17 @@ export function connect(root, notify, status, onDenied) {
 	return {
 		open,
 		snapshot,
+		overview,
+		async read(item) {
+			unwrap(
+				await db
+					.from('channel_memberships')
+					.update({ last_read_at: item.created_at })
+					.eq('channel_id', id)
+					.eq('user_id', session.member)
+					.or('last_read_at.is.null,last_read_at.lt.' + item.created_at)
+			);
+		},
 		react,
 		post: (content, parent) => request('post', { content, parent }),
 		close() {

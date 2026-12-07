@@ -1,28 +1,39 @@
 import { connect } from './live';
+import { Message } from './message';
+import { startDirectories, conversationUrl } from './committees';
 const React = window.wp.element;
 const { useState, useRef, useEffect, useLayoutEffect } = React;
-const likes = ['👍', '❤️', '🎉'];
-const time = new Intl.DateTimeFormat(undefined, {
-	day: 'numeric',
-	month: 'short',
-	hour: 'numeric',
-	minute: '2-digit',
-});
-
 function Conversation({ root }) {
 	const [data, setData] = useState(null),
 		[status, setStatus] = useState('Connecting…');
 	const [attempt, retry] = useState(0);
 	const [notice, setNotice] = useState(''),
 		[refused, setRefused] = useState(false);
-	const [thread, setThread] = useState(null),
+	const query = new URLSearchParams(window.location.search);
+	const requested =
+		query.get('loop_channel') === root.dataset.channel
+			? query.get('loop_thread')
+			: null;
+	const initialThread =
+		requested &&
+		/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(requested)
+			? requested
+			: null;
+	const targetedChannel = query.get('loop_channel');
+	const firstOpen = useRef(true),
+		anchor = useRef(null),
+		reading = useRef(null);
+	const [linkStatus, setLinkStatus] = useState('');
+	const [thread, setThread] = useState(
+			initialThread ? { id: initialThread } : null
+		),
 		[drafts, setDrafts] = useState({});
 	const [busy, setBusy] = useState(false),
 		[newItems, setNewItems] = useState(false);
 	const [pending, setPending] = useState({});
 	const api = useRef(),
 		refresh = useRef(),
-		threadRef = useRef(null),
+		threadRef = useRef(initialThread),
 		list = useRef(),
 		composer = useRef(null),
 		pinned = useRef(true);
@@ -54,12 +65,34 @@ function Conversation({ root }) {
 				return;
 			}
 			fetching = true;
-			const parent = threadRef.current;
+			let parent = threadRef.current;
 			try {
-				const result = await client.snapshot(parent);
+				const summary = await client.overview();
+				if (!active || !ready || parent !== threadRef.current) return;
+				if (firstOpen.current) {
+					firstOpen.current = false;
+					if (
+						summary.first &&
+						(!parent ||
+							parent === summary.first.parent_id ||
+							parent === summary.first.id)
+					) {
+						anchor.current = summary.first;
+						if (!parent && summary.first.parent_id) {
+							parent = summary.first.parent_id;
+							threadRef.current = parent;
+							setThread({ id: parent });
+						}
+					}
+				}
+				const result = await client.snapshot(parent, anchor.current, summary);
 				if (active && ready && parent === threadRef.current) {
 					if (parent && !result.parent) {
 						threadRef.current = null;
+						anchor.current = null;
+						setLinkStatus(
+							'This thread is unavailable. Showing the committee instead.'
+						);
 						setThread(null);
 						setData(null);
 						setNewItems(false);
@@ -72,7 +105,11 @@ function Conversation({ root }) {
 						return;
 					}
 					if (parent) setThread(result.parent);
-					setData({ ...result, key: parent || 'channel' });
+					setData({
+						...result,
+						first: summary.first,
+						key: parent || 'channel',
+					});
 					setNotice('');
 				}
 			} catch (err) {
@@ -132,7 +169,12 @@ function Conversation({ root }) {
 	const loaded = Boolean(data);
 	useLayoutEffect(() => {
 		const field = composer.current;
-		if (!loaded || !field) return;
+		if (
+			!loaded ||
+			!field ||
+			(targetedChannel && targetedChannel !== root.dataset.channel)
+		)
+			return;
 		if (
 			document.activeElement !== document.body &&
 			!root.contains(document.activeElement)
@@ -140,14 +182,23 @@ function Conversation({ root }) {
 			return;
 		field.focus({ preventScroll: true });
 		field.setSelectionRange(field.value.length, field.value.length);
-	}, [key, loaded, root]);
+	}, [key, loaded, root, targetedChannel]);
 	useLayoutEffect(() => {
 		if (!list.current || !data || data.key !== key) return;
 		const last = data.rows.at(-1)?.id,
 			prev = previous.current;
-		if (prev.key !== key) {
-			list.current.scrollTop =
-				positions.current.get(key) ?? list.current.scrollHeight;
+		const marker = list.current.querySelector('[data-unread-marker]');
+		if (
+			prev.key !== key ||
+			(marker && previous.current.marker !== marker.dataset.unreadMarker)
+		) {
+			if (marker) {
+				list.current.scrollTop +=
+					marker.getBoundingClientRect().top -
+					list.current.getBoundingClientRect().top;
+			} else
+				list.current.scrollTop =
+					positions.current.get(key) ?? list.current.scrollHeight;
 			pinned.current =
 				list.current.scrollHeight -
 					list.current.scrollTop -
@@ -156,11 +207,61 @@ function Conversation({ root }) {
 		} else if (pinned.current)
 			list.current.scrollTop = list.current.scrollHeight;
 		else if (prev.last !== last) setNewItems(true);
-		previous.current = { key, last };
+		previous.current = { key, last, marker: marker?.dataset.unreadMarker };
 	}, [data, key]);
-	function select(row) {
+	const readId = data?.first?.id;
+	const viewKey = data?.key;
+	const readTargetPresent = Boolean(
+		readId &&
+		(thread?.id === readId || data?.rows.some((row) => row.id === readId))
+	);
+	useEffect(() => {
+		if (!readTargetPresent || viewKey !== key || !list.current) return;
+		const item = data.first;
+		const target = root.querySelector('[data-message="' + item.id + '"]');
+		if (!target) return;
+		let visible = false,
+			stopped = false;
+		const mark = async () => {
+			if (!visible || stopped || document.hidden || reading.current) return;
+			reading.current = item.id;
+			try {
+				await api.current.read(item);
+				document.dispatchEvent(new Event('loop-read'));
+				refresh.current();
+			} catch {
+				if (!stopped) setNotice('Your read position could not be saved.');
+			} finally {
+				reading.current = null;
+			}
+		};
+		const observer = new IntersectionObserver(([entry]) => {
+			visible = entry.isIntersecting;
+			mark();
+		});
+		observer.observe(target);
+		document.addEventListener('visibilitychange', mark);
+		return () => {
+			stopped = true;
+			observer.disconnect();
+			document.removeEventListener('visibilitychange', mark);
+		};
+	}, [readId, readTargetPresent, key, viewKey, root, attempt]);
+	function select(row, nextAnchor = null) {
+		anchor.current = nextAnchor;
+		setLinkStatus('');
 		if (list.current) positions.current.set(key, list.current.scrollTop);
 		threadRef.current = row?.id || null;
+		const url = new URL(window.location.href);
+		if (
+			!url.searchParams.has('loop_channel') ||
+			url.searchParams.get('loop_channel') === root.dataset.channel
+		) {
+			url.searchParams.set('loop_channel', root.dataset.channel);
+			if (row) url.searchParams.set('loop_thread', row.id);
+			else url.searchParams.delete('loop_thread');
+			window.history.replaceState(window.history.state, '', url);
+		}
 		setThread(row);
 		setNewItems(false);
 		pinned.current = true;
@@ -221,7 +322,55 @@ function Conversation({ root }) {
 				</div>
 				<small>{status}</small>
 			</header>
-			{thread && <blockquote>{thread.content}</blockquote>}
+			{thread?.content && (
+				<>
+					<blockquote data-message={thread.id}>{thread.content}</blockquote>
+					<button
+						type="button"
+						className="back copy-link"
+						onClick={async () => {
+							const url = conversationUrl(
+								root.dataset.permalink,
+								root.dataset.channel,
+								thread.id
+							);
+							try {
+								await navigator.clipboard.writeText(url);
+								setLinkStatus('Thread link copied.');
+							} catch {
+								setLinkStatus(url);
+							}
+						}}
+					>
+						Copy thread link
+					</button>
+				</>
+			)}
+			{linkStatus && (
+				<p role="status" className="link-status">
+					{linkStatus.startsWith('http') ? (
+						<a href={linkStatus}>{linkStatus}</a>
+					) : (
+						linkStatus
+					)}
+				</p>
+			)}
+			{data?.first &&
+				data.key === key &&
+				!rows.some((r) => r.id === data.first.id) &&
+				thread?.id !== data.first.id && (
+					<button
+						className="jump"
+						onClick={() =>
+							select(
+								data.first.parent_id ? { id: data.first.parent_id } : null,
+								data.first
+							)
+						}
+					>
+						Go to next unread {data.first.parent_id ? 'reply' : 'post'}
+					</button>
+				)}
 			<div
 				className="messages"
 				ref={list}
@@ -231,55 +380,36 @@ function Conversation({ root }) {
 					if (pinned.current) setNewItems(false);
 				}}
 			>
-				{rows.map((row) => (
-					<article key={row.id} data-message={row.id}>
-						<div className="byline">
-							<span className="initial" aria-hidden="true">
-								{(row.author?.display_name || 'M')
-									.split(/[ ._-]+/)
-									.slice(0, 2)
-									.map((part) => part[0])
-									.join('')
-									.toUpperCase()}
-							</span>
-							<strong>{row.author?.display_name || 'Member'}</strong>
-							<time dateTime={row.created_at}>
-								{time.format(new Date(row.created_at))}
-							</time>
-						</div>
-						<p>{row.content}</p>
-						<div className="loop-actions">
-							{likes.map((emoji) => {
-								const matches = row.reactions.filter((r) => r.emoji === emoji),
-									mine = matches.some((r) => r.user_id === data.member);
-								const selected = pending[row.id + emoji] ?? mine,
-									count = matches.length + Number(selected) - Number(mine);
-								return (
-									<button
-										key={emoji}
-										type="button"
-										aria-label={emoji + ' reaction'}
-										aria-pressed={selected}
-										disabled={data.channel.is_locked}
-										onClick={() => react(row, emoji, !selected)}
-									>
-										{emoji}
-										{count > 0 && ' ' + count}
-									</button>
-								);
-							})}
-							{!thread && (
-								<button type="button" onClick={() => select(row)}>
-									{row.reply_count
-										? row.reply_count +
-											' ' +
-											(row.reply_count === 1 ? 'reply' : 'replies')
-										: 'Reply'}
-								</button>
+				{rows.map((row, index) => {
+					const marker = anchor.current?.id === row.id;
+					const prior = rows[index - 1];
+					const grouped =
+						!!thread &&
+						!marker &&
+						prior?.author_id &&
+						prior.author_id === row.author_id &&
+						new Date(row.created_at) - new Date(prior.created_at) <
+							5 * 60 * 1000;
+					return (
+						<React.Fragment key={row.id}>
+							{marker && (
+								<div className="loop-unread-marker" data-unread-marker={row.id}>
+									New since your last visit
+								</div>
 							)}
-						</div>
-					</article>
-				))}
+							<Message
+								row={row}
+								grouped={grouped}
+								thread={thread}
+								member={data.member}
+								locked={data.channel.is_locked}
+								pending={pending}
+								react={react}
+								select={select}
+							/>
+						</React.Fragment>
+					);
+				})}
 				{data?.key === key && !rows.length && (
 					<p>{thread ? 'Write the first reply.' : 'Start the conversation.'}</p>
 				)}
@@ -341,3 +471,5 @@ document
 	.forEach((root) =>
 		React.createRoot(root).render(<Conversation root={root} />)
 	);
+
+startDirectories();
