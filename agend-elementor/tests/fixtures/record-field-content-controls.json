@@ -110,6 +110,8 @@
                                     "course:total_duration_minutes": "Duration (minutes)",
                                     "course:lessons_count": "Lessons",
                                     "course:price": "Price",
+                                    "course:member_price": "Member price",
+                                    "course:non_member_price": "Non-member price",
                                     "course:is_free": "Is free",
                                     "course:instructor_name": "Instructor",
                                     "course:learning_outcomes": "Learning outcomes",

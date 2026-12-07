@@ -659,6 +659,21 @@ function agend_apps_records_record_event_price_from( array $record ) {
 }
 
 /**
+ * A course's own price, the one everyone who is not a member pays: 0 for a
+ * free course, otherwise its course price.
+ *
+ * @param array $record The course record.
+ * @return int|float|string|null The price, or null when the course has none.
+ */
+function agend_apps_records_record_course_price( array $record ) {
+	if ( ! empty( $record['is_free'] ) ) {
+		return 0;
+	}
+	$value = agend_apps_records_record_path( $record, array( 'base_price', 'price' ) );
+	return is_numeric( $value ) ? $value : null;
+}
+
+/**
  * A plain-text excerpt for a record: the short description when present,
  * otherwise the description with tags stripped.
  *
@@ -873,12 +888,30 @@ function agend_apps_records_field_registry(): array {
 			'label' => __( 'Price', 'agend-apps-core' ),
 			'kind'  => 'price',
 			'get'   => static function ( array $record ) {
-				if ( ! empty( $record['is_free'] ) ) {
-					return 0;
+				// The signed-in member's own price when the read carried
+				// their bearer, otherwise the course price.
+				$viewer = $record['viewer_price'] ?? null;
+				if ( empty( $record['is_free'] ) && is_numeric( $viewer ) && $viewer >= 0 ) {
+					return $viewer;
 				}
-				$value = agend_apps_records_record_path( $record, array( 'base_price', 'price' ) );
+				return agend_apps_records_record_course_price( $record );
+			},
+		),
+		'course:member_price'           => array(
+			'label' => __( 'Member price', 'agend-apps-core' ),
+			'kind'  => 'price',
+			'get'   => static function ( array $record ) {
+				if ( ! empty( $record['is_free'] ) || 'none' === ( $record['member_pricing'] ?? null ) ) {
+					return null;
+				}
+				$value = $record['member_price'] ?? null;
 				return is_numeric( $value ) ? $value : null;
 			},
+		),
+		'course:non_member_price'       => array(
+			'label' => __( 'Non-member price', 'agend-apps-core' ),
+			'kind'  => 'price',
+			'get'   => 'agend_apps_records_record_course_price',
 		),
 		'course:is_free'                => array( 'label' => __( 'Is free', 'agend-apps-core' ), 'kind' => 'bool', 'get' => $flag( 'is_free' ) ),
 		'course:instructor_name'        => array( 'label' => __( 'Instructor', 'agend-apps-core' ), 'kind' => 'text', 'get' => $text( 'instructor_name' ) ),
