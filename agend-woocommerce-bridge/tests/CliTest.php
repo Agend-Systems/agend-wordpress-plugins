@@ -158,4 +158,96 @@ final class CliTest extends TestCase {
 		$this->assertTrue( get_option( $last )['permanent'] );
 		$this->assertCount( 3, array_filter( array_keys( Agend_Test_WP::$options ), static fn( $name ) => str_starts_with( $name, Sync::QUEUE_PREFIX ) ) );
 	}
+	#[Test]
+	#[RunInSeparateProcess]
+	#[PreserveGlobalState( false )]
+	public function reconcile_prints_all_report_counts_and_json_prints_the_whole_report(): void {
+		require_once __DIR__ . '/fixtures.php';
+		require_once __DIR__ . '/fixtures-cli.php';
+		define( 'WP_CLI', true );
+		require_once AGEND_TESTS_ROOT . '/agend-woocommerce-bridge/agend-woocommerce-bridge.php';
+		\agend_woocommerce_bridge_bootstrap();
+		update_option( 'agend_apps_root_url_for_tests', 'https://example.test' );
+		Settings::store( 'connection-example', 'unit-test-signing-value' );
+		Agend_Test_WP::$request_observer = 'agend_wc_bridge_test_respond';
+		$class                           = \WP_CLI::$commands['agend woocommerce-bridge'];
+		$command                         = new $class();
+		$command->reconcile( array(), array() );
+		$this->assertSame(
+			'Before [active: 1, pending: 2, cancelled: 3, expired: 4, lapsed: 0]; after [active: 2, pending: 1, cancelled: 3, expired: 4, lapsed: 0]; status changes: 1; skips [23505: 1, unknown_plan: 2]; absent: 2; superseded: 1; seats added: 3; removed: 1; updated: 2; unresolved: 1.',
+			\WP_CLI::$messages[0]
+		);
+		$command->reconcile( array(), array( 'format' => 'json' ) );
+		$this->assertSame( get_option( \Agend_WooCommerce_Bridge_Reconcile::REPORT ), json_decode( \WP_CLI::$messages[1], true ) );
+		update_option( \Agend_WooCommerce_Bridge_Reconcile::LOCK, time() . ':other', false );
+		$command->reconcile( array(), array() );
+		$this->assertSame( 'Reconcile busy: a run is already in progress.', \WP_CLI::$messages[2] );
+		delete_option( \Agend_WooCommerce_Bridge_Reconcile::LOCK );
+		Agend_Test_WP::$canned_responses[] = array(
+			'status' => 401,
+			'body'   => '{}',
+		);
+		ini_set( 'error_log', '/dev/null' ); // phpcs:ignore WordPress.PHP.IniSet.Risky -- Isolated PHPUnit processes treat stderr as a child-process error.
+		$this->expectExceptionMessage( 'Reconcile failed: http_401' );
+		$command->reconcile( array(), array() );
+	}
+
+	#[Test]
+	#[RunInSeparateProcess]
+	#[PreserveGlobalState( false )]
+	public function deactivation_clears_daily_and_retry_events_while_preserving_reports_and_unrelated_events(): void {
+		require_once __DIR__ . '/fixtures.php';
+		require_once AGEND_TESTS_ROOT . '/agend-woocommerce-bridge/agend-woocommerce-bridge.php';
+		\agend_woocommerce_bridge_bootstrap();
+		\Agend_WooCommerce_Bridge_Reconcile::ensure_cron();
+		wp_schedule_event( time(), 'hourly', Sync::RETRY_HOOK );
+		wp_schedule_single_event( time(), Sync::RETRY_HOOK, array( 'legacy' ) );
+		wp_schedule_event( time(), 'hourly', 'unrelated_hook' );
+		update_option( \Agend_WooCommerce_Bridge_Reconcile::REPORT, array( 'preserve' ), false );
+		do_action( 'deactivate_agend-woocommerce-bridge/agend-woocommerce-bridge.php' ); // phpcs:ignore WordPress.NamingConventions.ValidHookName.UseUnderscores -- WordPress includes the plugin basename in this lifecycle hook.
+		$this->assertCount( 1, Agend_Test_WP::$scheduled_events );
+		$this->assertSame( 'unrelated_hook', Agend_Test_WP::$scheduled_events[0]['hook'] );
+		$this->assertSame( array( 'preserve' ), get_option( \Agend_WooCommerce_Bridge_Reconcile::REPORT ) );
+	}
+	#[Test]
+	#[RunInSeparateProcess]
+	#[PreserveGlobalState( false )]
+	public function reconcile_summary_reports_orphaned_individual_and_seat_post_ids_including_on_failure(): void {
+		require_once __DIR__ . '/fixtures.php';
+		require_once __DIR__ . '/fixtures-cli.php';
+		define( 'WP_CLI', true );
+		require_once AGEND_TESTS_ROOT . '/agend-woocommerce-bridge/agend-woocommerce-bridge.php';
+		\agend_woocommerce_bridge_bootstrap();
+		$GLOBALS['wpdb'] = new \Agend_Test_WC_Bridge_DB(); // phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Extend the shared database double only for snapshot cursor queries.
+		update_option( 'agend_apps_root_url_for_tests', 'https://example.test' );
+		Settings::store( 'connection-example', 'unit-test-signing-value' );
+		$GLOBALS['agend_wc_bridge_memberships'] = array(
+			21  => new \Agend_Test_WC_Bridge_Membership( 21, null, null, 99 ),
+			101 => new \Agend_Test_WC_Bridge_Membership( 101, null, null, 98 ),
+		);
+		$GLOBALS['agend_wc_bridge_teams']       = array( 42 => new \Agend_Test_WC_Bridge_Team() );
+		foreach ( array(
+			21  => 'wc_user_membership',
+			42  => 'wc_memberships_team',
+			101 => 'wc_user_membership',
+		) as $id => $type ) {
+			$GLOBALS['agend_test_posts'][ $id ] = new \WP_Post(
+				array(
+					'ID'          => $id,
+					'post_type'   => $type,
+					'post_status' => 'wcm-active',
+				)
+			);
+		}
+		$GLOBALS['agend_test_post_meta'][101]['_team_id'] = 42;
+		Agend_Test_WP::$request_observer                  = 'agend_wc_bridge_test_respond';
+		$class   = \WP_CLI::$commands['agend woocommerce-bridge'];
+		$command = new $class();
+		$command->reconcile( array(), array() );
+		$this->assertStringEndsWith( 'Skipped posts [user_missing: 21, 101].', \WP_CLI::$messages[0] );
+		$GLOBALS['agend_wc_bridge_teams'] = array();
+		ini_set( 'error_log', '/dev/null' ); // phpcs:ignore WordPress.PHP.IniSet.Risky -- Isolated PHPUnit processes treat stderr as a child-process error.
+		$this->expectExceptionMessage( 'Reconcile failed: team_unavailable: 42 Skipped posts [user_missing: 21].' );
+		$command->reconcile( array(), array() );
+	}
 }

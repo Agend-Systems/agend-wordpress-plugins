@@ -25,6 +25,9 @@ final class WP_CLI {
 	public static function success( $message ): void {
 		self::$messages[] = $message;
 	}
+	public static function line( $message ): void {
+		self::$messages[] = $message;
+	}
 	public static function error( $message ): void {
 		throw new RuntimeException( $message ); // phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- The test records CLI output; it does not render HTML.
 	}
