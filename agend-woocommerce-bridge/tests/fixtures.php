@@ -150,6 +150,7 @@ function agend_wc_bridge_test_report( string $id ): array {
 		'seats'          => array(
 			'added'      => 3,
 			'removed'    => 1,
+			'updated'    => 2,
 			'unresolved' => array(
 				array(
 					'team_external_id' => 'team-42',

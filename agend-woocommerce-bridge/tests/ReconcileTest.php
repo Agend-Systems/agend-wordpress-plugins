@@ -383,6 +383,7 @@ final class ReconcileTest extends TestCase {
 		$this->assertStringContainsString( 'Last run: failed (run_conflict: sequence)', $html );
 		$this->assertStringContainsString( 'Last completed report:', $html );
 		$this->assertStringContainsString( 'status changes: 1', $html );
+		$this->assertStringContainsString( 'seats added: 3; removed: 1; updated: 2; unresolved: 1.', $html );
 		$this->assertStringContainsString( 'unknown_plan: 2', $html );
 		$this->assertStringNotContainsString( Settings::secret(), $html );
 	}
@@ -480,5 +481,32 @@ final class ReconcileTest extends TestCase {
 		$this->assertSame( 120, Reconcile::LEASE_TTL );
 		$this->assertSame( array( 'outcome' => 'busy' ), Reconcile::run() );
 		$this->assertSame( array(), Agend_Test_WP::$requests );
+	}
+	#[Test]
+	public function a_report_without_updated_seats_still_completes_and_renders_zero_in_summary_and_settings(): void {
+		Agend_Test_WP::$request_observer = static function ( $url, $args ): void {
+			unset( $url );
+			$body   = json_decode( $args['body'], true );
+			$report = \agend_wc_bridge_test_report( $body['run']['id'] );
+			unset( $report['seats']['updated'] );
+			Agend_Test_WP::$canned_responses[] = array(
+				'status' => 200,
+				'body'   => wp_json_encode(
+					array(
+						'results' => array(),
+						'report'  => $report,
+					)
+				),
+			);
+		};
+		$result                          = Reconcile::run();
+		$this->assertSame( 'completed', $result['outcome'] );
+		$this->assertArrayNotHasKey( 'updated', $result['report']['seats'] );
+		$this->assertStringContainsString( 'removed: 1; updated: 0; unresolved: 1.', Reconcile::summary( $result['report'] ) );
+		$GLOBALS['agend_test_current_user_can']['manage_options'] = true;
+		ob_start();
+		Settings::render();
+		$html = ob_get_clean();
+		$this->assertStringContainsString( 'removed: 1; updated: 0; unresolved: 1.', $html );
 	}
 }

@@ -174,7 +174,7 @@ final class CliTest extends TestCase {
 		$command                         = new $class();
 		$command->reconcile( array(), array() );
 		$this->assertSame(
-			'Before [active: 1, pending: 2, cancelled: 3, expired: 4, lapsed: 0]; after [active: 2, pending: 1, cancelled: 3, expired: 4, lapsed: 0]; status changes: 1; skips [23505: 1, unknown_plan: 2]; absent: 2; superseded: 1; seats added: 3; removed: 1; unresolved: 1.',
+			'Before [active: 1, pending: 2, cancelled: 3, expired: 4, lapsed: 0]; after [active: 2, pending: 1, cancelled: 3, expired: 4, lapsed: 0]; status changes: 1; skips [23505: 1, unknown_plan: 2]; absent: 2; superseded: 1; seats added: 3; removed: 1; updated: 2; unresolved: 1.',
 			\WP_CLI::$messages[0]
 		);
 		$command->reconcile( array(), array( 'format' => 'json' ) );

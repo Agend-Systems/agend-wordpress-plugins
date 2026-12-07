@@ -230,7 +230,7 @@ final class Agend_WooCommerce_Bridge_Reconcile {
 			$reasons[] = $reason . ': ' . $count;
 		}
 		return sprintf(
-			'Before [%s]; after [%s]; status changes: %d; skips [%s]; absent: %d; superseded: %d; seats added: %d; removed: %d; unresolved: %d.',
+			'Before [%s]; after [%s]; status changes: %d; skips [%s]; absent: %d; superseded: %d; seats added: %d; removed: %d; updated: %d; unresolved: %d.',
 			$counts[0],
 			$counts[1],
 			count( $report['status_changes'] ),
@@ -239,6 +239,7 @@ final class Agend_WooCommerce_Bridge_Reconcile {
 			count( $report['superseded'] ),
 			$report['seats']['added'],
 			$report['seats']['removed'],
+			(int) ( $report['seats']['updated'] ?? 0 ),
 			count( $report['seats']['unresolved'] )
 		);
 	}
