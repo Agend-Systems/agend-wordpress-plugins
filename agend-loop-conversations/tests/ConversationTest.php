@@ -182,7 +182,7 @@ final class ConversationTest extends TestCase {
 		self::assertStringContainsString( '&channel_id=eq.' . self::CHANNEL, $message_url );
 		self::assertStringContainsString( '&channel.account_id=eq.' . self::ACCOUNT, $message_url );
 		self::assertStringContainsString( '&is_deleted=eq.false', $message_url );
-		self::assertStringContainsString( '&author.and=(display_name.match.[^[:space:]],display_name.not.match.[^[:space:]<>@]+@[^[:space:]<>@]+)', $message_url );
+		self::assertStringContainsString( "&author.and=(display_name.match.[^[:space:]\u{FEFF}],display_name.not.match.[^[:space:]<>@]+@[^[:space:]<>@]+)", $message_url );
 
 		$this->queue_rows( array( array( 'author_id' => self::AUTHOR ) ), array() );
 		self::assertSame( $empty, agend_loop_profile_enrichment( $this->committee_session(), self::MESSAGE ) );

@@ -129,7 +129,7 @@ function agend_loop_profile_enrichment( $session, $message ): array {
 		'channel.account_id' => 'eq.' . $account,
 		'channel.is_archived' => 'eq.false',
 		'channel.privacy' => 'eq.private',
-		'author.and' => '(display_name.match.[^[:space:]],display_name.not.match.[^[:space:]<>@]+@[^[:space:]<>@]+)',
+		'author.and' => "(display_name.match.[^[:space:]\u{FEFF}],display_name.not.match.[^[:space:]<>@]+@[^[:space:]<>@]+)",
 		'is_deleted' => 'eq.false',
 		'system_event' => 'is.null',
 		'limit' => 1,
