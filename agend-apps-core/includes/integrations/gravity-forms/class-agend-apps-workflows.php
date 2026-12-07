@@ -97,8 +97,11 @@ class Agend_Apps_Workflows {
 		$id = (int) $form['id'];
 		$feeds = GFAPI::get_feeds( null, $id, self::ADDON, null );
 		if ( is_wp_error( $feeds ) ) {
-			self::form_error();
-			return;
+			if ( 'not_found' !== $feeds->get_error_code() ) {
+				self::form_error();
+				return;
+			}
+			$feeds = array();
 		}
 		$managed = array_values( array_filter( $feeds, array( __CLASS__, 'is_managed' ) ) );
 		$enabled = ! empty( $form[ self::SWITCH_KEY ] );

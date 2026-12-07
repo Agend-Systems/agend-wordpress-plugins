@@ -262,6 +262,30 @@ final class GravityFormsWorkflowsTest extends TestCase {
 	}
 
 	#[Test]
+	public function missing_feed_result_publishes_the_form_and_creates_its_first_managed_feed(): void {
+		GFAPI::$feed_error = new \WP_Error( 'not_found', 'No feeds found.' );
+		Agend_Test_WP::queue_response( 200, array( 'ok' => true ) );
+		do_action( 'gform_after_save_form', $this->form, false, array() );
+		self::assertCount( 1, Agend_Test_WP::$requests );
+		self::assertSame( 'PUT', Agend_Test_WP::$requests[0]['method'] );
+		self::assertStringEndsWith( '/forms/12', Agend_Test_WP::$requests[0]['url'] );
+		self::assertTrue( json_decode( Agend_Test_WP::$requests[0]['body'], true )['form']['active'] );
+		self::assertCount( 1, GFAPI::$feeds );
+		self::assertTrue( Workflows::is_managed( array_values( GFAPI::$feeds )[0] ) );
+		self::assertSame( array(), GFCommon::$errors );
+	}
+
+	#[Test]
+	public function other_feed_lookup_errors_show_an_error_without_publishing_or_provisioning(): void {
+		GFAPI::$feed_error = new \WP_Error( 'missing_table', 'Feed storage is unavailable.' );
+		do_action( 'gform_after_save_form', $this->form, false, array() );
+		self::assertSame( array(), Agend_Test_WP::$requests );
+		self::assertSame( array(), GFAPI::$feeds );
+		self::assertCount( 1, GFCommon::$errors );
+		self::assertStringContainsString( 'could not synchronise this form', GFCommon::$errors[0] );
+	}
+
+	#[Test]
 	public function failed_publish_is_visible_and_does_not_create_a_feed_and_failed_disable_can_be_republished(): void {
 		Agend_Test_WP::queue_response( 500, array( 'message' => 'whsec_test' ) );
 		Workflows::save_form( $this->form );
