@@ -1,5 +1,7 @@
 # Agend Loop Conversations
 
+Requires Agend Apps Core 1.106.0 or later for private gateway requests.
+
 Places a live private committee channel on a WordPress page. The block offers the editor's private channels by name. The reader must independently belong to the selected channel. Posts and replies go through the Agend gateway. The live view uses a short-lived member session and Loop's data permissions.
 
 ## Install

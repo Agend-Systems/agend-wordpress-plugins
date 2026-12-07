@@ -22,8 +22,12 @@ function agend_loop_conversation_render( $attributes ): string {
 	wp_enqueue_style( 'agend-loop-conversation' );
 	wp_enqueue_script( 'agend-loop-conversation' );
 	return sprintf(
-		'<div class="agend-conversation" data-channel="%s" data-rest="%s" data-nonce="%s"><p role="status">%s</p></div>',
-		esc_attr( $id ), esc_url( rest_url( 'agend-loop/v1/' ) ), esc_attr( wp_create_nonce( 'wp_rest' ) ),
+		'<div class="agend-conversation" data-channel="%s" data-session-url="%s" data-post-url="%s" data-nonce-url="%s" data-nonce="%s"><p role="status">%s</p></div>',
+		esc_attr( $id ),
+		esc_url( rest_url( 'agend-loop/v1/channels/' . $id . '/session' ) ),
+		esc_url( rest_url( 'agend-loop/v1/channels/' . $id . '/post' ) ),
+		esc_url( admin_url( 'admin-ajax.php?action=rest-nonce' ) ),
+		esc_attr( wp_create_nonce( 'wp_rest' ) ),
 		esc_html__( 'Opening conversation…', 'agend-loop-conversations' )
 	);
 }

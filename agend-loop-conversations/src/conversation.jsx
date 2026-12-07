@@ -57,6 +57,20 @@ function Conversation({ root }) {
 			try {
 				const result = await client.snapshot(parent);
 				if (active && ready && parent === threadRef.current) {
+					if (parent && !result.parent) {
+						threadRef.current = null;
+						setThread(null);
+						setData(null);
+						setNewItems(false);
+						setDrafts((old) => {
+							const next = { ...old };
+							delete next[parent];
+							return next;
+						});
+						again = true;
+						return;
+					}
+					if (parent) setThread(result.parent);
 					setData({ ...result, key: parent || 'channel' });
 					setNotice('');
 				}

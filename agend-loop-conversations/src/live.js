@@ -15,7 +15,10 @@ function unwrap(result) {
 
 export function connect(root, notify, status, onDenied) {
 	const id = root.dataset.channel;
-	const endpoint = new URL('channels/' + id + '/', root.dataset.rest);
+	const endpoints = {
+		session: root.dataset.sessionUrl,
+		post: root.dataset.postUrl,
+	};
 	let session,
 		expires = 0,
 		inflight,
@@ -24,8 +27,8 @@ export function connect(root, notify, status, onDenied) {
 		closed = false;
 	let visibleMessages = new Set(),
 		visibleReactions = new Set();
-	async function request(path, body) {
-		const res = await fetch(new URL(path, endpoint), {
+	async function request(path, body, retryNonce = true) {
+		const res = await fetch(endpoints[path], {
 			method: 'POST',
 			credentials: 'same-origin',
 			cache: 'no-store',
@@ -35,6 +38,33 @@ export function connect(root, notify, status, onDenied) {
 			},
 			body: JSON.stringify(body || {}),
 		});
+		if (
+			res.status === 403 &&
+			(
+				await res
+					.clone()
+					.json()
+					.catch(() => ({}))
+			).code === 'rest_cookie_invalid_nonce'
+		) {
+			if (!retryNonce)
+				throw new Error(
+					'Your session could not be refreshed. Please try again.'
+				);
+			const renewed = await fetch(root.dataset.nonceUrl, {
+				credentials: 'same-origin',
+				cache: 'no-store',
+			});
+			const nonce = (await renewed.text()).trim();
+			if (renewed.ok && /^[a-z0-9]{10}$/i.test(nonce)) {
+				root.dataset.nonce = nonce;
+				return request(path, body, false);
+			}
+			if (nonce !== '0' && nonce !== '-1')
+				throw new Error(
+					'Your session could not be refreshed. Please try again.'
+				);
+		}
 		if ([401, 403].includes(res.status)) {
 			onDenied();
 			throw denied();
@@ -126,6 +156,20 @@ export function connect(root, notify, status, onDenied) {
 				.maybeSingle()
 		);
 		if (!channel || channel.is_archived) throw denied();
+		const rootMessage = parent
+			? unwrap(
+					await db
+						.from('messages')
+						.select('id,content,thread_status')
+						.eq('channel_id', id)
+						.eq('id', parent)
+						.is('parent_id', null)
+						.eq('is_deleted', false)
+						.maybeSingle()
+				)
+			: null;
+		if (parent && !rootMessage)
+			return { channel, parent: null, rows: [], member: session.member };
 		let query = db
 			.from('messages')
 			.select(columns)
@@ -144,7 +188,12 @@ export function connect(root, notify, status, onDenied) {
 		visibleReactions = new Set(
 			rows.flatMap((row) => row.reactions.map((reaction) => reaction.id))
 		);
-		return { channel, rows: rows.reverse(), member: session.member };
+		return {
+			channel,
+			parent: rootMessage,
+			rows: rows.reverse(),
+			member: session.member,
+		};
 	}
 	async function react(row, emoji, enabled) {
 		const table = db.from('message_reactions');
