@@ -4,6 +4,39 @@ The shared WordPress layer every other Agend plugin builds on: the gateway HTTP
 client, member sessions and bearer resolution, response caching, and the
 per-endpoint REST wrappers.
 
+## Changelog
+
+### 1.107.0
+
+- Added Gravity Forms contact tag feeds with optional conditions. Active feeds
+  require sign-in through Gravity Forms' `requireLogin` setting. Tags are added
+  synchronously to the signed-in user's linked Agend contact using the site key
+  and the `crm.contacts.browse` and `crm.contacts.update` scopes. Existing tags
+  are retained. No new email is sent by this integration.
+- Event detail templates render after Gravity Forms processes submissions, so
+  validation and confirmation stay in place in any Elementor widget. The step
+  containing the response opens automatically. Other record pages keep their
+  existing rendering order.
+- Gravity Forms confirmations refresh the event tickets panel and any open
+  registration view through the existing tickets endpoint, without a reload.
+
+### Gravity Forms setup
+
+In the form's settings, open **Agend Contact Tags** and add a feed. Enter one
+contact tag exactly as configured on the ticket audience. Add an optional feed
+condition to check the member's answers. Multiple feeds are supported. The tag
+is literal saved text; merge tags and submitted contact identifiers are never
+used. Forms with an active feed require a signed-in WordPress user. The existing
+Gravity Forms sign-in message is kept, or a default message is supplied.
+
+The account must already be linked to an Agend contact through the plugin's
+member sign-in or WordPress identity linking. An unlinked user's entry is saved
+with the note `no Agend contact is linked`. Failed gateway reads or writes keep
+the entry, add a note with a safe failure reason and show a confirmation asking
+the member to contact the association. Feeds run during submission and are never
+queued. The integration adds no notification or workflow delivery. Existing
+Gravity Forms notification settings continue to apply.
+
 Other Agend plugins (Agend Elementor, Agend Content Access, Agend Apps Shop)
 depend on this plugin being active. They must depend only on the interfaces
 listed below.

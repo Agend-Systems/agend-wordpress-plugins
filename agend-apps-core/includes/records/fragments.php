@@ -405,7 +405,7 @@ function agend_apps_records_fragment_event_tickets( array $item, array $tickets 
 										continue;
 									}
 									?>
-									<div class="agend-ev-detail__ticket">
+									<div class="agend-ev-detail__ticket" data-agend-ticket-id="<?php echo esc_attr( (string) ( $ticket['id'] ?? '' ) ); ?>">
 										<span class="agend-ev-detail__ticket-name"><?php echo esc_html( $ticket_name ); ?></span>
 										<div class="agend-ev-detail__ticket-prices"><?php echo $rows; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Rows escaped in agend_apps_records_ssr_ev_price_row(). ?></div>
 										<?php echo agend_apps_records_events_ticket_audience_note( $entry ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Escaped inside. ?>

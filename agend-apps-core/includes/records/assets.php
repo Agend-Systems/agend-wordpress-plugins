@@ -275,6 +275,9 @@ function agend_apps_records_register_assets(): void {
 	// shop is active, otherwise the handle is unregistered and WordPress would
 	// silently drop the events script.
 	$events_deps = array( 'agend-apps-records-dompurify' );
+	if ( class_exists( 'GFForms' ) ) {
+		$events_deps[] = 'jquery';
+	}
 	if ( agend_apps_records_shop_cart_enabled() ) {
 		$events_deps[] = 'agend-apps-shop-cart-session';
 	}

@@ -946,6 +946,37 @@ function agend_apps_crm_update_contact( string $contact_id, array $contact ) {
 }
 
 /**
+ * Reads a contact using the site key alone, without resolving a member token.
+ *
+ * Scope: `crm.contacts.browse`. Identity reads are never cached.
+ *
+ * @param string $contact_id Server-resolved contact ID.
+ * @return array|WP_Error
+ */
+function agend_apps_crm_get_contact_with_site_key( string $contact_id ) {
+	return agend_apps_api()->request(
+		'GET',
+		'/crm/contacts/' . rawurlencode( $contact_id ),
+		array( 'unattended' => true, 'private_payload' => true )
+	);
+}
+
+/**
+ * Updates contact tags using the site key alone (crm.contacts.update).
+ *
+ * @param string $contact_id Server-resolved contact ID.
+ * @param array  $tags Complete merged tag list.
+ * @return array|WP_Error
+ */
+function agend_apps_crm_update_contact_tags_with_site_key( string $contact_id, array $tags ) {
+	return agend_apps_api()->request(
+		'PATCH',
+		'/crm/contacts/' . rawurlencode( $contact_id ),
+		array( 'unattended' => true, 'private_payload' => true, 'body' => array( 'tags' => $tags ) )
+	);
+}
+
+/**
  * Deletes a contact.
  *
  * Scope: `crm.contacts.delete`.

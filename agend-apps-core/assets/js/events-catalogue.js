@@ -2370,6 +2370,17 @@
         }
       }
 
+      function recheckEligibility() {
+        if (!document.contains(wrap) || !Object.keys(awaiting).length) return Promise.resolve();
+        return apiGet('/events/' + encodeURIComponent(event.slug) + '/tickets', {}).then(function (body) {
+          if (!document.contains(wrap)) return;
+          unwrapList(body).items.forEach(function (fresh) {
+            if (awaiting[(fresh.ticket || fresh).id] && ticketAccess(fresh) === 'eligible') unlockTicket(fresh);
+          });
+        }).catch(function () { /* a failed read is retried at the next interval */ });
+      }
+      document.addEventListener('agend:eligibility-confirmed', recheckEligibility);
+
       // Reads the tickets again while a ticket is locked for a member who is
       // not eligible yet. Stops once none is, at the limit, or when this view
       // has left the page.
@@ -2383,18 +2394,7 @@
             return;
           }
           rechecks += 1;
-          apiGet('/events/' + encodeURIComponent(event.slug) + '/tickets', {}).then(function (body) {
-            if (!document.contains(wrap)) {
-              return;
-            }
-            unwrapList(body).items.forEach(function (fresh) {
-              if (awaiting[(fresh.ticket || fresh).id] && ticketAccess(fresh) === 'eligible') {
-                unlockTicket(fresh);
-              }
-            });
-          }).catch(function () {
-            /* a failed read is retried at the next interval */
-          }).then(scheduleRecheck);
+          recheckEligibility().then(scheduleRecheck);
         }, ELIGIBILITY_RECHECK_MS);
       }
       scheduleRecheck();
@@ -2733,6 +2733,67 @@
     });
   }
 
+  // Reveal every enclosing step, including nested Elementor accordions.
+  function revealFormStep(node) {
+    for (var parent = node && node.parentElement; parent; parent = parent.parentElement) {
+      if (parent.tagName === 'DETAILS') {
+        parent.open = true;
+        var summary = parent.querySelector('summary');
+        if (summary) summary.setAttribute('aria-expanded', 'true');
+      }
+      if (parent.classList.contains('elementor-tab-content')) {
+        var title = document.querySelector('[aria-controls="' + parent.id + '"]');
+        if (title && title.getAttribute('aria-expanded') !== 'true') title.click();
+      }
+    }
+  }
+
+  function wireGravityForms() {
+    var seen = new WeakSet();
+    function revealResults() {
+      document.querySelectorAll('.agend-events-catalogue .gform_validation_errors, .agend-events-catalogue .gform_validation_error, .agend-events-catalogue .gform_confirmation_wrapper, .agend-events-catalogue [id^="gform_confirmation_message_"]').forEach(function (node) {
+        revealFormStep(node);
+        var confirmation = node.closest('.gform_confirmation_wrapper') || node;
+        if ((node.classList.contains('gform_confirmation_wrapper') || node.id.indexOf('gform_confirmation_message_') === 0) && !seen.has(confirmation)) {
+          seen.add(confirmation);
+          document.dispatchEvent(new CustomEvent('agend:eligibility-confirmed'));
+        }
+      });
+    }
+    document.addEventListener('submit', function (event) {
+      if (event.target.matches('.agend-events-catalogue form[id^="gform_"]')) revealFormStep(event.target);
+    }, true);
+    // Legacy iframe AJAX emits the jQuery event. New AJAX and validation
+    // replace form markup; observing that replacement also covers both modes.
+    if (window.jQuery) {
+      window.jQuery(document).on('gform_confirmation_loaded gform_post_render', revealResults);
+    }
+    document.addEventListener('gform/post_render', revealResults);
+    document.addEventListener('gform/ajax/post_ajax_submission', revealResults);
+    document.querySelectorAll('.agend-events-catalogue').forEach(function (root) {
+      new MutationObserver(revealResults).observe(root, { childList: true, subtree: true });
+    });
+    revealResults();
+  }
+
+  function refreshDetailTicketAudience(root, slug) {
+    return apiGet('/events/' + encodeURIComponent(slug) + '/tickets', {}).then(function (body) {
+      unwrapList(body).items.forEach(function (entry) {
+        var ticket = entry.ticket || entry;
+        root.querySelectorAll('[data-agend-ticket-id]').forEach(function (row) {
+          if (row.getAttribute('data-agend-ticket-id') !== String(ticket.id)) return;
+          row.querySelectorAll('.agend-ev-audience, .agend-ev-reg__ticket-desc').forEach(function (node) { node.remove(); });
+          var access = ticketAccess(entry);
+          if (ticketAudience(entry)) {
+            row.appendChild(audienceNote(entry, access));
+            var description = ticketDescription(entry);
+            if (description) row.appendChild(description);
+          }
+        });
+      });
+    }).catch(function () { /* keep the current panel if the read fails */ });
+  }
+
   function hydrateSsrDetail(root, cfg, bindsUrl) {
     var detailEl = root.querySelector('.agend-ev-detail');
     if (!detailEl) {
@@ -2743,6 +2804,9 @@
     if (!slug) {
       return;
     }
+    document.addEventListener('agend:eligibility-confirmed', function () {
+      if (document.contains(root)) refreshDetailTicketAudience(root, slug);
+    });
     var memberSignIn = detailEl.querySelector('[data-agend-event-member-signin]');
     if (memberSignIn && checkoutSignInDestination(cfg)) {
       signInAndResume(memberSignIn, slug, {});
@@ -3198,6 +3262,7 @@
     Array.prototype.forEach.call(nodes, function (root, index) {
       initWidget(root, index === 0);
     });
+    wireGravityForms();
   }
 
   if (document.readyState === 'loading') {

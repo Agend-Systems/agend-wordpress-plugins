@@ -88,6 +88,8 @@ jobs:
       - run: node --test agend-apps-core/tests/js/events-member-only.test.mjs
       # The Events registration view for a ticket restricted to a group.
       - run: node --test agend-apps-core/tests/js/events-ticket-audience.test.mjs
+      # A Gravity Form in the event detail template: steps open and tickets refresh.
+      - run: node --test agend-apps-core/tests/js/gravity-forms-event-detail.test.mjs
       # The Agend Access panels' logic (the block panel's and the page panel's)
       # and the once-per-session loader, all free of WordPress imports so they
       # run here.
