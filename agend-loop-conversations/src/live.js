@@ -1,8 +1,9 @@
 import { PostgrestClient } from '@supabase/postgrest-js';
 import { RealtimeClient } from '@supabase/realtime-js';
+import { hideEmailDisplayNames, readProfilePhoto } from './profile-data.mjs';
 
-const columns =
-	'id,author_id,content,created_at,parent_id,reply_count,thread_status,author:users!messages_author_id_fkey(display_name),reactions:message_reactions(id,emoji,user_id)';
+const authorColumns = 'author:users!messages_author_id_fkey(display_name)';
+const columns = `id,author_id,content,created_at,parent_id,reply_count,thread_status,${authorColumns},reactions:message_reactions(id,emoji,user_id)`;
 const denied = () =>
 	Object.assign(
 		new Error('This conversation is available to committee members.'),
@@ -173,9 +174,9 @@ export function connect(root, notify, status, onDenied) {
 		const { channel } = summary;
 		const rootMessage = parent
 			? unwrap(
-					await db
+					await hideEmailDisplayNames(db
 						.from('messages')
-						.select('id,content,thread_status')
+						.select(`id,author_id,content,thread_status,${authorColumns}`))
 						.eq('channel_id', id)
 						.eq('id', parent)
 						.is('parent_id', null)
@@ -185,9 +186,7 @@ export function connect(root, notify, status, onDenied) {
 			: null;
 		if (parent && !rootMessage)
 			return { channel, parent: null, rows: [], member: session.member };
-		let query = db
-			.from('messages')
-			.select(columns)
+		let query = hideEmailDisplayNames(db.from('messages').select(columns))
 			.eq('channel_id', id)
 			.eq('is_deleted', false);
 		query = parent
@@ -206,9 +205,7 @@ export function connect(root, notify, status, onDenied) {
 			anchor.created_at <= rows[0].created_at &&
 			!rows.some((row) => row.id === anchor.id)
 		) {
-			let windowQuery = db
-				.from('messages')
-				.select(columns)
+			let windowQuery = hideEmailDisplayNames(db.from('messages').select(columns))
 				.eq('channel_id', id)
 				.eq('is_deleted', false)
 				.gte('created_at', anchor.created_at);
@@ -230,6 +227,20 @@ export function connect(root, notify, status, onDenied) {
 			member: session.member,
 		};
 	}
+	async function profileRole(authorId, signal) {
+		try {
+			const { data, error } = await db
+				.from('channel_memberships')
+				.select('role')
+				.eq('channel_id', id)
+				.eq('user_id', authorId)
+				.abortSignal(signal)
+				.maybeSingle();
+			return error ? null : data?.role;
+		} catch {
+			return null;
+		}
+	}
 	async function react(row, emoji, enabled) {
 		const table = db.from('message_reactions');
 		const own = { message_id: row.id, emoji, user_id: session.member };
@@ -243,6 +254,12 @@ export function connect(root, notify, status, onDenied) {
 		open,
 		snapshot,
 		overview,
+		profile(authorId, messageId, signal) {
+			return {
+				role: profileRole(authorId, signal),
+				photo: readProfilePhoto(db, session?.url, id, authorId, messageId, signal),
+			};
+		},
 		async read(item) {
 			unwrap(
 				await db

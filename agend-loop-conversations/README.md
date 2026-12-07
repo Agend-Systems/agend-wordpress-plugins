@@ -20,6 +20,10 @@ The count includes other members' posts and replies since the member's shared Lo
 
 In a thread, **Copy thread link** gives the member a WordPress URL. The site returns a signed-out visitor to that thread after login and checks access again.
 
+## Member profiles
+
+Select an author’s name or initials to see their mini profile. The card shows their display name, their Loop account photo when available, and their role in the current committee when visible to the reader. Escape or **Close profile** returns focus to the author. Opening the card keeps the current discussion and its draft in place.
+
 ## Pilot coverage
 
 The screen shows up to 50 posts or replies at once, starting at the unread item when it predates the latest 50. Members can reply and toggle three emoji reactions. Returning to a tab or reconnecting reconciles with the saved conversation. A denied member session clears the conversation. Text drafts remain in this browser tab while it is open.
@@ -27,3 +31,5 @@ The screen shows up to 50 posts or replies at once, starting at the unread item 
 Run `npm ci` and `npm run build` inside the plugin directory after changing the front-end source. The built JavaScript ships with the plugin.
 
 The browser regression test posts one reply from a second member. Run it against a test site with Chrome installed. First open the channel in Loop as the WordPress reader to clear existing activity. In the plugin directory, run `npm run test:browser` with `DIRECTORY_URL`, `LOOP_URL`, `THREAD_TEXT`, `WP_SESSION` and `LOOP_SESSION`. The session settings are paths to local Playwright storage-state files for different test members. Set `COMMITTEE_NAME` when testing a committee other than Education Committee.
+
+Run `node --test tests/member-profile-data.test.mjs` to check the profile field filters. Run `node tests/member-profile.cjs` with `COMMITTEE_URL`, `WP_SESSION`, `PROFILE_AUTHOR` and `PROFILE_REPLY_AUTHOR` to exercise the card in Chrome. Choose a post with a reply from the second named author. Supply `PROFILE_ROLE` to check the first author's committee role and `DENIED_WP_SESSION` to include a signed-in non-member.
