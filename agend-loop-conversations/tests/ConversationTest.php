@@ -93,16 +93,58 @@ final class ConversationTest extends TestCase {
 		$default['show_badges'] = false;
 		$unsafe = $default;
 		$unsafe['listing']['slug'] = '../another-listing';
+		$origin = 'https://directory.example.test';
+		$page = array( 'status' => 200, 'body' => '', 'headers' => array( 'content-type' => 'text/html' ) );
+		Agend_Test_WP::$canned_responses = array( $page, $page );
 
 		self::assertSame(
 			array( 'path' => '/organisation/community-practice/listing/sample-member', 'show_badges' => true ),
-			agend_loop_profile_listing( array( $unsafe, $named ) )
+			agend_loop_profile_listing( array( $unsafe, $named ), $origin )
 		);
 		self::assertSame(
 			array( 'path' => '/organisation/directory/listing/sample-member', 'show_badges' => false ),
-			agend_loop_profile_listing( array( $named, $default ) )
+			agend_loop_profile_listing( array( $named, $default ), $origin )
 		);
-		self::assertNull( agend_loop_profile_listing( array( $unsafe ) ) );
+		self::assertNull( agend_loop_profile_listing( array( $unsafe ), $origin ) );
+		self::assertCount( 2, Agend_Test_WP::$requests );
+	}
+
+	#[Test]
+	public function an_unavailable_default_and_named_listing_fall_back_to_the_first_working_listing(): void {
+		$named = array(
+			'account' => array( 'slug' => 'organisation' ),
+			'listing' => array( 'slug' => 'sample-member', 'directory' => array( 'path' => 'community-practice', 'is_default' => false ) ),
+			'show_badges' => true,
+		);
+		$default = $named;
+		$default['listing']['directory'] = array( 'path' => 'directory', 'is_default' => true );
+		$available = $named;
+		$available['listing']['directory']['path'] = 'practitioners';
+		$available['show_badges'] = false;
+		$origin = 'https://directory.example.test';
+		$unavailable = array( 'status' => 404, 'body' => '', 'headers' => array( 'content-type' => 'text/html' ) );
+		$page = array( 'status' => 200, 'body' => '', 'headers' => array( 'content-type' => 'text/html' ) );
+		Agend_Test_WP::$canned_responses = array( $unavailable, $unavailable, $page );
+		Agend_Test_WP::$request_observer = static function () {
+			usleep( 10000 );
+		};
+
+		self::assertSame(
+			array( 'path' => '/organisation/practitioners/listing/sample-member', 'show_badges' => false ),
+			agend_loop_profile_listing( array( $named, $default, $named, $default, $available ), $origin )
+		);
+		$requests = Agend_Test_WP::$requests;
+		self::assertSame(
+			array(
+				$origin . '/organisation/directory/listing/sample-member',
+				$origin . '/organisation/community-practice/listing/sample-member',
+				$origin . '/organisation/practitioners/listing/sample-member',
+			),
+			array_column( $requests, 'url' )
+		);
+		self::assertLessThanOrEqual( 3, $requests[0]['timeout'] );
+		self::assertLessThan( $requests[0]['timeout'], $requests[1]['timeout'] );
+		self::assertLessThan( $requests[1]['timeout'], $requests[2]['timeout'] );
 	}
 
 	#[Test]
@@ -140,7 +182,7 @@ final class ConversationTest extends TestCase {
 		self::assertStringContainsString( '&channel_id=eq.' . self::CHANNEL, $message_url );
 		self::assertStringContainsString( '&channel.account_id=eq.' . self::ACCOUNT, $message_url );
 		self::assertStringContainsString( '&is_deleted=eq.false', $message_url );
-		self::assertStringContainsString( '&author.display_name=not.match.', $message_url );
+		self::assertStringContainsString( '&author.and=(display_name.match.[^[:space:]],display_name.not.match.[^[:space:]<>@]+@[^[:space:]<>@]+)', $message_url );
 
 		$this->queue_rows( array( array( 'author_id' => self::AUTHOR ) ), array() );
 		self::assertSame( $empty, agend_loop_profile_enrichment( $this->committee_session(), self::MESSAGE ) );
@@ -209,9 +251,9 @@ final class ConversationTest extends TestCase {
 			self::assertSame( 0, $args['redirection'] );
 			self::assertSame( 3, $args['timeout'] );
 		};
-		self::assertFalse( agend_loop_profile_directory_reachable( $origin, $path ) );
-		self::assertFalse( agend_loop_profile_directory_reachable( $origin, $path ) );
-		self::assertFalse( agend_loop_profile_directory_reachable( $origin, $path ) );
+		self::assertFalse( agend_loop_profile_directory_reachable( $origin, $path, 3 ) );
+		self::assertFalse( agend_loop_profile_directory_reachable( $origin, $path, 3 ) );
+		self::assertFalse( agend_loop_profile_directory_reachable( $origin, $path, 3 ) );
 		self::assertCount( 3, Agend_Test_WP::$requests );
 	}
 }

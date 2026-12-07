@@ -52,26 +52,28 @@ function agend_loop_profile_directory_origin(): string {
 	return $origins[ $gateway_host ] ?? '';
 }
 
-function agend_loop_profile_directory_reachable( $public_origin, $path ): bool {
-	$origin = defined( 'AGEND_LOOP_DIRECTORY_INTERNAL_URL' )
-		? agend_loop_profile_origin( AGEND_LOOP_DIRECTORY_INTERNAL_URL, array( 'host.docker.internal', 'localhost', '127.0.0.1' ) )
-		: $public_origin;
-	if ( ! $public_origin || ! $origin ) {
-		return false;
-	}
+function agend_loop_profile_directory_reachable( $origin, $path, $timeout ): bool {
 	// Directory owns its page switches. Confirm the actual page is public without forwarding any credentials.
 	$response = wp_remote_request( $origin . $path, array(
 		'method' => 'HEAD',
 		'headers' => array( 'Accept' => 'text/html', 'Cache-Control' => 'no-cache' ),
-		'timeout' => 3,
+		'timeout' => $timeout,
 		'redirection' => 0,
 	) );
 	return ! is_wp_error( $response ) && 200 === wp_remote_retrieve_response_code( $response )
 		&& 1 === preg_match( '/\Atext\/html(?:\s*;|\z)/i', wp_remote_retrieve_header( $response, 'Content-Type' ) );
 }
 
-function agend_loop_profile_listing( $rows ): ?array {
-	$selected = null;
+function agend_loop_profile_listing( $rows, $public_origin ): ?array {
+	$origin = defined( 'AGEND_LOOP_DIRECTORY_INTERNAL_URL' )
+		? agend_loop_profile_origin( AGEND_LOOP_DIRECTORY_INTERNAL_URL, array( 'host.docker.internal', 'localhost', '127.0.0.1' ) )
+		: $public_origin;
+	if ( ! $public_origin || ! $origin ) {
+		return null;
+	}
+
+	$default_listings = array();
+	$named_listings = array();
 	foreach ( $rows as $row ) {
 		$account = $row['account']['slug'] ?? '';
 		$slug = $row['listing']['slug'] ?? '';
@@ -82,16 +84,26 @@ function agend_loop_profile_listing( $rows ): ?array {
 			|| ! is_string( $path ) || ! preg_match( '/\A[a-z][a-z0-9-]{1,39}\z/', $path ) || wp_is_uuid( $path ) ) {
 			continue;
 		}
-		$listing = array(
-			'path' => '/' . $account . '/' . $path . '/listing/' . $slug,
-			'show_badges' => true === ( $row['show_badges'] ?? false ),
-		);
+		$listing_path = '/' . $account . '/' . $path . '/listing/' . $slug;
+		$show_badges = true === ( $row['show_badges'] ?? false );
 		if ( true === ( $directory['is_default'] ?? false ) ) {
-			return $listing;
+			$default_listings[ $listing_path ] ??= $show_badges;
+		} else {
+			$named_listings[ $listing_path ] ??= $show_badges;
 		}
-		$selected ??= $listing;
 	}
-	return $selected;
+
+	$deadline = hrtime( true ) / 1e9 + 3;
+	foreach ( $default_listings + $named_listings as $path => $show_badges ) {
+		$remaining = $deadline - hrtime( true ) / 1e9;
+		if ( $remaining <= 0 ) {
+			break;
+		}
+		if ( agend_loop_profile_directory_reachable( $origin, $path, $remaining ) ) {
+			return array( 'path' => $path, 'show_badges' => $show_badges );
+		}
+	}
+	return null;
 }
 
 function agend_loop_conversation_profile( $request ) {
@@ -116,7 +128,7 @@ function agend_loop_profile_enrichment( $session, $message ): array {
 		'channel.account_id' => 'eq.' . $account,
 		'channel.is_archived' => 'eq.false',
 		'channel.privacy' => 'eq.private',
-		'author.display_name' => 'not.match.[^[:space:]<>@]+@[^[:space:]<>@]+',
+		'author.and' => '(display_name.match.[^[:space:]],display_name.not.match.[^[:space:]<>@]+@[^[:space:]<>@]+)',
 		'is_deleted' => 'eq.false',
 		'system_event' => 'is.null',
 		'limit' => 1,
@@ -136,6 +148,7 @@ function agend_loop_profile_enrichment( $session, $message ): array {
 	}
 
 	// The scoped public view already checks approval, publication, expiry and deletion.
+	$directory_origin = agend_loop_profile_directory_origin();
 	$listing = agend_loop_profile_listing( agend_loop_profile_rows( $session, 'member_listings', array(
 		'select' => 'show_badges,account:accounts!inner(slug),listing:directory_scoped_public_listings!inner(slug,directory:directory_routes!inner(path,is_default))',
 		'account_id' => 'eq.' . $account,
@@ -145,9 +158,8 @@ function agend_loop_profile_enrichment( $session, $message ): array {
 		'listing.directory.account_id' => 'eq.' . $account,
 		'listing.directory.visibility' => 'eq.public',
 		'order' => 'listing_id.asc',
-	) ) );
-	$directory_origin = agend_loop_profile_directory_origin();
-	if ( ! $listing || ! agend_loop_profile_directory_reachable( $directory_origin, $listing['path'] ) ) {
+	) ), $directory_origin );
+	if ( ! $listing ) {
 		return $result;
 	}
 	$result['directoryUrl'] = $directory_origin . $listing['path'];
