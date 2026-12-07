@@ -1,7 +1,7 @@
 {
   "name": "agend-loop-conversations",
   "private": true,
-  "version": "0.5.0",
+  "version": "0.5.1",
   "scripts": {
     "build": "esbuild src/conversation.jsx --bundle --minify --target=es2020 --outfile=conversation.js",
     "test:dm": "node tests/direct-messages.cjs",

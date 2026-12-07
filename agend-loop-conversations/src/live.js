@@ -32,8 +32,7 @@ export function connect(root, notify, status, onDenied) {
 		socket,
 		db,
 		closed = false;
-	let visibleMessages = new Set(),
-		visibleReactions = new Set();
+	let visibleMessages = new Set();
 	async function request(path, body, signal) {
 		try {
 			return await postWordPress(root, endpoints[path], body, signal);
@@ -76,27 +75,38 @@ export function connect(root, notify, status, onDenied) {
 		for (const table of directory
 			? ['messages', 'channels', 'channel_memberships']
 			: ['messages', 'channels', 'message_reactions', 'channel_memberships']) {
-			const change = { schema: 'public', table, event: '*' };
+			const change = { schema: 'public', table };
 			if (table === 'messages') change.filter = 'channel_id=eq.' + id;
 			if (table === 'channels') change.filter = 'id=eq.' + id;
 			if (table === 'channel_memberships')
 				change.filter = 'user_id=eq.' + session.member;
-			live.on('postgres_changes', change, (event) => {
-				if (
-					table === 'message_reactions' &&
-					!visibleMessages.has(event.new?.message_id) &&
-					!visibleMessages.has(event.old?.message_id) &&
-					!visibleReactions.has(event.old?.id)
-				)
-					return;
-				notify();
-			});
+			for (const event of ['INSERT', 'UPDATE']) {
+				live.on('postgres_changes', { ...change, event }, ({ new: row }) => {
+					if (table === 'message_reactions' && !visibleMessages.has(row?.message_id)) return;
+					notify();
+				});
+			}
 		}
 		live.subscribe((state) => {
 			if (closed) return;
 			status(state === 'SUBSCRIBED' ? 'Live' : 'Reconnecting…');
 			if (state === 'SUBSCRIBED') notify();
 		});
+		const invalidations = {
+			schema: 'public',
+			table: 'loop_committee_invalidations',
+			filter: 'channel_id=eq.' + id,
+		};
+		const reconcile = () => {
+			if (!closed) notify();
+		};
+		socket
+			.channel('wp-conversation-invalidations:' + id)
+			.on('postgres_changes', { ...invalidations, event: 'INSERT' }, reconcile)
+			.on('postgres_changes', { ...invalidations, event: 'UPDATE' }, reconcile)
+			.subscribe((state) => {
+				if (state === 'SUBSCRIBED') reconcile();
+			});
 		socket
 			.channel('user:' + session.member, { config: { private: true } })
 			.on('broadcast', { event: 'membership:revoked' }, ({ payload }) => {
@@ -186,9 +196,6 @@ export function connect(root, notify, status, onDenied) {
 			);
 		}
 		visibleMessages = new Set(rows.map((row) => row.id));
-		visibleReactions = new Set(
-			rows.flatMap((row) => row.reactions.map((reaction) => reaction.id))
-		);
 		return {
 			channel,
 			parent: rootMessage,

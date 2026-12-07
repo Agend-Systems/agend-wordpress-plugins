@@ -33,6 +33,10 @@ let unread = false;
 let allowed = true;
 let pagedInbox = [];
 let denyNextInboxPage = false;
+let committeeRows = [
+	{ id: source, author_id: recipient, author: { display_name: 'Alex River' }, reactions: [{ id: firstId, emoji: '👍', user_id: recipient }], content: 'Hello committee', created_at: sent.created_at },
+	{ id: otherSource, author_id: channel, author: { display_name: 'Taylor Rowe' }, reactions: [], content: 'Other committee post', created_at: reply.created_at },
+];
 let origin;
 
 function send(response, value, code = 200) {
@@ -52,10 +56,7 @@ const server = createServer(async (request, response) => {
 	if (path === '/rest/v1/messages') {
 		const select = url.searchParams.get('select');
 		if (!select.includes('reactions:')) return send(response, []);
-		return send(response, [
-			{ id: source, author_id: recipient, author: { display_name: 'Alex River' }, reactions: [], content: 'Hello committee', created_at: sent.created_at },
-			{ id: otherSource, author_id: channel, author: { display_name: 'Taylor Rowe' }, reactions: [], content: 'Other committee post', created_at: reply.created_at },
-		]);
+		return send(response, committeeRows);
 	}
 	if (path.startsWith('/committee/') || path.startsWith('/dms/')) {
 		let raw = '';
@@ -109,10 +110,33 @@ const server = createServer(async (request, response) => {
 	try {
 		const page = await browser.newPage({ viewport: { width: 390, height: 650 } });
 		page.on('pageerror', (error) => console.error(error));
+		const joins = new Map();
+		await page.routeWebSocket('**/realtime/v1/websocket?**', (socket) => {
+			socket.onMessage((message) => {
+				const [joinRef, ref, topic, event, payload] = JSON.parse(message);
+				if (event !== 'phx_join' && event !== 'heartbeat' && event !== 'phx_leave') return;
+				const filters = (payload.config?.postgres_changes ?? []).map((filter, index) => ({ ...filter, id: index + 1 }));
+				if (event === 'phx_join') joins.set(topic, { socket, joinRef, filters });
+				socket.send(JSON.stringify([joinRef, ref, topic, 'phx_reply', { status: 'ok', response: { postgres_changes: filters } }]));
+			});
+		});
 		await page.goto(origin);
 		const committee = page.getByRole('region', { name: 'Committee conversation' });
 		const discussion = committee.getByRole('textbox', { name: 'Write a message' });
 		await discussion.fill('Keep my committee draft');
+		await committee.getByText('Live', { exact: true }).waitFor();
+		const committeeTopic = `realtime:wp-conversation:${channel}`;
+		const expected = {
+			messages: `channel_id=eq.${channel}`,
+			channels: `id=eq.${channel}`,
+			message_reactions: undefined,
+			channel_memberships: `user_id=eq.${member}`,
+		};
+		assert.deepEqual(joins.get(committeeTopic).filters.map(({ id, ...filter }) => filter),
+			Object.entries(expected).flatMap(([table, filter]) => ['INSERT', 'UPDATE'].map((event) => ({
+				schema: 'public', table, event, ...(filter ? { filter } : {}),
+			})))
+		);
 		await page.getByRole('button', { name: 'View profile for Taylor Rowe' }).press('Enter');
 		await page.getByRole('dialog', { name: 'Taylor Rowe' }).waitFor();
 		assert.equal(await page.getByRole('button', { name: 'Message', exact: true }).count(), 0);
@@ -137,6 +161,26 @@ const server = createServer(async (request, response) => {
 		await dialog.getByRole('button', { name: 'Close private messages' }).press('Escape');
 		await dialog.waitFor({ state: 'detached' });
 		assert.ok(await author.evaluate((button) => button === document.activeElement));
+		const reaction = committee.getByRole('button', { name: '👍 reaction' });
+		await reaction.waitFor();
+		const invalidationTopic = `realtime:wp-conversation-invalidations:${channel}`;
+		const invalidations = joins.get(invalidationTopic);
+		assert.deepEqual(invalidations.filters.map(({ id, ...filter }) => filter), ['INSERT', 'UPDATE'].map((event) => ({
+			schema: 'public', table: 'loop_committee_invalidations', event, filter: `channel_id=eq.${channel}`,
+		})));
+		const sendInvalidation = (type) => {
+			invalidations.socket.send(JSON.stringify([invalidations.joinRef, null, invalidationTopic, 'postgres_changes', {
+				ids: [invalidations.filters.find(({ event }) => event === type).id],
+				data: { type, schema: 'public', table: 'loop_committee_invalidations', columns: [], record: { channel_id: channel } },
+			}]));
+		};
+		committeeRows[0] = { ...committeeRows[0], reactions: [] };
+		sendInvalidation('INSERT');
+		await reaction.waitFor({ state: 'detached' });
+		committeeRows.pop();
+		sendInvalidation('UPDATE');
+		await committee.getByText('Other committee post').waitFor({ state: 'detached' });
+		assert.equal(await discussion.inputValue(), 'Keep my committee draft');
 
 		messages.push(reply);
 		unread = true;
@@ -194,7 +238,7 @@ const server = createServer(async (request, response) => {
 		await page.evaluate(() => window.dispatchEvent(new Event('online')));
 		await page.getByText('This private conversation is unavailable.').waitFor();
 		assert.equal(await page.locator('.loop-dm-inbox li').count(), 0);
-		console.log('Passed mobile committee profile, focus, draft retry, 51-conversation inbox and unread badge, read reconciliation, reconnect and revocation.');
+		console.log('Passed committee reaction and post removal, mobile profile, focus, draft retry, 51-conversation inbox and unread badge, read reconciliation, reconnect and revocation.');
 	} finally {
 		await browser.close();
 	}
