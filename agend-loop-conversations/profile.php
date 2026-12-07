@@ -96,7 +96,8 @@ function agend_loop_profile_listing( $rows, $public_origin ): ?array {
 	$deadline = hrtime( true ) / 1e9 + 3;
 	foreach ( $default_listings + $named_listings as $path => $show_badges ) {
 		$remaining = $deadline - hrtime( true ) / 1e9;
-		if ( $remaining <= 0 ) {
+		// The WordPress HTTP transport can round subsecond timeouts up to one second.
+		if ( $remaining < 1 ) {
 			break;
 		}
 		if ( agend_loop_profile_directory_reachable( $origin, $path, $remaining ) ) {
