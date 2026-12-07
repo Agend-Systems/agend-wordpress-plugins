@@ -227,6 +227,167 @@ function agend_apps_records_ssr_lms_price( array $course ): string {
 }
 
 /**
+ * A course price field as a number, or null when the course does not carry it.
+ *
+ * Mirrors priceAmount() in assets/js/courses-catalogue.js.
+ *
+ * @param mixed $value The raw field value.
+ * @return float|null
+ */
+function agend_apps_records_ssr_lms_amount( $value ): ?float {
+	return is_numeric( $value ) ? (float) $value : null;
+}
+
+/**
+ * Formats a course amount as "$60.00", or "Free" for 0.
+ *
+ * @param float $num The amount in dollars.
+ * @return string
+ */
+function agend_apps_records_ssr_lms_format_amount( float $num ): string {
+	return 0.0 === $num ? __( 'Free', 'agend-apps-core' ) : '$' . number_format( $num, 2, '.', '' );
+}
+
+/**
+ * The label beside the price everyone who is not a member pays.
+ *
+ * The site's own wording when the per-site pricing labels are installed,
+ * otherwise "Non-Members", as the event price rows show it. Mirrors
+ * nonMemberLabel() in assets/js/courses-catalogue.js.
+ *
+ * @return string Raw text: escape it where it is printed.
+ */
+function agend_apps_records_ssr_lms_non_member_label(): string {
+	if ( function_exists( 'agend_apps_records_non_member_label' ) ) {
+		$label = trim( (string) agend_apps_records_non_member_label() );
+		if ( '' !== $label ) {
+			return $label;
+		}
+	}
+
+	$label = __( 'Non-Members', 'agend-apps-core' );
+
+	/**
+	 * Filters the label shown beside the non-member price ("Non-Members").
+	 *
+	 * @param string $label The default label.
+	 */
+	$filtered = apply_filters( 'agend_apps_non_member_label', $label );
+
+	return ( is_string( $filtered ) && '' !== trim( $filtered ) ) ? trim( $filtered ) : $label;
+}
+
+/**
+ * The price rows a course shows, in order.
+ *
+ * Mirrors coursePriceRows() in assets/js/courses-catalogue.js. A course with
+ * no member price shows its one price, exactly as before. A member price
+ * (member_pricing `free` or `discounted`) adds a Members row, reading Free when
+ * it is 0, above the course price everyone else pays.
+ *
+ * The signed-in member's own price arrives as `viewer_price`, only on a
+ * bearer-enriched read. It marks the row it matches as theirs (`yours`, the
+ * rest `other`); a price neither row shows, such as a membership tier price,
+ * gets a "Your price" row of its own. Without it no row is marked.
+ *
+ * @param array $course Course (gateway shape).
+ * @return array<int, array{label: string, value: string, yours: bool, other: bool}>
+ */
+function agend_apps_records_ssr_lms_price_rows( array $course ): array {
+	$label = agend_apps_records_ssr_lms_price( $course );
+	if ( __( 'Free', 'agend-apps-core' ) === $label ) {
+		return array(
+			array(
+				'label' => __( 'Price', 'agend-apps-core' ),
+				'value' => $label,
+				'yours' => false,
+				'other' => false,
+			),
+		);
+	}
+
+	$base   = (float) agend_apps_records_ssr_lms_amount( $course['base_price'] ?? null );
+	$member = ( 'none' === ( $course['member_pricing'] ?? null ) )
+		? null
+		: agend_apps_records_ssr_lms_amount( $course['member_price'] ?? null );
+
+	$rows = null === $member
+		? array(
+			array(
+				'label' => __( 'Price', 'agend-apps-core' ),
+				'value' => $label,
+				'cents' => (int) round( $base * 100 ),
+			),
+		)
+		: array(
+			array(
+				'label' => __( 'Members', 'agend-apps-core' ),
+				'value' => agend_apps_records_ssr_lms_format_amount( $member ),
+				'cents' => (int) round( $member * 100 ),
+			),
+			array(
+				'label' => agend_apps_records_ssr_lms_non_member_label(),
+				'value' => $label,
+				'cents' => (int) round( $base * 100 ),
+			),
+		);
+
+	$viewer = agend_apps_records_ssr_lms_amount( $course['viewer_price'] ?? null );
+	$yours  = null;
+	if ( null !== $viewer && $viewer >= 0.0 ) {
+		$viewer_cents = (int) round( $viewer * 100 );
+		foreach ( $rows as $index => $row ) {
+			if ( $row['cents'] === $viewer_cents ) {
+				$yours = $index;
+				break;
+			}
+		}
+		if ( null === $yours ) {
+			$rows[] = array(
+				'label' => __( 'Your price', 'agend-apps-core' ),
+				'value' => agend_apps_records_ssr_lms_format_amount( $viewer ),
+				'cents' => $viewer_cents,
+			);
+			$yours  = count( $rows ) - 1;
+		} elseif ( 1 === count( $rows ) ) {
+			$yours = null;
+		}
+	}
+
+	$out = array();
+	foreach ( $rows as $index => $row ) {
+		$out[] = array(
+			'label' => $row['label'],
+			'value' => $row['value'],
+			'yours' => $index === $yours,
+			'other' => null !== $yours && $index !== $yours,
+		);
+	}
+	return $out;
+}
+
+/**
+ * Builds the Course Pricing panel's price rows (escaped).
+ *
+ * @param array $course Course (gateway shape; bearer-enriched for members).
+ * @return string One `.agend-lms-detail__price-row` per price.
+ */
+function agend_apps_records_ssr_lms_price_rows_html( array $course ): string {
+	$free = __( 'Free', 'agend-apps-core' );
+	$html = '';
+	foreach ( agend_apps_records_ssr_lms_price_rows( $course ) as $row ) {
+		$html .= sprintf(
+			'<div class="agend-lms-detail__price-row%1$s"><span class="agend-lms-detail__price-label">%2$s</span><span class="agend-lms-detail__price-value%3$s">%4$s</span></div>',
+			( $row['yours'] ? ' is-yours' : '' ) . ( $row['other'] ? ' is-other' : '' ),
+			esc_html( $row['label'] ),
+			$free === $row['value'] ? ' is-free' : '',
+			esc_html( $row['value'] )
+		);
+	}
+	return $html;
+}
+
+/**
  * Normalises a URL-valued `adapter` schema setting to a plain string.
  *
  * A `url`-shaped `adapter` field (see the `adapter` type note in schema.php)
