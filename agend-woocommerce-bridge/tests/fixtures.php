@@ -176,3 +176,37 @@ function agend_wc_bridge_test_respond( $url, array $args ): void {
 		'body'   => wp_json_encode( $response ),
 	);
 }
+
+final class Agend_Test_WC_Bridge_DB extends wpdb {
+	public $snapshot_queries = array();
+	public function get_col( string $query ): array {
+		if ( ! str_starts_with( $query, 'SELECT p.ID FROM ' ) ) {
+			return parent::get_col( $query );
+		}
+		$this->queries[] = $query;
+		if ( ! preg_match( "/^SELECT p\\.ID FROM wp_posts p WHERE p\\.post_type = '([^']+)' AND p\\.ID > (\\d+) AND \\( (\\d+) = 0 OR \\( p\\.post_status <> '([^']+)' AND EXISTS \\( SELECT 1 FROM wp_postmeta m WHERE m\\.post_id = p\\.ID AND m\\.meta_key IN \\('([^']+)', '([^']+)'\\) AND m\\.meta_value = '([^']+)' \\) \\) \\) ORDER BY p\\.ID ASC LIMIT (\\d+)$/", $query, $matches ) ) {
+			throw new RuntimeException( 'Unsupported snapshot query.' );
+		}
+		$this->snapshot_queries[] = array(
+			'post_type' => $matches[1],
+			'after_id'  => (int) $matches[2],
+			'team_id'   => (int) $matches[3],
+			'limit'     => (int) $matches[8],
+		);
+		$ids                      = array();
+		foreach ( $GLOBALS['agend_test_posts'] as $id => $post ) {
+			if ( $post->post_type !== $matches[1] || $id <= (int) $matches[2] ) {
+				continue;
+			}
+			if ( (int) $matches[3] ) {
+				$meta = $GLOBALS['agend_test_post_meta'][ $id ] ?? array();
+				if ( $post->post_status === $matches[4] || ( (string) ( $meta[ $matches[5] ] ?? '' ) !== $matches[7] && (string) ( $meta[ $matches[6] ] ?? '' ) !== $matches[7] ) ) {
+					continue;
+				}
+			}
+			$ids[] = (int) $id;
+		}
+		sort( $ids );
+		return array_slice( $ids, 0, (int) $matches[8] );
+	}
+}

@@ -17,6 +17,7 @@ final class Agend_WooCommerce_Bridge_Reconcile {
 	const REPORT_TIME  = 'agend_wc_bridge_reconcile_report_time';
 	const OUTCOME      = 'agend_wc_bridge_reconcile_outcome';
 	const MAX_ATTEMPTS = 3;
+	const LEASE_TTL    = 120;
 
 	/** Registers daily delivery and repairs a missing schedule on admin requests. */
 	public static function register(): void {
@@ -44,11 +45,16 @@ final class Agend_WooCommerce_Bridge_Reconcile {
 	 * @return array Outcome with a report only after successful final delivery.
 	 */
 	public static function run(): array {
+		wp_raise_memory_limit( 'cron' );
+		if ( function_exists( 'set_time_limit' ) && ! in_array( 'set_time_limit', array_map( 'trim', explode( ',', (string) ini_get( 'disable_functions' ) ) ), true ) ) {
+			set_time_limit( 0 );
+		}
 		$worker = self::lock();
 		if ( null === $worker ) {
 			return array( 'outcome' => 'busy' );
 		}
-		$id = wp_generate_uuid4();
+		$id            = wp_generate_uuid4();
+		$skipped_posts = array();
 		try {
 			if ( ! Agend_WooCommerce_Bridge_Collector::available() ) {
 				throw new RuntimeException( 'dependencies_unavailable' );
@@ -59,10 +65,16 @@ final class Agend_WooCommerce_Bridge_Reconcile {
 			$heartbeat = static function () use ( &$worker ): void {
 				self::renew( $worker );
 			};
+			$skip      = static function ( int $post_id ) use ( &$skipped_posts ): void {
+				$skipped_posts[] = array(
+					'post_id' => $post_id,
+					'reason'  => 'user_missing',
+				);
+			};
 			$batch     = array();
 			$number    = 1;
 			$total     = 0;
-			foreach ( Agend_WooCommerce_Bridge_Collector::snapshot( $heartbeat ) as $item ) {
+			foreach ( Agend_WooCommerce_Bridge_Collector::snapshot( $heartbeat, $skip ) as $item ) {
 				if ( 100 === count( $batch ) ) {
 					self::send( $id, $number++, false, null, $batch, $worker );
 					$batch = array();
@@ -79,19 +91,21 @@ final class Agend_WooCommerce_Bridge_Reconcile {
 			update_option( self::REPORT, $report, false );
 			update_option( self::REPORT_TIME, time(), false );
 			$outcome = array(
-				'run_id'  => $id,
-				'outcome' => 'completed',
-				'time'    => time(),
+				'run_id'        => $id,
+				'skipped_posts' => $skipped_posts,
+				'outcome'       => 'completed',
+				'time'          => time(),
 			);
 			update_option( self::OUTCOME, $outcome, false );
 			return $outcome + array( 'report' => $report );
 		} catch ( Throwable $error ) {
 			$reason  = $error instanceof RuntimeException ? $error->getMessage() : 'snapshot_failed';
 			$outcome = array(
-				'run_id'  => $id,
-				'outcome' => 'failed',
-				'reason'  => $reason,
-				'time'    => time(),
+				'run_id'        => $id,
+				'skipped_posts' => $skipped_posts,
+				'outcome'       => 'failed',
+				'reason'        => $reason,
+				'time'          => time(),
 			);
 			update_option( self::OUTCOME, $outcome, false );
 			error_log( 'Agend WooCommerce Bridge reconcile failed: ' . $reason ); // phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_error_log -- Cron failures need a log entry as well as the saved outcome.
@@ -163,7 +177,7 @@ final class Agend_WooCommerce_Bridge_Reconcile {
 				Agend_WooCommerce_Bridge_Settings::base_url() . '/webhooks/woocommerce',
 				array(
 					'method'      => 'POST',
-					'timeout'     => 10,
+					'timeout'     => 30,
 					'redirection' => 0,
 					'headers'     => $headers,
 					'body'        => $body,
@@ -207,7 +221,7 @@ final class Agend_WooCommerce_Bridge_Reconcile {
 		}
 		$skips = array();
 		foreach ( $report['skipped'] as $item ) {
-			$reason           = $item['reason'] ?? 'unspecified';
+			$reason           = isset( $item['reason'] ) && is_string( $item['reason'] ) ? $item['reason'] : 'unspecified';
 			$skips[ $reason ] = ( $skips[ $reason ] ?? 0 ) + 1;
 		}
 		ksort( $skips );
@@ -238,7 +252,7 @@ final class Agend_WooCommerce_Bridge_Reconcile {
 		global $wpdb;
 		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- Lease reads bypass request-local caches.
 		$old = $wpdb->get_var( $wpdb->prepare( "SELECT option_value FROM {$wpdb->options} WHERE option_name = %s", self::LOCK ) );
-		if ( null !== $old && (int) $old < time() - 60 ) {
+		if ( null !== $old && (int) $old < time() - self::LEASE_TTL ) {
 			self::replace_lock( $old );
 		}
 		$token = time() . ':' . bin2hex( random_bytes( 8 ) );

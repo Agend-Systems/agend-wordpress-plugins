@@ -64,14 +64,15 @@ final class Agend_WooCommerce_Bridge_CLI_Command {
 			WP_CLI::success( 'Reconcile busy: a run is already in progress.' );
 			return;
 		}
+		$skipped = ! empty( $result['skipped_posts'] ) ? ' Skipped posts [user_missing: ' . implode( ', ', array_column( $result['skipped_posts'], 'post_id' ) ) . '].' : '';
 		if ( 'failed' === $result['outcome'] ) {
-			WP_CLI::error( 'Reconcile failed: ' . $result['reason'] );
+			WP_CLI::error( 'Reconcile failed: ' . $result['reason'] . $skipped );
 			return;
 		}
 		if ( 'json' === $format ) {
 			WP_CLI::line( wp_json_encode( $result['report'] ) );
 			return;
 		}
-		WP_CLI::success( Agend_WooCommerce_Bridge_Reconcile::summary( $result['report'] ) );
+		WP_CLI::success( Agend_WooCommerce_Bridge_Reconcile::summary( $result['report'] ) . $skipped );
 	}
 }

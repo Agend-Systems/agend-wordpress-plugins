@@ -131,25 +131,31 @@ final class Agend_WooCommerce_Bridge_Collector {
 	 * Uses the push collector so reconcile cannot drift from holding fields.
 	 *
 	 * @param callable $heartbeat Renews the run lease between bounded queries.
+	 * @param callable $skip Records orphaned post ids without personal data.
 	 * @throws RuntimeException When a source holding or seat holder cannot be read.
 	 * @return Generator Snapshot items.
 	 */
-	public static function snapshot( callable $heartbeat ): Generator {
+	public static function snapshot( callable $heartbeat, callable $skip ): Generator {
 		foreach ( self::snapshot_posts( 'wc_user_membership', $heartbeat ) as $id ) {
 			if ( self::team_id( $id ) ) {
 				continue;
 			}
-			$item = self::individual( $id );
-			if ( ! $item ) {
-				throw new RuntimeException( 'membership_unavailable' );
+			$membership = wc_memberships_get_user_membership( $id );
+			if ( ! $membership || is_wp_error( $membership ) ) {
+				throw new RuntimeException( 'membership_unavailable: ' . $id ); // phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Numeric post ids identify unreadable source records.
 			}
+			if ( ! get_userdata( $membership->get_user_id() ) ) {
+				$skip( $id );
+				continue;
+			}
+			$item                = self::individual( $membership );
 			$item['fingerprint'] = hash( 'sha256', wp_json_encode( $item ) );
 			yield $item;
 		}
 		foreach ( self::snapshot_posts( 'wc_memberships_team', $heartbeat ) as $id ) {
 			$item = self::team( $id );
 			if ( ! $item ) {
-				throw new RuntimeException( 'team_unavailable' );
+				throw new RuntimeException( 'team_unavailable: ' . $id ); // phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Numeric post ids identify unreadable source records.
 			}
 			$item['members'] = array();
 			$seen            = array();
@@ -158,19 +164,24 @@ final class Agend_WooCommerce_Bridge_Collector {
 					continue;
 				}
 				$membership = wc_memberships_get_user_membership( $membership_id );
-				$user       = $membership && ! is_wp_error( $membership ) ? get_userdata( $membership->get_user_id() ) : false;
+				if ( ! $membership || is_wp_error( $membership ) ) {
+					throw new RuntimeException( 'membership_unavailable: ' . $membership_id ); // phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Numeric post ids identify unreadable source records.
+				}
+				$user = get_userdata( $membership->get_user_id() );
 				if ( ! $user ) {
-					throw new RuntimeException( 'seat_holder_unavailable' );
+					$skip( $membership_id );
+					continue;
 				}
 				if ( isset( $seen[ $user->ID ] ) ) {
 					continue;
 				}
 				$seen[ $user->ID ] = true;
 				$item['members'][] = array(
-					'wp_user_id' => (int) $user->ID,
-					'email'      => (string) $user->user_email,
-					'first_name' => (string) $user->first_name,
-					'last_name'  => (string) $user->last_name,
+					'wp_user_id'        => (int) $user->ID,
+					'email'             => (string) $user->user_email,
+					'first_name'        => (string) $user->first_name,
+					'last_name'         => (string) $user->last_name,
+					'membership_status' => (string) get_post_status( $membership_id ),
 				);
 			}
 			$item['fingerprint'] = hash( 'sha256', wp_json_encode( $item ) );
@@ -179,52 +190,41 @@ final class Agend_WooCommerce_Bridge_Collector {
 	}
 
 	/**
-	 * Pages all registered statuses, including statuses excluded by WordPress' any query.
+	 * An id cursor survives deletions and avoids loading every holding at once.
 	 *
 	 * @param string   $type Post type.
 	 * @param callable $heartbeat Run lease renewal.
 	 * @param int      $team_id Optional current seat linkage.
+	 * @throws RuntimeException When a source page cannot be read.
 	 * @return Generator Post ids.
 	 */
 	private static function snapshot_posts( string $type, callable $heartbeat, int $team_id = 0 ): Generator {
-		$statuses = array_values( get_post_stati() );
-		if ( $team_id ) {
-			// Trashed seat memberships no longer allocate a current seat.
-			$statuses = array_values( array_diff( $statuses, array( 'trash' ) ) );
-		}
-		$offset = 0;
+		global $wpdb;
+		$last_id = 0;
 		do {
 			$heartbeat();
-			$args = array(
-				'post_type'              => $type,
-				'post_status'            => $statuses,
-				'fields'                 => 'ids',
-				'no_found_rows'          => true,
-				'posts_per_page'         => 100,
-				'offset'                 => $offset,
-				'orderby'                => 'ID',
-				'order'                  => 'ASC',
-				'update_post_meta_cache' => false,
+			// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- Cursor pages include every status; EXISTS avoids duplicate ids from the two seat links.
+			$ids = $wpdb->get_col(
+				$wpdb->prepare(
+					"SELECT p.ID FROM {$wpdb->posts} p WHERE p.post_type = %s AND p.ID > %d AND ( %d = 0 OR ( p.post_status <> %s AND EXISTS ( SELECT 1 FROM {$wpdb->postmeta} m WHERE m.post_id = p.ID AND m.meta_key IN (%s, %s) AND m.meta_value = %s ) ) ) ORDER BY p.ID ASC LIMIT 100",
+					$type,
+					$last_id,
+					$team_id,
+					'trash',
+					'_team_id',
+					'_wc_memberships_for_teams_team_id',
+					(string) $team_id
+				)
 			);
-			if ( $team_id ) {
-				$args['meta_query'] = array( // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_query -- Both supported links identify seats; an owner is included only when holding a seat.
-					'relation' => 'OR',
-					array(
-						'key'   => '_team_id',
-						'value' => (string) $team_id,
-					),
-					array(
-						'key'   => '_wc_memberships_for_teams_team_id',
-						'value' => (string) $team_id,
-					),
-				);
+			if ( '' !== $wpdb->last_error ) {
+				throw new RuntimeException( 'snapshot_query_failed' );
 			}
-			$ids     = get_posts( $args );
-			$count   = count( $ids );
-			$offset += $count;
+			$count = count( $ids );
 			foreach ( $ids as $id ) {
-				yield (int) $id;
+				$last_id = (int) $id;
+				yield $last_id;
 			}
+			wp_cache_flush_runtime();
 		} while ( 100 === $count );
 	}
 

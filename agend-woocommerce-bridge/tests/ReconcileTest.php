@@ -26,6 +26,10 @@ final class ReconcileTest extends TestCase {
 	protected function setUp(): void {
 		parent::setUp();
 		require_once __DIR__ . '/fixtures.php';
+		$GLOBALS['wpdb']                                   = new \Agend_Test_WC_Bridge_DB(); // phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Extend the shared database double only for snapshot cursor queries.
+		$GLOBALS['agend_wc_bridge_runtime_flushes']        = 0;
+		$GLOBALS['agend_wc_bridge_runtime_flush_observer'] = null;
+		$GLOBALS['agend_wc_bridge_memory_contexts']        = array();
 		update_option( 'agend_apps_root_url_for_tests', 'https://example.test' );
 		Settings::store( 'connection-example', 'unit-test-signing-value' );
 		$user                                        = new \WP_User( 10 );
@@ -42,7 +46,7 @@ final class ReconcileTest extends TestCase {
 	}
 
 	protected function tearDown(): void {
-		unset( $GLOBALS['agend_test_home_url'] );
+		unset( $GLOBALS['agend_test_home_url'], $GLOBALS['agend_wc_bridge_runtime_flush_observer'] );
 		parent::tearDown();
 	}
 
@@ -92,12 +96,12 @@ final class ReconcileTest extends TestCase {
 			$this->assertSame( (string) ( 100 + 100 * $index ), $body['items'][0]['external_id'] );
 		}
 		$this->assertSame( 'wcm-custom', $body['items'][4]['membership_status'] );
-		foreach ( Agend_Test_WP::$post_queries as $query ) {
-			$this->assertSame( 100, $query['posts_per_page'] );
-			$this->assertSame( 'ids', $query['fields'] );
-			$this->assertContains( 'trash', $query['post_status'] );
+		foreach ( $GLOBALS['wpdb']->snapshot_queries as $query ) {
+			$this->assertSame( 100, $query['limit'] );
 		}
-		$this->assertSame( array( 0, 100, 200, 0 ), array_column( Agend_Test_WP::$post_queries, 'offset' ) );
+		$this->assertSame( array( 0, 199, 299, 0 ), array_column( $GLOBALS['wpdb']->snapshot_queries, 'after_id' ) );
+		$this->assertSame( 4, $GLOBALS['agend_wc_bridge_runtime_flushes'] );
+		$this->assertSame( array( 'cron' ), $GLOBALS['agend_wc_bridge_memory_contexts'] );
 		$this->assertSame( $result['report'], get_option( Reconcile::REPORT ) );
 		$this->assertGreaterThan( 0, get_option( Reconcile::REPORT_TIME ) );
 		foreach ( array( Reconcile::REPORT, Reconcile::REPORT_TIME, Reconcile::OUTCOME ) as $option ) {
@@ -138,7 +142,7 @@ final class ReconcileTest extends TestCase {
 	}
 
 	#[Test]
-	public function team_seats_appear_only_as_complete_deduplicated_team_members_including_an_owner_with_a_seat(): void {
+	public function team_seats_appear_only_as_deduplicated_team_members_with_raw_statuses_and_no_trashed_users(): void {
 		$this->team();
 		for ( $id = 100; $id < 202; ++$id ) {
 			$this->membership( $id, 'wcm-active', 42 );
@@ -146,18 +150,23 @@ final class ReconcileTest extends TestCase {
 		$second_user                   = new \WP_User( 11 );
 		$second_user->user_email       = 'seat@example.test';
 		$GLOBALS['agend_test_users'][] = $second_user;
-		$this->membership( 202, 'wcm-expired', 42, 11 );
+		$this->membership( 202, 'wcm-paused', 42, 11 );
 		unset( $GLOBALS['agend_test_post_meta'][202]['_team_id'] );
 		$GLOBALS['agend_test_post_meta'][202]['_wc_memberships_for_teams_team_id'] = 42;
-		$this->membership( 203, 'trash', 42 );
+		$trashed_user                  = new \WP_User( 12 );
+		$trashed_user->user_email      = 'trashed@example.test';
+		$GLOBALS['agend_test_users'][] = $trashed_user;
+		$this->membership( 203, 'trash', 42, 12 );
 		$this->membership( 20 );
 		$this->assertSame( 'completed', Reconcile::run()['outcome'] );
 		$items = json_decode( Agend_Test_WP::$requests[0]['body'], true )['items'];
 		$this->assertSame( array( '20', 'team-42' ), array_column( $items, 'external_id' ) );
 		$this->assertSame( array( 10, 11 ), array_column( $items[1]['members'], 'wp_user_id' ) );
-		$this->assertSame( array( 'wp_user_id', 'email', 'first_name', 'last_name' ), array_keys( $items[1]['members'][0] ) );
-		$queries = array_values( array_filter( Agend_Test_WP::$post_queries, static fn( $query ) => isset( $query['meta_query'] ) ) );
-		$this->assertSame( array( 0, 100 ), array_column( $queries, 'offset' ) );
+		$this->assertSame( array( 'wp_user_id', 'email', 'first_name', 'last_name', 'membership_status' ), array_keys( $items[1]['members'][0] ) );
+		$this->assertSame( array( 'wcm-active', 'wcm-paused' ), array_column( $items[1]['members'], 'membership_status' ) );
+		$this->assertNotContains( 12, array_column( $items[1]['members'], 'wp_user_id' ) );
+		$queries = array_values( array_filter( $GLOBALS['wpdb']->snapshot_queries, static fn( $query ) => 42 === $query['team_id'] ) );
+		$this->assertSame( array( 0, 199 ), array_column( $queries, 'after_id' ) );
 		$this->assertSame( range( 100, 202 ), array_values( array_filter( $GLOBALS['agend_wc_bridge_membership_reads'], static fn( $id ) => $id >= 100 ) ) );
 	}
 
@@ -184,7 +193,7 @@ final class ReconcileTest extends TestCase {
 		$body    = json_decode( $request['body'], true );
 		$this->assertSame( 'https://example.test/webhooks/woocommerce', $request['url'] );
 		$this->assertSame( 'POST', $request['method'] );
-		$this->assertSame( 10, $request['timeout'] );
+		$this->assertSame( 30, $request['timeout'] );
 		$this->assertSame( 'application/json', $request['headers']['Content-Type'] );
 		$this->assertSame( 'connection-example', $request['headers']['Agend-Connection'] );
 		$this->assertSame( 'unit-test-bypass-value', $request['headers']['x-vercel-protection-bypass'] );
@@ -238,11 +247,18 @@ final class ReconcileTest extends TestCase {
 			'status' => 503,
 			'body'   => '{}',
 		);
+		$leases                            = array();
+		Agend_Test_WP::$request_observer   = static function ( $url, $args ) use ( &$leases ): void {
+			$leases[] = get_option( Reconcile::LOCK );
+			\agend_wc_bridge_test_respond( $url, $args );
+		};
 		$start                             = microtime( true );
 		$result                            = Reconcile::run();
 		$this->assertSame( 'completed', $result['outcome'] );
 		$this->assertGreaterThanOrEqual( 1, microtime( true ) - $start );
 		$this->assertCount( 3, Agend_Test_WP::$requests );
+		$this->assertCount( 3, array_unique( $leases ) );
+		$this->assertSame( array( 30, 30, 30 ), array_column( Agend_Test_WP::$requests, 'timeout' ) );
 		$bodies = array_map( static fn( $request ) => json_decode( $request['body'], true ), Agend_Test_WP::$requests );
 		$this->assertSame( $bodies[0]['run'], $bodies[1]['run'] );
 		$this->assertSame( $bodies[0]['items'], $bodies[1]['items'] );
@@ -324,7 +340,7 @@ final class ReconcileTest extends TestCase {
 
 	#[Test]
 	public function an_expired_lease_is_recovered_but_losing_a_live_lease_prevents_report_storage(): void {
-		update_option( Reconcile::LOCK, ( time() - 120 ) . ':stale', false );
+		update_option( Reconcile::LOCK, ( time() - Reconcile::LEASE_TTL - 1 ) . ':stale', false );
 		$this->assertSame( 'completed', Reconcile::run()['outcome'] );
 		$previous                        = get_option( Reconcile::REPORT );
 		Agend_Test_WP::$request_observer = static function ( $url, $args ): void {
@@ -369,5 +385,100 @@ final class ReconcileTest extends TestCase {
 		$this->assertStringContainsString( 'status changes: 1', $html );
 		$this->assertStringContainsString( 'unknown_plan: 2', $html );
 		$this->assertStringNotContainsString( Settings::secret(), $html );
+	}
+	#[Test]
+	public function orphaned_individuals_and_seat_holders_are_skipped_with_post_ids_without_abandoning_the_run(): void {
+		$this->membership( 20 );
+		$this->membership( 21, 'wcm-active', 0, 99 );
+		$this->team();
+		$this->membership( 100, 'wcm-paused', 42 );
+		$this->membership( 101, 'wcm-active', 42, 98 );
+		$result = Reconcile::run();
+		$this->assertSame( 'completed', $result['outcome'] );
+		$skipped = array(
+			array(
+				'post_id' => 21,
+				'reason'  => 'user_missing',
+			),
+			array(
+				'post_id' => 101,
+				'reason'  => 'user_missing',
+			),
+		);
+		$this->assertSame( $skipped, $result['skipped_posts'] );
+		$this->assertSame( $skipped, get_option( Reconcile::OUTCOME )['skipped_posts'] );
+		$this->assertFalse( Agend_Test_WP::$option_autoloads[ Reconcile::OUTCOME ] );
+		$body = json_decode( Agend_Test_WP::$requests[0]['body'], true );
+		$this->assertSame( 2, $body['run']['total_items'] );
+		$this->assertSame( array( '20', 'team-42' ), array_column( $body['items'], 'external_id' ) );
+		$this->assertSame( array( 10 ), array_column( $body['items'][1]['members'], 'wp_user_id' ) );
+	}
+
+	#[Test]
+	public function an_unreadable_team_still_fails_with_its_post_id_and_keeps_prior_orphan_skips(): void {
+		$this->membership( 21, 'wcm-active', 0, 99 );
+		$this->team();
+		$GLOBALS['agend_wc_bridge_teams'] = array();
+		$result                           = Reconcile::run();
+		$this->assertSame( 'failed', $result['outcome'] );
+		$this->assertSame( 'team_unavailable: 42', $result['reason'] );
+		$this->assertSame(
+			array(
+				array(
+					'post_id' => 21,
+					'reason'  => 'user_missing',
+				),
+			),
+			get_option( Reconcile::OUTCOME )['skipped_posts']
+		);
+		$this->assertSame( array(), Agend_Test_WP::$requests );
+	}
+
+	#[Test]
+	public function deleting_a_record_between_pages_does_not_shift_a_live_membership_out_of_the_snapshot(): void {
+		for ( $id = 100; $id < 305; ++$id ) {
+			$this->membership( $id );
+		}
+		$GLOBALS['agend_wc_bridge_runtime_flush_observer'] = static function (): void {
+			if ( 1 === $GLOBALS['agend_wc_bridge_runtime_flushes'] ) {
+				unset( $GLOBALS['agend_test_posts'][100], $GLOBALS['agend_wc_bridge_memberships'][100] );
+			}
+		};
+		$this->assertSame( 'completed', Reconcile::run()['outcome'] );
+		$sent = array();
+		foreach ( Agend_Test_WP::$requests as $request ) {
+			$body = json_decode( $request['body'], true );
+			$sent = array_merge( $sent, array_column( $body['items'], 'external_id' ) );
+		}
+		$this->assertSame( array_map( 'strval', range( 100, 304 ) ), $sent );
+		$this->assertSame( 205, $body['run']['total_items'] );
+		$this->assertSame( array( 0, 199, 299, 0 ), array_column( $GLOBALS['wpdb']->snapshot_queries, 'after_id' ) );
+	}
+
+	#[Test]
+	public function malformed_skip_reasons_use_unspecified_in_both_summary_and_settings(): void {
+		$report            = \agend_wc_bridge_test_report( 'previous-run' );
+		$report['skipped'] = array();
+		foreach ( array( array( 'invalid' ), new \stdClass(), 42, null, false, 'unknown_plan' ) as $reason ) {
+			$report['skipped'][] = array(
+				'external_id' => '21',
+				'reason'      => $reason,
+			);
+		}
+		$this->assertStringContainsString( 'skips [unknown_plan: 1, unspecified: 5]', Reconcile::summary( $report ) );
+		update_option( Reconcile::REPORT, $report, false );
+		$GLOBALS['agend_test_current_user_can']['manage_options'] = true;
+		ob_start();
+		Settings::render();
+		$html = ob_get_clean();
+		$this->assertStringContainsString( 'skips [unknown_plan: 1, unspecified: 5]', $html );
+	}
+
+	#[Test]
+	public function a_90_second_lease_remains_busy_under_the_120_second_reconcile_window(): void {
+		update_option( Reconcile::LOCK, ( time() - 90 ) . ':other', false );
+		$this->assertSame( 120, Reconcile::LEASE_TTL );
+		$this->assertSame( array( 'outcome' => 'busy' ), Reconcile::run() );
+		$this->assertSame( array(), Agend_Test_WP::$requests );
 	}
 }
