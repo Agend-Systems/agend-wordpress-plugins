@@ -4,6 +4,19 @@ Restricts WordPress content to Agend members and membership plans.
 
 Implements SPEC-CMS-20260727-wordpress-member-content-access.
 
+## Changelog
+
+### 0.4.0
+
+- Added "Eligible for this event's restricted ticket" and "Not yet eligible for
+  this event's restricted ticket" rules for event detail templates. The server
+  reads the member's own event tickets, and omits sections that do not apply.
+- Signed-out visitors, unlinked accounts, unavailable ticket reads and events
+  without restricted tickets are not eligible. These rules mark the event page
+  `Cache-Control: private, no-store` and set `DONOTCACHEPAGE`, including when a
+  section is omitted. The existing `agend_content_access_uncacheable_render`
+  hook remains available to host cache integrations.
+
 ## The one rule
 
 **WordPress declares the intended audience. Agend decides whether the current

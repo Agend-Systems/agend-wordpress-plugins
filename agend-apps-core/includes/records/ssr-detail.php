@@ -33,6 +33,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 // formatters so the Agend Field surface can use it without loading this file.
 require_once __DIR__ . '/format.php';
 require_once __DIR__ . '/events-detail-settings.php';
+require_once __DIR__ . '/event-eligibility.php';
 
 /**
  * The catalogue detail types eligible for server-side rendering.
@@ -94,7 +95,7 @@ function agend_apps_records_ssr_detail_registry(): array {
  */
 function agend_apps_records_ssr_any_detail_template(): bool {
 	foreach ( array_keys( Agend_Apps_Records_Pages::types() ) as $type ) {
-		if ( Agend_Apps_Records_Pages::detail_template_id( $type ) > 0 ) {
+		if ( Agend_Apps_Records_Pages::has_detail_template( $type ) ) {
 			return true;
 		}
 	}
@@ -149,7 +150,7 @@ function agend_apps_records_ssr_render_detail(): void {
 		if ( function_exists( 'agend_apps_records_surface_gated' ) && agend_apps_records_surface_gated( $type['surface'] ) ) {
 			continue;
 		}
-		if ( ! $ssr_enabled && ( '' === $type['type'] || 0 === Agend_Apps_Records_Pages::detail_template_id( $type['type'] ) ) ) {
+		if ( ! $ssr_enabled && ( '' === $type['type'] || ! Agend_Apps_Records_Pages::has_detail_template( $type['type'] ) ) ) {
 			continue;
 		}
 
@@ -255,7 +256,17 @@ function agend_apps_records_ssr_swap_to_virtual_page( WP_Post $host, string $slu
 
 	$post_obj = new WP_Post( (object) $data );
 
-	wp_cache_add( $fake_id, (object) $data, 'posts' );
+	$cache_data = $data;
+	if ( Agend_Apps_Records_Event_Eligibility::is_private_render() ) {
+		// Breadcrumbs need the virtual post's identity, never a member's HTML.
+		// Keep the body in this request only, including for themes that re-read
+		// the post by id before applying the_content.
+		$cache_data['post_content'] = '';
+		add_filter( 'the_content', static function ( $body ) use ( $fake_id, $content ) {
+			return (int) get_the_ID() === $fake_id ? $content : $body;
+		}, 1 );
+	}
+	wp_cache_add( $fake_id, (object) $cache_data, 'posts' );
 	add_action(
 		'shutdown',
 		static function () use ( $fake_id ) {
@@ -487,7 +498,7 @@ function agend_apps_records_ssr_resolve_event( string $slug, WP_Post $host ): ?a
 	// member bearer, which get_cached() never stores in the shared copy. A
 	// members-only teaser has no tickets to show: the gateway refuses them.
 	$tickets_response = function_exists( 'agend_apps_events_get_tickets' ) && ! agend_apps_records_events_is_member_only_teaser( $item )
-		? agend_apps_events_get_tickets( $slug )
+		? Agend_Apps_Records_Event_Eligibility::tickets( $slug )
 		: null;
 	$tickets          = ( ! is_wp_error( $tickets_response ) && isset( $tickets_response['data'] ) && is_array( $tickets_response['data'] ) )
 		? $tickets_response['data']
@@ -1178,7 +1189,7 @@ function agend_apps_records_ssr_events_config( array $item, string $slug, WP_Pos
  * @return string
  */
 function agend_apps_records_ssr_event_content( array $item, string $slug, WP_Post $host, array $tickets ): string {
-	$template_id = Agend_Apps_Records_Pages::detail_template_id( 'event' );
+	$template_id = Agend_Apps_Records_Pages::event_detail_template_id( $item );
 	if ( $template_id > 0 && class_exists( 'Agend_Apps_Templates' ) ) {
 		$html = Agend_Apps_Templates::render(
 			$template_id,

@@ -128,7 +128,7 @@ final class ConditionSetsTest extends TestCase {
 	#[Test]
 	public function the_group_sits_after_segments_and_the_others_are_untouched(): void {
 		$this->assertSame(
-			array( Providers::WORDPRESS, Providers::MEMBERSHIP, Providers::SEGMENTS, Providers::ENTITLEMENTS ),
+			array( Providers::WORDPRESS, Providers::MEMBERSHIP, Providers::SEGMENTS, Providers::ENTITLEMENTS, Providers::EVENT_TICKET ),
 			array_keys( Sets::all() )
 		);
 		$this->assertArrayHasKey( 'logged_in', Sets::all()[ Providers::WORDPRESS ]['conditions'] );
