@@ -160,7 +160,7 @@ const server = createServer(async (request, response) => {
 		assert.equal(await discussion.inputValue(), 'Keep my committee draft');
 		await dialog.getByRole('button', { name: 'Close private messages' }).press('Escape');
 		await dialog.waitFor({ state: 'detached' });
-		assert.ok(await author.evaluate((button) => button === document.activeElement));
+		await author.and(page.locator(':focus')).waitFor();
 		const reaction = committee.getByRole('button', { name: '👍 reaction' });
 		await reaction.waitFor();
 		const invalidationTopic = `realtime:wp-conversation-invalidations:${channel}`;
@@ -181,6 +181,34 @@ const server = createServer(async (request, response) => {
 		sendInvalidation('UPDATE');
 		await committee.getByText('Other committee post').waitFor({ state: 'detached' });
 		assert.equal(await discussion.inputValue(), 'Keep my committee draft');
+
+		// The fixture API returns newest first, as PostgREST does for this query.
+		const addCommitteePost = (index) => {
+			committeeRows.unshift({
+				...committeeRows[0], id: crypto.randomUUID(), content: 'Committee update ' + index,
+			});
+		};
+		for (let index = 1; index <= 12; index++) addCommitteePost(index);
+		sendInvalidation('UPDATE');
+		await committee.getByText('Committee update 12', { exact: true }).waitFor();
+		await committee.getByText('Committee update 4', { exact: true })
+			.evaluate((row) => row.scrollIntoView({ block: 'center' }));
+		const readingAt = await page.evaluate(() => window.scrollY);
+		assert.ok(readingAt > 0, 'Reading a long discussion scrolls the WordPress page.');
+		addCommitteePost(13);
+		sendInvalidation('UPDATE');
+		const jump = committee.getByRole('button', { name: 'New messages ↓' });
+		await jump.waitFor();
+		assert.equal(await page.evaluate(() => window.scrollY), readingAt);
+		await jump.click();
+		await jump.waitFor({ state: 'detached' });
+		const newest = committee.locator('article').last();
+		assert.ok(await newest.evaluate((row) => row.getBoundingClientRect().bottom <= innerHeight + 1));
+		assert.equal(await committee.locator('.messages').evaluate((list) => list.scrollTop), 0);
+		addCommitteePost(14);
+		sendInvalidation('UPDATE');
+		await committee.getByText('Committee update 14', { exact: true }).waitFor();
+		assert.ok(await newest.evaluate((row) => row.getBoundingClientRect().bottom <= innerHeight + 1));
 
 		messages.push(reply);
 		unread = true;

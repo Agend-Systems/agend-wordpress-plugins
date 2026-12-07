@@ -5,7 +5,7 @@
 	font: inherit;
 	border: 1px solid var(--line);
 	border-radius: 1rem;
-	overflow: hidden;
+	overflow: clip;
 	background: var(--wp--preset--color--base, #fff);
 }
 .agend-conversation header,
@@ -37,9 +37,6 @@
 	opacity: 0.72;
 }
 .agend-conversation .messages {
-	height: clamp(16rem, 52svh, 38rem);
-	overflow: auto;
-	overscroll-behavior: contain;
 	padding: 0 1.15rem;
 }
 .agend-conversation article {
@@ -59,8 +56,6 @@
 	margin: 0.6rem 1.15rem;
 	padding-left: 0.7rem;
 	border-left: 3px solid var(--accent);
-	max-height: 5em;
-	overflow: auto;
 }
 .agend-conversation button {
 	font: inherit;
@@ -68,6 +63,7 @@
 	line-height: 1.3;
 }
 .agend-conversation .loop-actions button,
+.agend-conversation .loop-thread-decision button,
 .agend-conversation .back,
 .agend-conversation .jump {
 	border: 1px solid var(--line);
@@ -479,11 +475,42 @@
 	font: inherit; color: inherit; min-width: 0; border: 1px solid var(--line,#b8bac4);
 	border-radius: .4rem; padding: .35em .55em; background: var(--wp--preset--color--base, white);
 }
-.loop-thread-decision { border-inline-start: 3px solid var(--accent); margin: .65rem 1.15rem; padding: .65rem .85rem; background: color-mix(in srgb,var(--accent) 6%,transparent); }
-.loop-thread-decision :is(h3,p,dl) { margin: 0 0 .35rem; }
-.loop-thread-decision dl { display: flex; align-items: baseline; gap: .4em; flex-wrap: wrap; }
+.agend-conversation article[data-highlighted] {
+	padding: 1rem clamp(1rem, 2vw, 1.5rem);
+	border-radius: .65rem;
+}
+.agend-conversation [data-message],
+.agend-conversation [data-unread-marker],
+.agend-conversation header {
+	scroll-margin-block-start: calc(var(--wp-admin--admin-bar--height, 0px) + .75rem);
+}
+.agend-conversation .loop-new-messages {
+	position: sticky;
+	bottom: 1rem;
+	background: var(--wp--preset--color--base, white);
+}
+.loop-thread-decision {
+	display: grid;
+	gap: .75rem;
+	margin: 1rem 1.15rem;
+	padding: 1rem clamp(1rem, 2vw, 1.5rem);
+	border-inline-start: 3px solid var(--accent);
+	border-radius: .5rem;
+	background: color-mix(in srgb, var(--accent) 6%, transparent);
+	overflow-wrap: anywhere;
+}
+.loop-thread-decision > :is(h3,p,ul,dl) { margin: 0; }
+.loop-thread-decision dl,
+.loop-thread-decision dl > div {
+	display: flex;
+	align-items: baseline;
+	flex-wrap: wrap;
+	gap: .4em;
+}
+.loop-thread-decision dl { column-gap: 1.25em; }
 .loop-thread-decision dt { font-weight: 650; }
-.loop-thread-decision dd { margin: 0 .75em 0 0; }
+.loop-thread-decision dd { margin: 0; }
+.loop-thread-decision button { justify-self: start; }
 .loop-committee-search ul { padding-inline-start: 0; list-style: none; }
 .loop-committee-search li button { text-align: start; }
 .loop-attention-inbox { margin: .6rem 1.15rem; }

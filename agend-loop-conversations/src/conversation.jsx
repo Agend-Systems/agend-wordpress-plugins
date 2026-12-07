@@ -46,8 +46,7 @@ function Conversation({ root }) {
 		refresh = useRef(),
 		threadRef = useRef(initialThread),
 		list = useRef(),
-		composer = useRef(null),
-		pinned = useRef(true);
+		composer = useRef(null);
 	const positions = useRef(new Map()),
 		previous = useRef({ key: null, last: null }),
 
@@ -218,27 +217,36 @@ function Conversation({ root }) {
 		const last = data.rows.at(-1)?.id,
 			prev = previous.current;
 		const marker = list.current.querySelector('[data-unread-marker]');
-		if (
-			prev.key !== key ||
-			(marker && previous.current.marker !== marker.dataset.unreadMarker)
-		) {
-			if (marker) {
-				list.current.scrollTop +=
-					marker.getBoundingClientRect().top -
-					list.current.getBoundingClientRect().top;
-			} else
-				list.current.scrollTop =
-					positions.current.get(key) ?? list.current.scrollHeight;
-			pinned.current =
-				list.current.scrollHeight -
-					list.current.scrollTop -
-					list.current.clientHeight <
-				60;
-		} else if (pinned.current)
-			list.current.scrollTop = list.current.scrollHeight;
-		else if (prev.last !== last) setNewItems(true);
-		previous.current = { key, last, marker: marker?.dataset.unreadMarker };
-	}, [data, key]);
+		const markerId = marker?.dataset.unreadMarker;
+		const changedView = prev.key !== key;
+		if (!target.current && marker && (changedView || prev.marker !== markerId)) {
+			const ownsNavigation = targetedChannel ? targetedChannel === root.dataset.channel :
+				document.querySelectorAll('.agend-conversation[data-channel]').length === 1;
+			if (prev.key || ownsNavigation) marker.scrollIntoView({ block: 'nearest' });
+		} else if (changedView && prev.key && !target.current) {
+			const offset = positions.current.get(key);
+			if (offset !== undefined) window.scrollBy(0, root.getBoundingClientRect().top - offset);
+			else root.querySelector('header')?.scrollIntoView({ block: 'nearest' });
+		} else if (!changedView && prev.last !== last && last && prev.last) {
+			const oldTail = list.current.querySelector('[data-message="' + prev.last + '"]');
+			const oldBottom = oldTail?.getBoundingClientRect().bottom;
+			const tail = list.current.lastElementChild;
+			if (oldTail && tail.getBoundingClientRect().bottom > window.innerHeight) {
+				if (oldBottom > 0 && oldBottom <= window.innerHeight + 24) tail.scrollIntoView({ block: 'end' });
+				else setNewItems(true);
+			}
+		}
+		previous.current = { key, last, marker: markerId };
+	}, [data, key, root, targetedChannel]);
+	useEffect(() => {
+		const tail = list.current?.lastElementChild;
+		if (!newItems || !tail) return;
+		const observer = new IntersectionObserver(([entry]) => {
+			if (entry.isIntersecting) setNewItems(false);
+		});
+		observer.observe(tail);
+		return () => observer.disconnect();
+	}, [newItems, data]);
 	useLayoutEffect(() => {
 		if (!highlight || positionedTarget.current === highlight || data?.key !== key) return;
 		const element = root.querySelector('[data-message="' + highlight + '"]');
@@ -297,7 +305,7 @@ function Conversation({ root }) {
 		setHighlight(target.current);
 		anchor.current = nextAnchor;
 		setLinkStatus('');
-		if (list.current) positions.current.set(key, list.current.scrollTop);
+		positions.current.set(key, root.getBoundingClientRect().top);
 		threadRef.current = row?.id || null;
 		const url = new URL(window.location.href);
 		if (
@@ -313,7 +321,6 @@ function Conversation({ root }) {
 		}
 		setThread(row);
 		setNewItems(false);
-		pinned.current = true;
 		refresh.current();
 	}
 	async function react(row, emoji, enabled) {
@@ -414,15 +421,7 @@ function Conversation({ root }) {
 						Go to next unread {data.first.parent_id ? 'reply' : 'post'}
 					</button>
 				)}
-			<div
-				className="messages"
-				ref={list}
-				onScroll={() => {
-					const n = list.current;
-					pinned.current = n.scrollHeight - n.scrollTop - n.clientHeight < 60;
-					if (pinned.current) setNewItems(false);
-				}}
-			>
+			<div className="messages" ref={list}>
 				{rows.map((row, index) => {
 					const marker = !target.current && anchor.current?.id === row.id;
 					const prior = rows[index - 1];
@@ -468,9 +467,9 @@ function Conversation({ root }) {
 			</div>
 			{newItems && (
 				<button
-					className="jump"
+					className="jump loop-new-messages"
 					onClick={() => {
-						list.current.scrollTop = list.current.scrollHeight;
+						list.current.lastElementChild?.scrollIntoView({ block: 'end' });
 						setNewItems(false);
 					}}
 				>

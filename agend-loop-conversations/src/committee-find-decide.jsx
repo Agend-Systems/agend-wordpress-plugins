@@ -88,11 +88,11 @@ export function ThreadDecision({ decision, onOpen, root }) {
 			<MessageContent root={root} content={decision.content} />
 			{(decision.owner_name || decision.due_date) && (
 				<dl>
-					{decision.owner_name && <><dt>Owner</dt><dd>{decision.owner_name}</dd></>}
+					{decision.owner_name && <div><dt>Owner</dt><dd>{decision.owner_name}</dd></div>}
 					{decision.due_date && (
-						<><dt>Due</dt><dd><time dateTime={decision.due_date}>
+						<div><dt>Due</dt><dd><time dateTime={decision.due_date}>
 							{date.format(new Date(decision.due_date + 'T00:00:00Z'))}
-						</time></dd></>
+						</time></dd></div>
 					)}
 				</dl>
 			)}
