@@ -1,0 +1,154 @@
+<?php
+defined( 'ABSPATH' ) || exit;
+
+function agend_loop_conversation_denied(): WP_Error {
+	return new WP_Error( 'community_access', 'This conversation is available to committee members.', array( 'status' => 403 ) );
+}
+
+function agend_loop_conversation_channels() {
+	$bearer = agend_apps_get_bearer_token();
+	if ( '' === $bearer ) {
+		return agend_loop_conversation_denied();
+	}
+	$result = agend_apps_api()->request( 'GET', '/loop/me/channels', array( 'bearer_token' => $bearer ) );
+	if ( is_wp_error( $result ) ) {
+		return $result;
+	}
+	if ( ! is_array( $result['data'] ?? null ) ) {
+		return new WP_Error( 'community_unavailable', 'The channel directory is unavailable.', array( 'status' => 502 ) );
+	}
+	return array_values( array_filter( $result['data'], static function ( $row ) {
+		return isset( $row['id'], $row['name'] ) && 'private' === ( $row['privacy'] ?? '' ) && empty( $row['is_archived'] );
+	} ) );
+}
+
+function agend_loop_conversation_access( $id ) {
+	$channels = agend_loop_conversation_channels();
+	if ( is_wp_error( $channels ) ) {
+		return $channels;
+	}
+	foreach ( $channels as $channel ) {
+		if ( $channel['id'] === $id ) {
+			return $channel;
+		}
+	}
+	return agend_loop_conversation_denied();
+}
+
+// Public connection settings are installed alongside the Core gateway connection.
+// Never publish an arbitrary legacy JWT or an sb_secret key as the browser key.
+function agend_loop_conversation_public_key( $key ): bool {
+	if ( str_starts_with( $key, 'sb_publishable_' ) ) {
+		return true;
+	}
+	$claims = agend_loop_conversation_claims( $key );
+	return 'anon' === ( $claims['role'] ?? '' );
+}
+
+function agend_loop_conversation_claims( $token ): array {
+	$parts = explode( '.', $token );
+	if ( 3 !== count( $parts ) ) {
+		return array();
+	}
+	$json = base64_decode( strtr( $parts[1], '-_', '+/' ), true );
+	return $json ? (array) json_decode( $json, true ) : array();
+}
+
+function agend_loop_conversation_session( $request ) {
+	$channel = agend_loop_conversation_access( $request['channel'] );
+	if ( is_wp_error( $channel ) ) {
+		return $channel;
+	}
+	$connection = agend_loop_conversation_connection();
+	$url = $connection['url'];
+	$key = $connection['key'];
+	if ( ! $url || ! agend_loop_conversation_public_key( $key ) ) {
+		return new WP_Error( 'community_configuration', 'The site administrator needs to connect Loop.', array( 'status' => 503 ) );
+	}
+	$health = agend_apps_api()->request( 'GET', '/health', array( 'unattended' => true ) );
+	if ( is_wp_error( $health ) ) {
+		return $health;
+	}
+	$account = $health['data']['account_id'] ?? '';
+	$bearer = agend_apps_get_bearer_token();
+	if ( ! wp_is_uuid( $account ) || '' === $bearer ) {
+		return agend_loop_conversation_denied();
+	}
+	$member = agend_loop_conversation_claims( $bearer )['sub'] ?? '';
+	if ( ! wp_is_uuid( $member ) ) {
+		return agend_loop_conversation_denied();
+	}
+	$cache_key = 'agend_loop_' . hash( 'sha256', $account . $member . wp_get_session_token() );
+	$session = get_transient( $cache_key );
+	if ( ! is_array( $session ) || $session['expires'] < time() + 90 ) {
+		$mint = agend_apps_api()->request( 'POST', '/mobile/me/session', array(
+			'bearer_token' => $bearer, 'body' => array( 'account_id' => $account, 'profile' => 'member' ),
+		) );
+		if ( is_wp_error( $mint ) ) {
+			return $mint;
+		}
+		$token = $mint['data']['access_token'] ?? '';
+		$claims = agend_loop_conversation_claims( $token );
+		if ( 'mobile_member' !== ( $claims['role'] ?? '' ) || $member !== ( $claims['sub'] ?? '' ) || $account !== ( $claims['mobile_account_id'] ?? '' ) || ( $claims['exp'] ?? 0 ) <= time() ) {
+			return agend_loop_conversation_denied();
+		}
+		$session = array( 'token' => $token, 'expires' => (int) $claims['exp'] );
+		set_transient( $cache_key, $session, $session['expires'] - time() );
+	}
+	return array( 'token' => $session['token'], 'expires_in' => $session['expires'] - time(),
+		'url' => $url, 'key' => $key, 'member' => $member, 'channel' => $channel['id'], 'name' => $channel['name'] );
+}
+
+function agend_loop_conversation_post( $request ) {
+	$channel = agend_loop_conversation_access( $request['channel'] );
+	if ( is_wp_error( $channel ) ) {
+		return $channel;
+	}
+	$body = $request->get_json_params();
+	$content = is_string( $body['content'] ?? null ) ? trim( $body['content'] ) : '';
+	$parent = $body['parent'] ?? null;
+	if ( '' === $content || mb_strlen( $content ) > 10000 || ( null !== $parent && ( ! is_string( $parent ) || ! wp_is_uuid( $parent ) ) ) ) {
+		return new WP_Error( 'invalid_message', 'Enter a message of up to 10,000 characters.', array( 'status' => 400 ) );
+	}
+	$auth = array( 'bearer_token' => agend_apps_get_bearer_token() );
+	if ( '' === $auth['bearer_token'] ) {
+		return agend_loop_conversation_denied();
+	}
+	if ( $parent ) {
+		$thread = agend_apps_api()->request( 'GET', '/loop/threads/' . $parent, $auth );
+		if ( is_wp_error( $thread ) ) {
+			return $thread;
+		}
+		if ( ( $thread['data']['channel_id'] ?? '' ) !== $channel['id'] ) {
+			return agend_loop_conversation_denied();
+		}
+		$path = '/loop/threads/' . $parent . '/messages';
+		$args = array( 'content' => $content );
+	} else {
+		$path = '/loop/threads';
+		$args = array( 'channel_id' => $channel['id'], 'title' => mb_substr( $content, 0, 200 ), 'content' => $content );
+	}
+	$result = agend_apps_api()->request( 'POST', $path, $auth + array( 'body' => $args ) );
+	return is_wp_error( $result ) ? $result : array( 'id' => $result['data']['thread_id'] ?? $result['data']['id'] );
+}
+
+add_action( 'rest_api_init', static function () {
+	$member = static function () { return is_user_logged_in() && function_exists( 'agend_apps_get_bearer_token' ); };
+	register_rest_route( 'agend-loop/v1', '/channels', array(
+		'methods' => 'GET', 'permission_callback' => static function () use ( $member ) { return $member() && current_user_can( 'edit_posts' ); },
+		'callback' => 'agend_loop_conversation_channels',
+	) );
+	foreach ( array( 'session', 'post' ) as $operation ) {
+		register_rest_route( 'agend-loop/v1', '/channels/(?P<channel>[a-f0-9-]{36})/' . $operation, array(
+			'methods' => 'POST', 'permission_callback' => $member, 'callback' => 'agend_loop_conversation_' . $operation,
+		) );
+	}
+} );
+
+add_filter( 'rest_post_dispatch', static function ( $response, $server, $request ) {
+	if ( str_starts_with( $request->get_route(), '/agend-loop/v1/' ) ) {
+		$response->header( 'Cache-Control', 'private, no-store' );
+		$response->header( 'Vary', 'Cookie' );
+	}
+	return $response;
+}, 10, 3 );

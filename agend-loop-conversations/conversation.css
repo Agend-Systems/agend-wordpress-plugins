@@ -1,0 +1,147 @@
+.agend-conversation {
+	--line: color-mix(in srgb, currentColor 17%, transparent);
+	--accent: var(--wp--preset--color--primary, #364467);
+	color: inherit;
+	font: inherit;
+	border: 1px solid var(--line);
+	border-radius: 1rem;
+	overflow: hidden;
+	background: var(--wp--preset--color--base, #fff);
+}
+.agend-conversation header,
+.agend-conversation form,
+.agend-conversation .byline,
+.agend-conversation .loop-actions {
+	display: flex;
+	align-items: center;
+	gap: 0.65rem;
+	flex-wrap: wrap;
+}
+.agend-conversation header,
+.agend-conversation form {
+	padding: 1rem 1.15rem;
+	justify-content: space-between;
+}
+.agend-conversation header {
+	border-bottom: 1px solid var(--line);
+}
+.agend-conversation h2 {
+	font: inherit;
+	font-size: 1.2em;
+	font-weight: 650;
+	margin: 0;
+}
+.agend-conversation small,
+.agend-conversation time {
+	font-size: 0.8em;
+	opacity: 0.72;
+}
+.agend-conversation .messages {
+	height: clamp(16rem, 52svh, 38rem);
+	overflow: auto;
+	overscroll-behavior: contain;
+	padding: 0 1.15rem;
+}
+.agend-conversation article {
+	padding: 1rem 0;
+	border-bottom: 1px solid var(--line);
+}
+.agend-conversation article:last-child {
+	border: 0;
+}
+.agend-conversation article p,
+.agend-conversation blockquote {
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+	margin: 0.3rem 0 0.65rem;
+}
+.agend-conversation blockquote {
+	margin: 0.6rem 1.15rem;
+	padding-left: 0.7rem;
+	border-left: 3px solid var(--accent);
+	max-height: 5em;
+	overflow: auto;
+}
+.agend-conversation button {
+	font: inherit;
+	cursor: pointer;
+	line-height: 1.3;
+}
+.agend-conversation .loop-actions button,
+.agend-conversation .back,
+.agend-conversation .jump {
+	border: 1px solid var(--line);
+	border-radius: 1rem;
+	background: transparent;
+	color: inherit;
+	padding: 0.35rem 0.65rem;
+	font-size: 0.85em;
+}
+.agend-conversation button[aria-pressed='true'] {
+	border-color: var(--accent);
+	background: color-mix(in srgb, var(--accent) 12%, transparent);
+}
+.agend-conversation form {
+	border-top: 1px solid var(--line);
+	align-items: end;
+}
+.agend-conversation textarea {
+	flex: 1;
+	min-width: 8rem;
+	font: inherit;
+	padding: 0.6rem;
+	border: 1px solid var(--line);
+	border-radius: 0.45rem;
+	resize: vertical;
+}
+.agend-conversation button[type='submit'] {
+	background: var(--accent);
+	color: white;
+	border: 0;
+	border-radius: 0.45rem;
+	padding: 0.7rem 1.1rem;
+}
+.agend-conversation button:disabled {
+	opacity: 0.55;
+	cursor: default;
+}
+.agend-conversation [role='alert'],
+.agend-conversation .jump {
+	margin: 0.5rem 1.15rem;
+}
+
+.agend-conversation .loop-actions {
+	justify-content: flex-start;
+	margin-top: 0.6rem;
+}
+.agend-conversation .initial {
+	width: 1.9rem;
+	height: 1.9rem;
+	border-radius: 50%;
+	background: color-mix(in srgb, var(--accent) 12%, white);
+	color: var(--accent);
+	display: inline-grid;
+	place-items: center;
+	font-size: 0.74em;
+	font-weight: 650;
+	flex: none;
+}
+.agend-conversation header small {
+	display: inline-flex;
+	align-items: center;
+	gap: 0.4rem;
+}
+.agend-conversation header small::before {
+	content: '';
+	width: 0.45rem;
+	height: 0.45rem;
+	border-radius: 50%;
+	background: currentColor;
+}
+@media (max-width: 600px) {
+	.agend-conversation .loop-actions button,
+	.agend-conversation .back {
+		min-height: 2.5rem;
+		min-width: 2.5rem;
+	}
+}

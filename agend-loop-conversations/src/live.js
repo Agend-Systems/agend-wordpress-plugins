@@ -1,0 +1,172 @@
+import { PostgrestClient } from '@supabase/postgrest-js';
+import { RealtimeClient } from '@supabase/realtime-js';
+
+const columns =
+	'id,content,created_at,parent_id,reply_count,thread_status,author:users!messages_author_id_fkey(display_name),reactions:message_reactions(id,emoji,user_id)';
+const denied = () =>
+	Object.assign(
+		new Error('This conversation is available to committee members.'),
+		{ status: 403 }
+	);
+function unwrap(result) {
+	if (result.error) throw new Error('Loop could not load this conversation.');
+	return result.data;
+}
+
+export function connect(root, notify, status, onDenied) {
+	const id = root.dataset.channel;
+	const endpoint = new URL('channels/' + id + '/', root.dataset.rest);
+	let session,
+		expires = 0,
+		inflight,
+		socket,
+		db,
+		closed = false;
+	let visibleMessages = new Set(),
+		visibleReactions = new Set();
+	async function request(path, body) {
+		const res = await fetch(new URL(path, endpoint), {
+			method: 'POST',
+			credentials: 'same-origin',
+			cache: 'no-store',
+			headers: {
+				'Content-Type': 'application/json',
+				'X-WP-Nonce': root.dataset.nonce,
+			},
+			body: JSON.stringify(body || {}),
+		});
+		if ([401, 403].includes(res.status)) {
+			onDenied();
+			throw denied();
+		}
+		if (!res.ok)
+			throw new Error('Loop could not complete the request. Please try again.');
+		return res.json();
+	}
+	async function token() {
+		if (closed) throw denied();
+		if (session && Date.now() < expires) return session.token;
+		inflight ??= request('session')
+			.then((data) => {
+				if (closed) throw denied();
+				session = data;
+				expires = Date.now() + Math.max(0, data.expires_in - 60) * 1000;
+				return data.token;
+			})
+			.finally(() => {
+				inflight = undefined;
+			});
+		return inflight;
+	}
+	async function open() {
+		await token();
+		db = new PostgrestClient(session.url + '/rest/v1', {
+			fetch: async (url, init) => {
+				const headers = new Headers(init.headers);
+				headers.set('apikey', session.key);
+				headers.set('Authorization', 'Bearer ' + (await token()));
+				return fetch(url, { ...init, headers, cache: 'no-store' });
+			},
+		});
+		socket = new RealtimeClient(session.url + '/realtime/v1', {
+			params: { apikey: session.key },
+			accessToken: token,
+		});
+		const live = socket.channel('wp-conversation:' + id);
+		for (const table of [
+			'messages',
+			'channels',
+			'message_reactions',
+			'channel_memberships',
+		]) {
+			const change = { schema: 'public', table, event: '*' };
+			if (table === 'messages') change.filter = 'channel_id=eq.' + id;
+			if (table === 'channels') change.filter = 'id=eq.' + id;
+			if (table === 'channel_memberships')
+				change.filter = 'user_id=eq.' + session.member;
+			live.on('postgres_changes', change, (event) => {
+				if (
+					table === 'message_reactions' &&
+					!visibleMessages.has(event.new?.message_id) &&
+					!visibleMessages.has(event.old?.message_id) &&
+					!visibleReactions.has(event.old?.id)
+				)
+					return;
+				notify();
+			});
+		}
+		live.subscribe((state) => {
+			if (closed) return;
+			status(state === 'SUBSCRIBED' ? 'Live' : 'Reconnecting…');
+			if (state === 'SUBSCRIBED') notify();
+		});
+		socket
+			.channel('user:' + session.member, { config: { private: true } })
+			.on('broadcast', { event: 'membership:revoked' }, ({ payload }) => {
+				if (payload.channelId === id && payload.userId === session.member)
+					onDenied();
+			})
+			.subscribe();
+	}
+	async function snapshot(parent) {
+		const member = unwrap(
+			await db
+				.from('channel_memberships')
+				.select('channel_id')
+				.eq('channel_id', id)
+				.eq('user_id', session.member)
+				.maybeSingle()
+		);
+		if (!member) throw denied();
+		const channel = unwrap(
+			await db
+				.from('channels')
+				.select('name,is_locked,is_archived')
+				.eq('id', id)
+				.maybeSingle()
+		);
+		if (!channel || channel.is_archived) throw denied();
+		let query = db
+			.from('messages')
+			.select(columns)
+			.eq('channel_id', id)
+			.eq('is_deleted', false);
+		query = parent
+			? query.eq('parent_id', parent)
+			: query.is('parent_id', null);
+		const rows = unwrap(
+			await query
+				.order('created_at', { ascending: false })
+				.order('id', { ascending: false })
+				.limit(50)
+		);
+		visibleMessages = new Set(rows.map((row) => row.id));
+		visibleReactions = new Set(
+			rows.flatMap((row) => row.reactions.map((reaction) => reaction.id))
+		);
+		return { channel, rows: rows.reverse(), member: session.member };
+	}
+	async function react(row, emoji, enabled) {
+		const table = db.from('message_reactions');
+		const own = { message_id: row.id, emoji, user_id: session.member };
+		const result = enabled
+			? await table.insert(own)
+			: await table.delete().match(own);
+		if (result.error && !(enabled && result.error.code === '23505'))
+			throw new Error('Your reaction could not be saved.');
+	}
+	return {
+		open,
+		snapshot,
+		react,
+		post: (content, parent) => request('post', { content, parent }),
+		close() {
+			closed = true;
+			if (socket) {
+				socket.removeAllChannels();
+				socket.disconnect();
+			}
+			session = null;
+		},
+	};
+}
