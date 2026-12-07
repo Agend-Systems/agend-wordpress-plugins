@@ -1,5 +1,5 @@
 // Match only the inline formatting supported by the conversation surface.
-const inline = /@\[(?<mention>[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})\]|(?<html><(?:!--|\/?[a-z][\w-]*(?=[\s/>]))[^<>\r\n]*>)|(?<marker>\*\*|__)(?<bold>[^\r\n]+?)\k<marker>|!?\[(?<label>[^\[\]\r\n]+)\]\((?<destination>(?:[^\s<>()]|\([^\s<>()]*\))+)\)|(?<bare>https?:\/\/[^\s<>"'”’]+)/gi;
+const inline = /@\[(?<mention>[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})\]|(?<html><(?:!--|\/?[a-z][\w-]*(?=[\s/>]))[^<>\r\n]*>)|(?<marker>\*\*|__)(?<bold>[^\r\n]+?)\k<marker>|!?\[(?<label>(?:@\[[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\]|[^\[\]\r\n])+)\]\((?<destination>(?:[^\s<>()]|\([^\s<>()]*\))+)\)|(?<bare>https?:\/\/[^\s<>"'”’]+)/gi;
 
 export function webUrl(value) {
 	if (!/^https?:\/\//i.test(value) || /[\\\u0000-\u0020<>"']/.test(value)) return null;

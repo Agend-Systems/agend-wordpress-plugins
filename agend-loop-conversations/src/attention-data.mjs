@@ -46,6 +46,15 @@ export function syncMentionDraft(root, key, value, selection) {
 	return draft;
 }
 
+export function applyMentionFormatting(root, key, value, edits) {
+	syncMentionDraft(root, key, value);
+	// Offsets refer to the original draft. Applying from the end keeps earlier offsets valid.
+	for (const edit of [...edits].reverse()) {
+		value = value.slice(0, edit.start) + edit.text + value.slice(edit.end);
+		syncMentionDraft(root, key, value, edit);
+	}
+}
+
 export function placeMention(root, key, value, { start, end }, person) {
 	const text = '@' + person.display_name;
 	const next = value.slice(0, start) + text + ' ' + value.slice(end);

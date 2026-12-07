@@ -80,12 +80,12 @@ export function CommitteeSearch({ search, onOpen }) {
 	);
 }
 
-export function ThreadDecision({ decision, onOpen }) {
+export function ThreadDecision({ decision, onOpen, root }) {
 	if (!decision) return null;
 	return (
 		<section className="loop-thread-decision" aria-label="Thread decision">
 			<h3>Decision</h3>
-			<MessageContent content={decision.content} />
+			<MessageContent root={root} content={decision.content} />
 			{(decision.owner_name || decision.due_date) && (
 				<dl>
 					{decision.owner_name && <><dt>Owner</dt><dd>{decision.owner_name}</dd></>}

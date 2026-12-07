@@ -1,6 +1,7 @@
 import { AttachmentPicker, uploadLoopAttachment, useAttachments } from './attachments';
 import { ComposerToolbar } from './composer-toolbar';
 import { MentionPicker, encodeMentions, clearMentionDraft } from './attention';
+import { applyMentionFormatting } from './attention-data.mjs';
 const React = window.wp.element;
 
 export function MessageComposer({ root, targetKind, targetId, draftKey, field, value, mentions, onChange, attempts, send, onSaved, label, autoFocus, privateMessage }) {
@@ -38,7 +39,8 @@ export function MessageComposer({ root, targetKind, targetId, draftKey, field, v
 		}
 	}
 	return <form className={'loop-compose' + (privateMessage ? ' loop-dm-compose' : '')} onSubmit={submit} {...files.dragProps}>
-		<ComposerToolbar field={field} value={value} onChange={onChange} disabled={busy}>
+		<ComposerToolbar field={field} value={value} onChange={onChange} disabled={busy}
+			onFormat={mentions ? (draft, edits) => applyMentionFormatting(root, draftKey, draft, edits) : undefined}>
 			<AttachmentPicker draft={files} disabled={busy} />
 			{mentions && <MentionPicker draftKey={draftKey} root={root} composer={field} value={value} onChange={onChange} disabled={busy} />}
 		</ComposerToolbar>

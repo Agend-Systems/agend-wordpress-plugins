@@ -164,7 +164,7 @@ function agend_loop_conversation_post( $request ) {
 	if ( '' === $auth['bearer_token'] ) {
 		return agend_loop_conversation_denied();
 	}
-	if ( $attachments ) {
+	if ( $attachments || isset( $body['request_id'] ) ) {
 		return agend_loop_attachment_post( $channel['id'], $parent, $content, $body, $auth );
 	}
 	if ( $parent ) {

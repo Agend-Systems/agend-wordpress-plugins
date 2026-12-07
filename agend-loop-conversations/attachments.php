@@ -19,8 +19,8 @@ function agend_loop_attachment_ids( $value ): bool {
 
 function agend_loop_attachment_post( $channel, $parent, $content, array $body, array $auth ) {
 	$request_id = $body['request_id'] ?? '';
-	$attachments = $body['attachments'] ?? null;
-	if ( ! is_string( $request_id ) || ! wp_is_uuid( $request_id ) || ! agend_loop_attachment_ids( $attachments ) || ! $attachments ) {
+	$attachments = $body['attachments'] ?? array();
+	if ( ! is_string( $request_id ) || ! wp_is_uuid( $request_id ) || ! agend_loop_attachment_ids( $attachments ) || ( ! $attachments && '' === $content ) ) {
 		return agend_loop_attachment_invalid();
 	}
 	$result = agend_loop_conversation_request( 'POST', '/loop/me/attachments/post', $auth + array( 'body' => array(

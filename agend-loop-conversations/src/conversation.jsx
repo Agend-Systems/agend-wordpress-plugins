@@ -386,7 +386,7 @@ function Conversation({ root }) {
 						Copy thread link
 					</button>
 					{data.channel.channel_type === 'committee' && <ThreadMute root={root} threadId={thread.id} />}
-					{data.decision?.decision && <ThreadDecision decision={data.decision.decision} onOpen={openMessage} />}
+					{data.decision?.decision && <ThreadDecision root={root} decision={data.decision.decision} onOpen={openMessage} />}
 				</>
 			)}
 			{linkStatus && (
