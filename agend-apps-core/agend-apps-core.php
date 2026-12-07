@@ -4,7 +4,7 @@
  * Plugin URI:        https://agend.com.au
  * Update URI:        https://agend-systems.github.io/agend-wordpress-plugins/agend-apps-core
  * Description:       Foundational plugin for the Agend Apps ecosystem. Provides the API client, REST proxy endpoints, and admin configuration for all Agend sibling plugins.
- * Version:           1.106.1
+ * Version:           1.107.0
  * Author:            Agend
  * Author URI:        https://agend.com.au
  * Text Domain:       agend-apps-core
@@ -25,7 +25,7 @@ if ( ! defined( 'ABSPATH' ) ) {
  *
  * @var string
  */
-define( 'AGEND_APPS_CORE_VERSION', '1.106.1' );
+define( 'AGEND_APPS_CORE_VERSION', '1.107.0' );
 
 /**
  * Absolute path to the plugin directory, with trailing slash.
@@ -121,6 +121,9 @@ require_once AGEND_APPS_CORE_DIR . 'includes/records/detail-login.php';
 // `wp-cron.php` contexts that do not otherwise run the full bootstrap.
 require_once AGEND_APPS_CORE_DIR . 'includes/class-agend-apps-updater.php';
 agend_apps_updater_boot();
+
+// Register before Gravity Forms fires gform_loaded during plugins_loaded.
+require_once AGEND_APPS_CORE_DIR . 'includes/integrations/gravity-forms/bootstrap.php';
 
 // Redacted API log. Loaded unconditionally, ahead of the bootstrap, so the
 // prune runs from `wp-cron.php` and sibling plugins can call

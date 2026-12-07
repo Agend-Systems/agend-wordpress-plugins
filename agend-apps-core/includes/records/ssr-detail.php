@@ -102,6 +102,17 @@ function agend_apps_records_ssr_any_detail_template(): bool {
 }
 
 function agend_apps_records_ssr_maybe_render_detail(): void {
+	// Gravity Forms processes standard and iframe postbacks on wp:9. Delay
+	// event templates only; every other record keeps its existing wp:5 order.
+	if ( class_exists( 'GFForms' ) && '' !== (string) get_query_var( 'event' ) ) {
+		add_action( 'wp', 'agend_apps_records_ssr_render_detail', 10 );
+		return;
+	}
+	agend_apps_records_ssr_render_detail();
+}
+
+/** Resolves and renders the detail after any form submission processing. */
+function agend_apps_records_ssr_render_detail(): void {
 	// Front-end main document requests only.
 	if ( is_admin() || wp_doing_ajax() || is_feed() || is_embed() ) {
 		return;
