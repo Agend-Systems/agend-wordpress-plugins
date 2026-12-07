@@ -1991,6 +1991,25 @@ if ( ! class_exists( 'WP_REST_Server' ) ) {
 	}
 }
 
+if ( ! function_exists( 'wp_is_uuid' ) ) {
+	function wp_is_uuid( $uuid ): bool {
+		return is_string( $uuid ) && 1 === preg_match( '/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/iD', $uuid );
+	}
+}
+
+if ( ! function_exists( 'wp_unique_id' ) ) {
+	function wp_unique_id( string $prefix = '' ): string {
+		static $id = 0;
+		return $prefix . (string) ++$id;
+	}
+}
+
+if ( ! function_exists( 'esc_textarea' ) ) {
+	function esc_textarea( $text ): string {
+		return htmlspecialchars( (string) $text, ENT_QUOTES, 'UTF-8' );
+	}
+}
+
 if ( ! class_exists( 'WP_REST_Request' ) ) {
 	/**
 	 * Minimal WP_REST_Request stand-in: a test builds one and sets params
@@ -2002,6 +2021,8 @@ if ( ! class_exists( 'WP_REST_Request' ) ) {
 
 		/** @var array<string, mixed> */
 		private array $params = array();
+
+		private array $url_params = array();
 
 		/** @var array<string, string> */
 		private array $headers = array();
@@ -2021,6 +2042,14 @@ if ( ! class_exists( 'WP_REST_Request' ) ) {
 
 		public function set_param( string $key, $value ): void {
 			$this->params[ $key ] = $value;
+		}
+
+		public function set_url_params( array $params ): void {
+			$this->url_params = $params;
+		}
+
+		public function get_url_params(): array {
+			return $this->url_params;
 		}
 
 		public function get_param( string $key ) {

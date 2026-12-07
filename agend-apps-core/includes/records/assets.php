@@ -320,6 +320,21 @@ function agend_apps_records_register_assets(): void {
 		true
 	);
 	wp_register_style(
+		'agend-apps-records-form',
+		agend_apps_records_asset_url( 'css/agend-form.css' ),
+		array(),
+		AGEND_APPS_CORE_VERSION
+	);
+	wp_register_script(
+		'agend-apps-records-form',
+		agend_apps_records_asset_url( 'js/agend-form.js' ),
+		array( 'agend-apps-captcha-client', 'wp-i18n' ),
+		AGEND_APPS_CORE_VERSION,
+		true
+	);
+	wp_set_script_translations( 'agend-apps-records-form', 'agend-apps-core' );
+
+	wp_register_style(
 		'agend-apps-records-credential-check',
 		agend_apps_records_asset_url( 'css/credential-check.css' ),
 		array(),
