@@ -36,6 +36,9 @@
     <testsuite name="agend-directory-sync">
       <directory suffix="Test.php">agend-directory-sync/tests</directory>
     </testsuite>
+    <testsuite name="agend-loop-conversations">
+      <directory suffix="Test.php">agend-loop-conversations/tests</directory>
+    </testsuite>
     <testsuite name="agend-loop-sync">
       <directory suffix="Test.php">agend-loop-sync/tests</directory>
     </testsuite>
