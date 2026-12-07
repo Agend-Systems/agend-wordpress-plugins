@@ -24,6 +24,7 @@ function Conversation({ root }) {
 		refresh = useRef(),
 		threadRef = useRef(null),
 		list = useRef(),
+		composer = useRef(null),
 		pinned = useRef(true);
 	const positions = useRef(new Map()),
 		previous = useRef({ key: null, last: null }),
@@ -128,6 +129,18 @@ function Conversation({ root }) {
 			document.removeEventListener('visibilitychange', wake);
 		};
 	}, [root, attempt]);
+	const loaded = Boolean(data);
+	useLayoutEffect(() => {
+		const field = composer.current;
+		if (!loaded || !field) return;
+		if (
+			document.activeElement !== document.body &&
+			!root.contains(document.activeElement)
+		)
+			return;
+		field.focus({ preventScroll: true });
+		field.setSelectionRange(field.value.length, field.value.length);
+	}, [key, loaded, root]);
 	useLayoutEffect(() => {
 		if (!list.current || !data || data.key !== key) return;
 		const last = data.rows.at(-1)?.id,
@@ -302,6 +315,7 @@ function Conversation({ root }) {
 				(!data.channel.is_locked && thread?.thread_status !== 'resolved' ? (
 					<form onSubmit={send}>
 						<textarea
+							ref={composer}
 							aria-label={thread ? 'Write a reply' : 'Write a message'}
 							placeholder={thread ? 'Write a reply…' : 'Write a message…'}
 							maxLength={10000}
