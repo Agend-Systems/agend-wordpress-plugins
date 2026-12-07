@@ -224,7 +224,7 @@ final class Agend_WooCommerce_Bridge_Reconcile {
 			$reason           = isset( $item['reason'] ) && is_string( $item['reason'] ) ? $item['reason'] : 'unspecified';
 			$skips[ $reason ] = ( $skips[ $reason ] ?? 0 ) + 1;
 		}
-		ksort( $skips );
+		ksort( $skips, SORT_STRING );
 		$reasons = array();
 		foreach ( $skips as $reason => $count ) {
 			$reasons[] = $reason . ': ' . $count;
