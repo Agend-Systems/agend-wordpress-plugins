@@ -1,5 +1,6 @@
 import { PostgrestClient } from '@supabase/postgrest-js';
 import { RealtimeClient } from '@supabase/realtime-js';
+import { postWordPress } from './wp-rest.mjs';
 import {
 	hideEmailDisplayNames,
 	readProfileEnrichment,
@@ -33,53 +34,14 @@ export function connect(root, notify, status, onDenied) {
 		closed = false;
 	let visibleMessages = new Set(),
 		visibleReactions = new Set();
-	async function request(path, body, retryNonce = true, signal) {
-		const res = await fetch(endpoints[path], {
-			method: 'POST',
-			credentials: 'same-origin',
-			cache: 'no-store',
-			headers: {
-				'Content-Type': 'application/json',
-				'X-WP-Nonce': root.dataset.nonce,
-			},
-			body: JSON.stringify(body || {}),
-			signal,
-		});
-		if (
-			res.status === 403 &&
-			(
-				await res
-					.clone()
-					.json()
-					.catch(() => ({}))
-			).code === 'rest_cookie_invalid_nonce'
-		) {
-			if (!retryNonce)
-				throw new Error(
-					'Your session could not be refreshed. Please try again.'
-				);
-			const renewed = await fetch(root.dataset.nonceUrl, {
-				credentials: 'same-origin',
-				cache: 'no-store',
-				signal,
-			});
-			const nonce = (await renewed.text()).trim();
-			if (renewed.ok && /^[a-z0-9]{10}$/i.test(nonce)) {
-				root.dataset.nonce = nonce;
-				return request(path, body, false, signal);
-			}
-			if (nonce !== '0' && nonce !== '-1')
-				throw new Error(
-					'Your session could not be refreshed. Please try again.'
-				);
-		}
-		if ([401, 403].includes(res.status)) {
+	async function request(path, body, signal) {
+		try {
+			return await postWordPress(root, endpoints[path], body, signal);
+		} catch (error) {
+			if (![401, 403].includes(error.status)) throw error;
 			if (path !== 'profile') onDenied();
 			throw denied();
 		}
-		if (!res.ok)
-			throw new Error('Loop could not complete the request. Please try again.');
-		return res.json();
 	}
 	async function token() {
 		if (closed) throw denied();
@@ -267,7 +229,7 @@ export function connect(root, notify, status, onDenied) {
 				photo: readProfilePhoto(db, session?.url, id, authorId, messageId, signal),
 				enrichment: readProfileEnrichment(
 					(body, requestSignal) =>
-						endpoints.profile && request('profile', body, true, requestSignal),
+						endpoints.profile && request('profile', body, requestSignal),
 					messageId,
 					signal
 				),

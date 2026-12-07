@@ -2,16 +2,19 @@
 /**
  * Plugin Name: Agend Loop Conversations
  * Description: A live, member-only Loop conversation on a WordPress page.
- * Version: 0.4.0
+ * Version: 0.5.0
  * Requires Plugins: agend-apps-core
  * Text Domain: agend-loop-conversations
  */
 defined( 'ABSPATH' ) || exit;
 
+define( 'AGEND_LOOP_CONVERSATIONS_VERSION', '0.5.0' );
+
 require_once __DIR__ . '/rest.php';
 require_once __DIR__ . '/profile.php';
 require_once __DIR__ . '/directory.php';
 require_once __DIR__ . '/settings.php';
+require_once __DIR__ . '/direct-messages.php';
 
 function agend_loop_conversation_render( $attributes ): string {
 	$id = (string) ( $attributes['channel'] ?? '' );
@@ -21,9 +24,7 @@ function agend_loop_conversation_render( $attributes ): string {
 	if ( ! is_user_logged_in() ) {
 		return sprintf( '<p><a href="%s">%s</a></p>', esc_url( wp_login_url( agend_loop_reader_url( get_permalink() ) ) ), esc_html__( 'Sign in to join this conversation', 'agend-loop-conversations' ) );
 	}
-	wp_enqueue_style( 'agend-loop-conversation' );
-	wp_enqueue_script( 'agend-loop-conversation' );
-	return sprintf(
+	return agend_loop_dm_mount( 'link' ) . sprintf(
 		'<div class="agend-conversation" data-permalink="%s" %s><p role="status">%s</p></div>',
 		esc_url( get_permalink() ),
 		agend_loop_connection_attributes( $id ),
@@ -32,9 +33,9 @@ function agend_loop_conversation_render( $attributes ): string {
 }
 
 add_action( 'init', static function () {
-	wp_register_style( 'agend-loop-conversation', plugins_url( 'conversation.css', __FILE__ ), array(), '0.4.0' );
-	wp_register_script( 'agend-loop-conversation', plugins_url( 'conversation.js', __FILE__ ), array( 'wp-element' ), '0.4.0', true );
-	wp_register_script( 'agend-loop-editor', plugins_url( 'editor.js', __FILE__ ), array( 'wp-blocks', 'wp-element', 'wp-block-editor', 'wp-components', 'wp-api-fetch' ), '0.4.0', true );
+	wp_register_style( 'agend-loop-conversation', plugins_url( 'conversation.css', __FILE__ ), array(), AGEND_LOOP_CONVERSATIONS_VERSION );
+	wp_register_script( 'agend-loop-conversation', plugins_url( 'conversation.js', __FILE__ ), array( 'wp-element' ), AGEND_LOOP_CONVERSATIONS_VERSION, true );
+	wp_register_script( 'agend-loop-editor', plugins_url( 'editor.js', __FILE__ ), array( 'wp-blocks', 'wp-element', 'wp-block-editor', 'wp-components', 'wp-api-fetch' ), AGEND_LOOP_CONVERSATIONS_VERSION, true );
 	register_block_type( 'agend/loop-conversation', array(
 		'api_version' => 3, 'title' => 'Loop Conversation', 'category' => 'widgets',
 		'attributes' => array( 'channel' => array( 'type' => 'string' ) ),

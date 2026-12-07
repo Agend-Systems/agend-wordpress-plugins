@@ -67,7 +67,7 @@ function agend_loop_committee_shell( $pages, $menu = false ) {
 	if ( $menu ) {
 		return '<span data-loop-menu>' . $entries . '<span data-loop-count hidden></span></span>';
 	}
-	return '<div class="agend-committees" data-loop-directory><p role="status">Loading committees…</p>' . $entries . '</div>';
+	return agend_loop_dm_mount( 'link' ) . '<div class="agend-committees" data-loop-directory><p role="status">Loading committees…</p>' . $entries . '</div>';
 }
 
 add_shortcode( 'agend_loop_committees', static function ( $attributes ) {

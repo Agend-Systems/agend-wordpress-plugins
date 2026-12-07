@@ -82,6 +82,11 @@ function agend_loop_conversation_session( $request ) {
 	if ( is_wp_error( $channel ) ) {
 		return $channel;
 	}
+	$session = agend_loop_member_session();
+	return is_wp_error( $session ) ? $session : $session + array( 'channel' => $channel['id'], 'name' => $channel['name'] );
+}
+
+function agend_loop_member_session() {
 	$connection = agend_loop_conversation_connection();
 	$url = $connection['url'];
 	$key = $connection['key'];
@@ -119,7 +124,7 @@ function agend_loop_conversation_session( $request ) {
 		set_transient( $cache_key, $session, $session['expires'] - time() );
 	}
 	return array( 'token' => $session['token'], 'expires_in' => $session['expires'] - time(),
-		'url' => $url, 'key' => $key, 'member' => $member, 'channel' => $channel['id'], 'name' => $channel['name'] );
+		'url' => $url, 'key' => $key, 'member' => $member, 'account' => $account );
 }
 
 function agend_loop_conversation_post( $request ) {

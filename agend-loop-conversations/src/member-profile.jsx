@@ -1,3 +1,4 @@
+import { openDirectMessage } from './direct-messages';
 import { displayName } from './profile-data.mjs';
 
 const React = window.wp.element;
@@ -62,6 +63,7 @@ function MemberProfile({ name, authorId, messageId, loadProfile, snapshot }) {
 	const card = React.useRef(null);
 	const closeButton = React.useRef(null);
 	const directoryLink = React.useRef(null);
+	const messageButton = React.useRef(null);
 	const id = React.useId();
 	const enrichment = profileResult?.messageId === messageId ? profileResult.value : null;
 
@@ -136,7 +138,8 @@ function MemberProfile({ name, authorId, messageId, loadProfile, snapshot }) {
 
 	React.useLayoutEffect(() => {
 		function showEnrichment(value) {
-			if (!value?.directoryUrl && document.activeElement === directoryLink.current) {
+			if ((!value?.directoryUrl && document.activeElement === directoryLink.current) ||
+				(!value?.canMessage && document.activeElement === messageButton.current)) {
 				closeButton.current?.focus({ preventScroll: true });
 			}
 			setProfileResult(value ? { messageId, value } : null);
@@ -198,9 +201,9 @@ function MemberProfile({ name, authorId, messageId, loadProfile, snapshot }) {
 								close(true);
 							}
 							if (event.key === 'Tab') {
-								const nextInCard = event.shiftKey
-									? event.target === directoryLink.current
-									: directoryLink.current && event.target === closeButton.current;
+								const controls = [closeButton.current, directoryLink.current, messageButton.current].filter(Boolean);
+								const index = controls.indexOf(event.target);
+								const nextInCard = controls[index + (event.shiftKey ? -1 : 1)];
 								// Resume the conversation's tab order when leaving the portal.
 								if (!nextInCard) close(true);
 							}
@@ -241,6 +244,15 @@ function MemberProfile({ name, authorId, messageId, loadProfile, snapshot }) {
 								>
 									View directory profile
 								</a>
+							)}
+							{enrichment?.canMessage === true && (
+								<button type="button" ref={messageButton} className="loop-profile-message"
+									onClick={() => {
+										close();
+										openDirectMessage(messageId, name, () => trigger.current?.focus({ preventScroll: true }));
+									}}>
+									Message
+								</button>
 							)}
 						</div>
 					</div>,

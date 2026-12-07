@@ -61,6 +61,7 @@ export async function readProfileEnrichment(request, message, signal) {
 		if (!uuid.test(message) || signal?.aborted) return result;
 		const data = await request({ message }, signal);
 		if (signal?.aborted) return result;
+		if (data?.canMessage === true) result.canMessage = true;
 		if (Array.isArray(data?.badges)) {
 			const badges = data.badges
 				.filter((badge) => typeof badge === 'string')

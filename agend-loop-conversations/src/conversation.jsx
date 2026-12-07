@@ -1,5 +1,7 @@
 import { connect } from './live';
+import { startDirectMessages } from './direct-messages';
 import { Message } from './message';
+import { MessageContent } from './message-content';
 import { MessageAuthor } from './member-profile';
 import { startDirectories, conversationUrl } from './committees';
 const React = window.wp.element;
@@ -332,7 +334,9 @@ function Conversation({ root }) {
 					<div className="byline loop-thread-byline">
 						<MessageAuthor key={thread.id} row={thread} loadProfile={loadProfile} snapshot={data} />
 					</div>
-					<blockquote data-message={thread.id}>{thread.content}</blockquote>
+					<blockquote data-message={thread.id}>
+						<MessageContent content={thread.content} />
+					</blockquote>
 					<button
 						type="button"
 						className="back copy-link"
@@ -483,3 +487,4 @@ document
 	);
 
 startDirectories();
+startDirectMessages();

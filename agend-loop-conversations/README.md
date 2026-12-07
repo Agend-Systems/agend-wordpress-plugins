@@ -26,6 +26,14 @@ Select an author’s name or initials to see their mini profile. The card shows 
 
 Installations with a custom Directory app origin can set `AGEND_LOOP_DIRECTORY_URL` in wp-config.php. If WordPress reaches the same Supabase project at a different address from the browser, set `AGEND_LOOP_SUPABASE_INTERNAL_URL` to the server-side project origin. When WordPress needs a different internal origin to check public Directory pages, set `AGEND_LOOP_DIRECTORY_INTERNAL_URL` to that origin. The member-facing link always uses the public Directory origin.
 
+## Private messages
+
+The connected site key needs `loop.dms.browse` and `loop.dms.manage`, and the connected organisation must enable direct messages. A linked member can open **Private messages** above a committee conversation or the committee directory. To place the link elsewhere, add `[agend_loop_messages_link]` to a Shortcode block or widget. The link displays the count of unread private messages for that member. The inbox is available to eligible members without a committee membership at `/?loop_inbox=1` relative to the site's home URL.
+
+Choose **Message** on an eligible discussion author's profile to open the private composer. The first send checks the author's recipient preference and current shared committee access. After a send succeeds, **Open in private inbox** opens the saved conversation. Copy the conversation URL from that page to return to it after sign-in. WordPress and Loop use the same transcript and read position.
+
+The inbox uses content-free change notices to reconcile from the member gateway. It also refreshes periodically and when the browser comes back online or becomes visible. Allow signed-in requests to the inbox and Loop REST endpoints to bypass shared caches.
+
 ## Pilot coverage
 
 The screen shows up to 50 posts or replies at once, starting at the unread item when it predates the latest 50. Members can reply and toggle three emoji reactions. Returning to a tab or reconnecting reconciles with the saved conversation. A denied member session clears the conversation. Text drafts remain in this browser tab while it is open.
@@ -35,3 +43,5 @@ Run `npm ci` and `npm run build` inside the plugin directory after changing the 
 The browser regression test posts one reply from a second member. Run it against a test site with Chrome installed. First open the channel in Loop as the WordPress reader to clear existing activity. In the plugin directory, run `npm run test:browser` with `DIRECTORY_URL`, `LOOP_URL`, `THREAD_TEXT`, `WP_SESSION` and `LOOP_SESSION`. The session settings are paths to local Playwright storage-state files for different test members. Set `COMMITTEE_NAME` when testing a committee other than Education Committee.
 
 Run `node --test tests/member-profile-data.test.mjs` to check the profile field filters. Run `node tests/member-profile.cjs` with `COMMITTEE_URL`, `WP_SESSION`, `PROFILE_AUTHOR` and `PROFILE_REPLY_AUTHOR` to exercise the card in Chrome. Choose a post with a reply from the second named author. Supply `PROFILE_ROLE` to check the first author's committee role and `DENIED_WP_SESSION` to include a signed-in non-member.
+
+Run `npm run test:dm` in the plugin directory after building the bundle and installing the root npm dependencies. The Chromium fixture exercises the WordPress browser flows with a simulated gateway. Set `WP_TEST_REACT_ROOT` to the path containing the React and ReactDOM dependencies if they are installed outside the repository root.
