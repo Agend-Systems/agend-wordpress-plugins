@@ -4,6 +4,7 @@ import test from 'node:test';
 import {
 	displayName,
 	hideEmailDisplayNames,
+	readProfileEnrichment,
 	readProfilePhoto,
 } from '../src/profile-data.mjs';
 
@@ -59,6 +60,56 @@ test('limits photo selection to the named author of a visible channel message an
 	);
 	assert.doesNotMatch(`${photo}?token=secret`, photoUrl);
 	assert.deepEqual(calls[7], ['abortSignal', signal]);
+});
+
+test('requests enrichment by concrete message and accepts only badge labels and a safe directory link', async () => {
+	const signal = new AbortController().signal;
+	const result = await readProfileEnrichment(
+		async (body, requestSignal) => {
+			assert.deepEqual(body, { message: messageId });
+			assert.equal(requestSignal, signal);
+			return {
+				badges: [' Sample badge ', 'Sample badge', '', 42],
+				directoryUrl: 'https://directory.example/organisation/named-directory/listing/member',
+			};
+		},
+		messageId,
+		signal
+	);
+	assert.deepEqual(result, {
+		badges: ['Sample badge'],
+		directoryUrl: 'https://directory.example/organisation/named-directory/listing/member',
+	});
+});
+
+test('treats enrichment failures and cancellation as missing details', async () => {
+	const empty = { badges: [], directoryUrl: null };
+	const request = async () => {
+		throw new Error('Offline');
+	};
+	assert.deepEqual(await readProfileEnrichment(request, messageId), empty);
+	for (const directoryUrl of [
+		'javascript:alert(1)',
+		'http://directory.example/organisation/directory/listing/member',
+		'https://reader:password@directory.example/organisation/directory/listing/member',
+	]) {
+		assert.deepEqual(
+			await readProfileEnrichment(async () => ({ directoryUrl }), messageId),
+			empty
+		);
+	}
+	const controller = new AbortController();
+	assert.deepEqual(
+		await readProfileEnrichment(
+			async () => {
+				controller.abort();
+				return { badges: ['Stale badge'] };
+			},
+			messageId,
+			controller.signal
+		),
+		empty
+	);
 });
 
 test('rejects returned avatar URLs outside the allowed storage object and cache marker', async () => {

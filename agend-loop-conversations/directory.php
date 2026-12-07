@@ -14,9 +14,9 @@ function agend_loop_reader_url( $url ) {
 
 function agend_loop_connection_attributes( $id ) {
 	return sprintf(
-		'data-channel="%s" data-session-url="%s" data-post-url="%s" data-nonce-url="%s" data-nonce="%s"',
+		'data-channel="%s" data-session-url="%s" data-post-url="%s" data-profile-url="%s" data-nonce-url="%s" data-nonce="%s"',
 		esc_attr( $id ), esc_url( rest_url( 'agend-loop/v1/channels/' . $id . '/session' ) ),
-		esc_url( rest_url( 'agend-loop/v1/channels/' . $id . '/post' ) ),
+		esc_url( rest_url( 'agend-loop/v1/channels/' . $id . '/post' ) ), esc_url( rest_url( 'agend-loop/v1/channels/' . $id . '/profile' ) ),
 		esc_url( admin_url( 'admin-ajax.php?action=rest-nonce' ) ), esc_attr( wp_create_nonce( 'wp_rest' ) )
 	);
 }

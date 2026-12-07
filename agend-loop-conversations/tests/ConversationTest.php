@@ -4,12 +4,32 @@ declare( strict_types=1 );
 namespace Agend\Tests\Loop;
 
 use Agend\Tests\TestCase;
+use Agend_Test_WP;
 use PHPUnit\Framework\Attributes\Test;
 
 require_once AGEND_TESTS_ROOT . '/agend-apps-core/includes/class-agend-apps-api.php';
 require_once AGEND_TESTS_ROOT . '/agend-loop-conversations/agend-loop-conversations.php';
 
 final class ConversationTest extends TestCase {
+	private const ACCOUNT = '08563a7a-0a0b-412a-ae48-85a240f48639';
+	private const CHANNEL = 'e12dc1b4-129d-4bb1-8013-1a229b894682';
+	private const AUTHOR = '9ad50218-8bbd-4b50-8d10-c0e0c12d1706';
+	private const MESSAGE = 'e9565832-c282-4b84-a850-9a2b3f52801c';
+
+	private function committee_session(): array {
+		return array(
+			'url' => 'https://data.example.test',
+			'key' => 'sb_publishable_fixture',
+			'channel' => self::CHANNEL,
+			'token' => 'eyJ.' . rtrim( base64_encode( json_encode( array( 'mobile_account_id' => self::ACCOUNT ) ) ), '=' ) . '.fixture',
+		);
+	}
+
+	private function queue_rows( ...$rows ): void {
+		foreach ( $rows as $response ) {
+			Agend_Test_WP::$canned_responses[] = array( 'status' => 200, 'body' => json_encode( $response ) );
+		}
+	}
 	#[Test]
 	public function a_sign_in_return_url_preserves_only_valid_conversation_identifiers(): void {
 		$prior = $_GET;
@@ -59,5 +79,139 @@ final class ConversationTest extends TestCase {
 		self::assertTrue( agend_loop_conversation_public_key( $jwt( 'anon' ) ) );
 		self::assertFalse( agend_loop_conversation_public_key( 'sb_secret_test' ) );
 		self::assertFalse( agend_loop_conversation_public_key( $jwt( 'service_role' ) ) );
+	}
+
+	#[Test]
+	public function a_directory_link_preserves_its_named_route_and_uses_the_selected_listings_consent(): void {
+		$named = array(
+			'account' => array( 'slug' => 'organisation' ),
+			'listing' => array( 'slug' => 'sample-member', 'directory' => array( 'path' => 'community-practice', 'is_default' => false ) ),
+			'show_badges' => true,
+		);
+		$default = $named;
+		$default['listing']['directory'] = array( 'path' => 'directory', 'is_default' => true );
+		$default['show_badges'] = false;
+		$unsafe = $default;
+		$unsafe['listing']['slug'] = '../another-listing';
+
+		self::assertSame(
+			array( 'path' => '/organisation/community-practice/listing/sample-member', 'show_badges' => true ),
+			agend_loop_profile_listing( array( $unsafe, $named ) )
+		);
+		self::assertSame(
+			array( 'path' => '/organisation/directory/listing/sample-member', 'show_badges' => false ),
+			agend_loop_profile_listing( array( $named, $default ) )
+		);
+		self::assertNull( agend_loop_profile_listing( array( $unsafe ) ) );
+	}
+
+	#[Test]
+	public function the_profile_data_api_uses_the_viewer_token_only_for_private_reads(): void {
+		$connection = array( 'url' => 'https://data.example.test', 'key' => 'sb_publishable_fixture' );
+		Agend_Test_WP::$canned_responses = array(
+			array( 'status' => 200, 'body' => '[{"author_id":"member"}]' ),
+			array( 'status' => 200, 'body' => '[{"badge_name":"Sample badge"}]' ),
+			array( 'status' => 403, 'body' => '[{"badge_name":"Private badge"}]' ),
+			array( 'status' => 200, 'body' => '{"error":"Unexpected response"}' ),
+		);
+
+		self::assertSame( array( array( 'author_id' => 'member' ) ), agend_loop_profile_rows( $connection, 'messages', array( 'select' => 'author_id' ), 'viewer-token' ) );
+		self::assertSame( 'Bearer viewer-token', Agend_Test_WP::$requests[0]['headers']['Authorization'] );
+		self::assertSame( array( array( 'badge_name' => 'Sample badge' ) ), agend_loop_profile_rows( $connection, 'user_badges', array( 'select' => 'badge_name' ) ) );
+		self::assertArrayNotHasKey( 'Authorization', Agend_Test_WP::$requests[1]['headers'] );
+		self::assertSame( 'sb_publishable_fixture', Agend_Test_WP::$requests[1]['headers']['apikey'] );
+		self::assertSame( array(), agend_loop_profile_rows( $connection, 'user_badges', array() ) );
+		self::assertSame( array(), agend_loop_profile_rows( $connection, 'user_badges', array() ) );
+	}
+
+	#[Test]
+	public function a_missing_or_reassigned_message_author_does_not_trigger_public_lookups(): void {
+		$request = new \WP_REST_Request( 'POST' );
+		$request->set_body( '{"message":"guessed-author","author_id":"' . self::AUTHOR . '"}' );
+		$empty = array( 'badges' => array(), 'directoryUrl' => null );
+		self::assertSame( $empty, agend_loop_conversation_profile( $request ) );
+		self::assertSame( array(), Agend_Test_WP::$requests );
+
+		$this->queue_rows( array() );
+		self::assertSame( $empty, agend_loop_profile_enrichment( $this->committee_session(), self::MESSAGE ) );
+		self::assertCount( 1, Agend_Test_WP::$requests );
+		$message_url = rawurldecode( Agend_Test_WP::$requests[0]['url'] );
+		self::assertStringContainsString( '&id=eq.' . self::MESSAGE, $message_url );
+		self::assertStringContainsString( '&channel_id=eq.' . self::CHANNEL, $message_url );
+		self::assertStringContainsString( '&channel.account_id=eq.' . self::ACCOUNT, $message_url );
+		self::assertStringContainsString( '&is_deleted=eq.false', $message_url );
+		self::assertStringContainsString( '&author.display_name=not.match.', $message_url );
+
+		$this->queue_rows( array( array( 'author_id' => self::AUTHOR ) ), array() );
+		self::assertSame( $empty, agend_loop_profile_enrichment( $this->committee_session(), self::MESSAGE ) );
+		self::assertCount( 3, Agend_Test_WP::$requests );
+		self::assertStringContainsString( '&user_id=eq.' . self::AUTHOR, rawurldecode( Agend_Test_WP::$requests[2]['url'] ) );
+	}
+
+	#[Test]
+	public function a_named_public_listing_controls_badges_and_uses_the_organisations_courses(): void {
+		update_option( 'agend_apps_root_url_for_tests', 'https://api.agend.info' );
+		$messages = array( array( 'author_id' => self::AUTHOR ) );
+		$memberships = array( array( 'user_id' => self::AUTHOR ) );
+		$listing = array(
+			'account' => array( 'slug' => 'organisation' ),
+			'listing' => array( 'slug' => 'sample-member', 'directory' => array( 'path' => 'community-practice', 'is_default' => false ) ),
+			'show_badges' => false,
+		);
+		$directory_url = 'https://directory.agend.info/organisation/community-practice/listing/sample-member';
+		$page = array( 'status' => 200, 'body' => '', 'headers' => array( 'content-type' => 'text/html; charset=utf-8' ) );
+
+		$this->queue_rows( $messages, $memberships, array() );
+		self::assertSame( array( 'badges' => array(), 'directoryUrl' => null ), agend_loop_profile_enrichment( $this->committee_session(), self::MESSAGE ) );
+		$listing_query = rawurldecode( Agend_Test_WP::$requests[2]['url'] );
+		self::assertStringContainsString( 'listing:directory_scoped_public_listings!inner', $listing_query );
+		self::assertStringContainsString( '&account_id=eq.' . self::ACCOUNT, $listing_query );
+		self::assertStringContainsString( '&user_id=eq.' . self::AUTHOR, $listing_query );
+		self::assertStringContainsString( '&listing.listed=eq.true', $listing_query );
+		self::assertStringContainsString( '&listing.directory.visibility=eq.public', $listing_query );
+
+		$this->queue_rows( $messages, $memberships, array( $listing ) );
+		Agend_Test_WP::$canned_responses[] = $page;
+		self::assertSame( array( 'badges' => array(), 'directoryUrl' => $directory_url ), agend_loop_profile_enrichment( $this->committee_session(), self::MESSAGE ) );
+		self::assertCount( 7, Agend_Test_WP::$requests );
+		self::assertSame( 'HEAD', Agend_Test_WP::$requests[6]['method'] );
+		self::assertSame( $directory_url, Agend_Test_WP::$requests[6]['url'] );
+		self::assertSame( array( 'Accept' => 'text/html', 'Cache-Control' => 'no-cache' ), Agend_Test_WP::$requests[6]['headers'] );
+
+		$listing['show_badges'] = true;
+		$this->queue_rows( $messages, $memberships, array( $listing ) );
+		Agend_Test_WP::$canned_responses[] = $page;
+		$this->queue_rows( array( array( 'badge_name' => 'Sample badge' ) ) );
+		self::assertSame( array( 'badges' => array( 'Sample badge' ), 'directoryUrl' => $directory_url ), agend_loop_profile_enrichment( $this->committee_session(), self::MESSAGE ) );
+		$badge_query = rawurldecode( Agend_Test_WP::$requests[11]['url'] );
+		self::assertStringContainsString( '&user_id=eq.' . self::AUTHOR, $badge_query );
+		self::assertStringContainsString( '&is_public=eq.true', $badge_query );
+		self::assertStringContainsString( '&course.owner_account_id=eq.' . self::ACCOUNT, $badge_query );
+
+		$this->queue_rows( $messages, $memberships, array( $listing ) );
+		$disabled_page = $page;
+		$disabled_page['status'] = 404;
+		Agend_Test_WP::$canned_responses[] = $disabled_page;
+		self::assertSame( array( 'badges' => array(), 'directoryUrl' => null ), agend_loop_profile_enrichment( $this->committee_session(), self::MESSAGE ) );
+		self::assertCount( 16, Agend_Test_WP::$requests );
+	}
+
+	#[Test]
+	public function an_unreachable_or_redirecting_directory_page_fails_closed_without_retry(): void {
+		$origin = 'https://directory.example.test';
+		$path = '/organisation/directory/listing/sample-member';
+		Agend_Test_WP::$canned_responses = array(
+			array( 'error' => new \WP_Error( 'http_request_failed', 'Timeout' ) ),
+			array( 'status' => 302, 'body' => '', 'headers' => array( 'content-type' => 'text/html' ) ),
+			array( 'status' => 200, 'body' => '', 'headers' => array( 'content-type' => 'application/json' ) ),
+		);
+		Agend_Test_WP::$request_observer = static function ( $url, $args ) {
+			self::assertSame( 0, $args['redirection'] );
+			self::assertSame( 3, $args['timeout'] );
+		};
+		self::assertFalse( agend_loop_profile_directory_reachable( $origin, $path ) );
+		self::assertFalse( agend_loop_profile_directory_reachable( $origin, $path ) );
+		self::assertFalse( agend_loop_profile_directory_reachable( $origin, $path ) );
+		self::assertCount( 3, Agend_Test_WP::$requests );
 	}
 }

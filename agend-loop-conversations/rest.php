@@ -161,7 +161,7 @@ add_action( 'rest_api_init', static function () {
 		'methods' => 'GET', 'permission_callback' => static function () use ( $member ) { return $member() && current_user_can( 'edit_posts' ); },
 		'callback' => 'agend_loop_conversation_channels',
 	) );
-	foreach ( array( 'session', 'post' ) as $operation ) {
+	foreach ( array( 'session', 'post', 'profile' ) as $operation ) {
 		register_rest_route( 'agend-loop/v1', '/channels/(?P<channel>[a-f0-9-]{36})/' . $operation, array(
 			'methods' => 'POST', 'permission_callback' => $member, 'callback' => 'agend_loop_conversation_' . $operation,
 		) );

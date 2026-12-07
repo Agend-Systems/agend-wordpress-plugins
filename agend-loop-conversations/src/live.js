@@ -1,6 +1,10 @@
 import { PostgrestClient } from '@supabase/postgrest-js';
 import { RealtimeClient } from '@supabase/realtime-js';
-import { hideEmailDisplayNames, readProfilePhoto } from './profile-data.mjs';
+import {
+	hideEmailDisplayNames,
+	readProfileEnrichment,
+	readProfilePhoto,
+} from './profile-data.mjs';
 
 const authorColumns = 'author:users!messages_author_id_fkey(display_name)';
 const columns = `id,author_id,content,created_at,parent_id,reply_count,thread_status,${authorColumns},reactions:message_reactions(id,emoji,user_id)`;
@@ -19,6 +23,7 @@ export function connect(root, notify, status, onDenied) {
 	const endpoints = {
 		session: root.dataset.sessionUrl,
 		post: root.dataset.postUrl,
+		profile: root.dataset.profileUrl,
 	};
 	let session,
 		expires = 0,
@@ -28,7 +33,7 @@ export function connect(root, notify, status, onDenied) {
 		closed = false;
 	let visibleMessages = new Set(),
 		visibleReactions = new Set();
-	async function request(path, body, retryNonce = true) {
+	async function request(path, body, retryNonce = true, signal) {
 		const res = await fetch(endpoints[path], {
 			method: 'POST',
 			credentials: 'same-origin',
@@ -38,6 +43,7 @@ export function connect(root, notify, status, onDenied) {
 				'X-WP-Nonce': root.dataset.nonce,
 			},
 			body: JSON.stringify(body || {}),
+			signal,
 		});
 		if (
 			res.status === 403 &&
@@ -55,11 +61,12 @@ export function connect(root, notify, status, onDenied) {
 			const renewed = await fetch(root.dataset.nonceUrl, {
 				credentials: 'same-origin',
 				cache: 'no-store',
+				signal,
 			});
 			const nonce = (await renewed.text()).trim();
 			if (renewed.ok && /^[a-z0-9]{10}$/i.test(nonce)) {
 				root.dataset.nonce = nonce;
-				return request(path, body, false);
+				return request(path, body, false, signal);
 			}
 			if (nonce !== '0' && nonce !== '-1')
 				throw new Error(
@@ -67,7 +74,7 @@ export function connect(root, notify, status, onDenied) {
 				);
 		}
 		if ([401, 403].includes(res.status)) {
-			onDenied();
+			if (path !== 'profile') onDenied();
 			throw denied();
 		}
 		if (!res.ok)
@@ -258,6 +265,12 @@ export function connect(root, notify, status, onDenied) {
 			return {
 				role: profileRole(authorId, signal),
 				photo: readProfilePhoto(db, session?.url, id, authorId, messageId, signal),
+				enrichment: readProfileEnrichment(
+					(body, requestSignal) =>
+						endpoints.profile && request('profile', body, true, requestSignal),
+					messageId,
+					signal
+				),
 			};
 		},
 		async read(item) {

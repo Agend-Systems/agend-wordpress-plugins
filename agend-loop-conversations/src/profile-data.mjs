@@ -54,3 +54,30 @@ export async function readProfilePhoto(
 		return null;
 	}
 }
+
+export async function readProfileEnrichment(request, message, signal) {
+	const result = { badges: [], directoryUrl: null };
+	try {
+		if (!uuid.test(message) || signal?.aborted) return result;
+		const data = await request({ message }, signal);
+		if (signal?.aborted) return result;
+		if (Array.isArray(data?.badges)) {
+			const badges = data.badges
+				.filter((badge) => typeof badge === 'string')
+				.map((badge) => badge.trim())
+				.filter(Boolean);
+			result.badges = [...new Set(badges)];
+		}
+		if (typeof data?.directoryUrl === 'string') {
+			const url = new URL(data.directoryUrl);
+			const local = ['localhost', '127.0.0.1'].includes(url.hostname);
+			const trustedScheme =
+				url.protocol === 'https:' || (url.protocol === 'http:' && local);
+			if (trustedScheme && !url.username && !url.password)
+				result.directoryUrl = url.href;
+		}
+	} catch {
+		// Missing enrichment leaves the member's basic profile available.
+	}
+	return result;
+}

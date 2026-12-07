@@ -57,10 +57,13 @@ function MemberProfile({ name, authorId, messageId, loadProfile, snapshot }) {
 	const [open, setOpen] = React.useState(false);
 	const [role, setRole] = React.useState(null);
 	const [avatarUrl, setAvatarUrl] = React.useState(null);
+	const [profileResult, setProfileResult] = React.useState(null);
 	const trigger = React.useRef(null);
 	const card = React.useRef(null);
 	const closeButton = React.useRef(null);
+	const directoryLink = React.useRef(null);
 	const id = React.useId();
+	const enrichment = profileResult?.messageId === messageId ? profileResult.value : null;
 
 	function close(restoreFocus = false) {
 		if (restoreFocus) trigger.current?.focus({ preventScroll: true });
@@ -131,8 +134,17 @@ function MemberProfile({ name, authorId, messageId, loadProfile, snapshot }) {
 		};
 	}, [open]);
 
-	React.useEffect(() => {
-		if (!open || !snapshot) return;
+	React.useLayoutEffect(() => {
+		function showEnrichment(value) {
+			if (!value?.directoryUrl && document.activeElement === directoryLink.current) {
+				closeButton.current?.focus({ preventScroll: true });
+			}
+			setProfileResult(value ? { messageId, value } : null);
+		}
+		if (!open || !snapshot) {
+			showEnrichment(null);
+			return;
+		}
 		const controller = new AbortController();
 		const requests = loadProfile(authorId, messageId, controller.signal);
 		requests.role.then((value) => {
@@ -141,6 +153,11 @@ function MemberProfile({ name, authorId, messageId, loadProfile, snapshot }) {
 		requests.photo.then((value) => {
 			if (!controller.signal.aborted) setAvatarUrl(value);
 		});
+		requests.enrichment
+			.catch(() => null)
+			.then((value) => {
+				if (!controller.signal.aborted) showEnrichment(value);
+			});
 		return () => controller.abort();
 	}, [open, authorId, messageId, loadProfile, snapshot]);
 
@@ -180,15 +197,16 @@ function MemberProfile({ name, authorId, messageId, loadProfile, snapshot }) {
 								event.stopPropagation();
 								close(true);
 							}
-							// The portal sits outside the conversation's normal tab order.
-							if (event.key === 'Tab') close(true);
+							if (event.key === 'Tab') {
+								const nextInCard = event.shiftKey
+									? event.target === directoryLink.current
+									: directoryLink.current && event.target === closeButton.current;
+								// Resume the conversation's tab order when leaving the portal.
+								if (!nextInCard) close(true);
+							}
 						}}
 					>
 						<Avatar name={name} url={avatarUrl} />
-						<div className="loop-profile-details">
-							<strong id={`${id}-name`}>{name}</strong>
-							<span aria-live="polite">{role}</span>
-						</div>
 						<button
 							ref={closeButton}
 							className="loop-profile-close"
@@ -198,6 +216,33 @@ function MemberProfile({ name, authorId, messageId, loadProfile, snapshot }) {
 						>
 							<span aria-hidden="true">×</span>
 						</button>
+						<div className="loop-profile-details">
+							<strong id={`${id}-name`}>{name}</strong>
+							<span className="loop-profile-role" aria-live="polite">{role}</span>
+							{enrichment?.badges.length > 0 && (
+								<ul
+									className="loop-profile-badges"
+									aria-label="Achievements"
+									role="list"
+								>
+									{enrichment.badges.map((badge) => (
+											<li key={badge}>{badge}</li>
+										))}
+								</ul>
+							)}
+							{enrichment?.directoryUrl && (
+								<a
+									ref={directoryLink}
+									className="loop-profile-directory-link"
+									href={enrichment.directoryUrl}
+									target="_blank"
+									rel="noopener noreferrer"
+									aria-description="Opens in a new tab"
+								>
+									View directory profile
+								</a>
+							)}
+						</div>
 					</div>,
 					document.body
 				)}

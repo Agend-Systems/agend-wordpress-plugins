@@ -22,7 +22,9 @@ In a thread, **Copy thread link** gives the member a WordPress URL. The site ret
 
 ## Member profiles
 
-Select an author’s name or initials to see their mini profile. The card shows their display name, their Loop account photo when available, and their role in the current committee when visible to the reader. Escape or **Close profile** returns focus to the author. Opening the card keeps the current discussion and its draft in place.
+Select an author’s name or initials to see their mini profile. The card shows their display name, their Loop account photo when available, and their role in the current committee when visible to the reader. Escape or **Close profile** returns focus to the author. Opening the card keeps the current discussion and its draft in place. **View directory profile** opens the author’s published listing in a public directory for the connected organisation. When that listing enables badge display, the card also shows the author’s public course badges from the organisation.
+
+Installations with a custom Directory app origin can set `AGEND_LOOP_DIRECTORY_URL` in wp-config.php. If WordPress reaches the same Supabase project at a different address from the browser, set `AGEND_LOOP_SUPABASE_INTERNAL_URL` to the server-side project origin. When WordPress needs a different internal origin to check public Directory pages, set `AGEND_LOOP_DIRECTORY_INTERNAL_URL` to that origin. The member-facing link always uses the public Directory origin.
 
 ## Pilot coverage
 

@@ -183,11 +183,38 @@
 	min-width: 0;
 	overflow-wrap: anywhere;
 }
-.agend-loop-member-card .loop-profile-details span {
+.agend-loop-member-card .loop-profile-role {
 	display: block;
 	font-size: 0.875em;
 }
+.agend-loop-member-card .loop-profile-badges {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 0.35rem;
+	margin: 0.5rem 0 0;
+	padding: 0;
+	list-style: none;
+	font-size: 0.8em;
+}
+.agend-loop-member-card .loop-profile-badges li {
+	margin: 0;
+	padding: 0.2rem 0.5rem;
+	border: 1px solid color-mix(in srgb, currentColor 16%, transparent);
+	border-radius: 0.5rem;
+	background: color-mix(in srgb, currentColor 6%, transparent);
+}
+.agend-loop-member-card .loop-profile-directory-link {
+	display: inline-flex;
+	align-items: center;
+	min-height: 2.75rem;
+	margin-top: 0.25rem;
+	color: inherit;
+	font-size: 0.875em;
+	text-decoration: underline;
+	text-underline-offset: 0.15em;
+}
 .agend-loop-member-card .loop-profile-close {
+	order: 1;
 	flex: none;
 	display: grid;
 	place-items: center;
@@ -206,7 +233,8 @@
 	background: color-mix(in srgb, currentColor 9%, transparent);
 }
 .agend-conversation .loop-profile-trigger:focus-visible,
-.agend-loop-member-card .loop-profile-close:focus-visible {
+.agend-loop-member-card .loop-profile-close:focus-visible,
+.agend-loop-member-card .loop-profile-directory-link:focus-visible {
 	outline: 2px solid currentColor;
 	outline-offset: 2px;
 }

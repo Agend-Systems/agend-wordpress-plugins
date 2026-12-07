@@ -10,9 +10,14 @@ const {
 	PROFILE_AUTHOR: author,
 	PROFILE_REPLY_AUTHOR: replyAuthor,
 	PROFILE_ROLE: profileRole,
+	PROFILE_BADGES: profileBadges,
+	PROFILE_DIRECTORY_URL: directoryUrl,
+	PROFILE_DIRECTORY_HEADING: directoryHeading,
+	PROFILE_SCREENSHOT: profileScreenshot,
 } = process.env;
 const profileButtonName = (name) => 'View profile for ' + name;
 const sessionEndpoint = /\/agend-loop\/v1\/channels\/[a-f0-9-]+\/session\/?$/;
+const profileEndpoint = /\/agend-loop\/v1\/channels\/[a-f0-9-]+\/profile\/?$/;
 const signInLabel = 'Sign in to join this conversation';
 const deniedText = 'This conversation is available to committee members.';
 
@@ -49,6 +54,19 @@ class CommitteePage {
 		return this.page.getByRole('dialog', { name, exact: true });
 	}
 
+	async checkProfileBounds(profile) {
+		const bounds = await profile.boundingBox();
+		const viewport = this.page.viewportSize();
+		assert.ok(
+			bounds &&
+				bounds.x >= 0 &&
+				bounds.y >= 0 &&
+				bounds.x + bounds.width <= viewport.width &&
+				bounds.y + bounds.height <= viewport.height,
+			'The entire profile should fit within the phone viewport'
+		);
+	}
+
 	async checkProfile(trigger, name, activationKey, expectedRole) {
 		const profile = this.profile(name);
 		await trigger.focus();
@@ -62,16 +80,7 @@ class CommitteePage {
 			/\b[^\s@]+@[^\s@]+\b/,
 			'Private contact details should stay out of the profile'
 		);
-		const bounds = await profile.boundingBox();
-		const viewport = this.page.viewportSize();
-		assert.ok(
-			bounds &&
-				bounds.x >= 0 &&
-				bounds.y >= 0 &&
-				bounds.x + bounds.width <= viewport.width &&
-				bounds.y + bounds.height <= viewport.height,
-			'The entire profile should fit within the phone viewport'
-		);
+		await this.checkProfileBounds(profile);
 		const close = profile.getByRole('button', { name: 'Close profile' });
 		await close.waitFor();
 		assert.ok(
@@ -147,6 +156,91 @@ class CommitteePage {
 		console.log('Passed open-profile cleanup after an injected session revalidation 403.');
 	}
 
+	async verifyPublicProfile() {
+		await this.open();
+		await this.openChannel();
+		const post = this.conversation.getByRole('article', { name: author, exact: true });
+		const replies = post.getByRole('button', { name: /^\d+ repl(?:y|ies)$/i });
+		await replies.first().click();
+		const reply = this.conversation.getByRole('textbox', { name: 'Write a reply' });
+		const draft = 'Unsent directory profile regression draft';
+		await reply.fill(draft);
+		const trigger = this.profileButton(this.conversation, author).first();
+		await trigger.press('Enter');
+		const profile = this.profile(author);
+		await profile.waitFor();
+		if (profileBadges) {
+			const badges = profile.getByRole('list', { name: 'Achievements' });
+			const expectedBadges = JSON.parse(profileBadges);
+			for (const label of expectedBadges) {
+				await badges.getByText(label, { exact: true }).waitFor({ timeout: 10000 });
+			}
+			assert.deepEqual(
+				(await badges.getByRole('listitem').allTextContents()).sort(),
+				expectedBadges.sort()
+			);
+			console.log('Passed public achievement badge verification.');
+		}
+		const close = profile.getByRole('button', { name: 'Close profile' });
+		const link = profile.getByRole('link', { name: 'View directory profile' });
+		if (directoryUrl) await link.waitFor({ timeout: 10000 });
+		await this.checkProfileBounds(profile);
+		if (profileScreenshot) await profile.screenshot({ path: profileScreenshot });
+		if (!directoryUrl) return;
+
+		await close.press('Tab');
+		assert.ok(await link.evaluate((element) => element === document.activeElement));
+		await this.checkLinkDuringRefresh(link);
+		await link.press('Shift+Tab');
+		assert.ok(await close.evaluate((element) => element === document.activeElement));
+		await close.press('Tab');
+		await link.press('Tab');
+		await profile.waitFor({ state: 'detached' });
+		assert.ok(
+			await this.conversation.evaluate((element) => element.contains(document.activeElement))
+		);
+
+		await trigger.press('Enter');
+		await link.waitFor();
+		await close.press('Tab');
+		const [directory] = await Promise.all([
+			this.page.waitForEvent('popup'),
+			this.page.keyboard.press('Enter'),
+		]);
+		await directory.waitForURL(directoryUrl);
+		await directory.getByRole('heading', { name: directoryHeading, exact: true }).waitFor();
+		assert.equal(await directory.evaluate(() => window.opener === null), true);
+		assert.equal(await reply.inputValue(), draft);
+		console.log('Passed keyboard navigation to the loaded member profile in a new tab with the reply draft intact.');
+	}
+
+	async checkLinkDuringRefresh(link) {
+		let resume;
+		const release = new Promise((resolve) => {
+			resume = resolve;
+		});
+		await this.page.route(
+			profileEndpoint,
+			async (route) => {
+				await release;
+				await route.continue();
+			},
+			{ times: 1 }
+		);
+		const refreshedRequest = this.page.waitForRequest(profileEndpoint);
+		const refreshedResponse = this.page.waitForResponse(profileEndpoint);
+		await this.page.evaluate(() => window.dispatchEvent(new Event('online')));
+		try {
+			await refreshedRequest;
+			assert.ok(await link.isVisible());
+			assert.ok(await link.evaluate((element) => element === document.activeElement));
+		} finally {
+			resume();
+			assert.equal((await refreshedResponse).status(), 200);
+		}
+		console.log('Passed directory link visibility and focus during a conversation refresh.');
+	}
+
 	async verifyNoAccess(storageState) {
 		await this.open();
 		if (storageState) {
@@ -170,10 +264,20 @@ async function verifyMemberProfile() {
 			'Set COMMITTEE_URL, WP_SESSION, PROFILE_AUTHOR and PROFILE_REPLY_AUTHOR.'
 		);
 	}
+	if (Boolean(directoryUrl) !== Boolean(directoryHeading)) {
+		throw new Error('Set PROFILE_DIRECTORY_URL and PROFILE_DIRECTORY_HEADING together.');
+	}
 	const browser = await chromium.launch({
 		channel: process.env.CHROME_CHANNEL || 'chrome',
 	});
 	try {
+		if (profileBadges || directoryUrl) {
+			const publicProfile = await browser.newPage({
+				storageState: WP_SESSION,
+				viewport: { width: 390, height: 844 },
+			});
+			await new CommitteePage(publicProfile).verifyPublicProfile();
+		}
 		const member = await browser.newPage({
 			storageState: WP_SESSION,
 			viewport: { width: 390, height: 844 },
