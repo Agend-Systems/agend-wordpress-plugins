@@ -1,4 +1,5 @@
 import { MessageAuthor } from './member-profile';
+import { MessageContent } from './message-content';
 import { displayName } from './profile-data.mjs';
 
 const React = window.wp.element;
@@ -47,7 +48,9 @@ export function Message({
 					{time.format(new Date(row.created_at))}
 				</time>
 			</div>
-			<p>{row.content}</p>
+			<p>
+				<MessageContent content={row.content} />
+			</p>
 			<div className="loop-actions">
 				{emojis.map((emoji) => {
 					const matches = row.reactions.filter((r) => r.emoji === emoji),

@@ -1,5 +1,6 @@
 import { PostgrestClient } from '@supabase/postgrest-js';
 import { RealtimeClient } from '@supabase/realtime-js';
+import { postWordPress } from './wp-rest.mjs';
 import {
 	hideEmailDisplayNames,
 	readProfileEnrichment,
@@ -31,55 +32,15 @@ export function connect(root, notify, status, onDenied) {
 		socket,
 		db,
 		closed = false;
-	let visibleMessages = new Set(),
-		visibleReactions = new Set();
-	async function request(path, body, retryNonce = true, signal) {
-		const res = await fetch(endpoints[path], {
-			method: 'POST',
-			credentials: 'same-origin',
-			cache: 'no-store',
-			headers: {
-				'Content-Type': 'application/json',
-				'X-WP-Nonce': root.dataset.nonce,
-			},
-			body: JSON.stringify(body || {}),
-			signal,
-		});
-		if (
-			res.status === 403 &&
-			(
-				await res
-					.clone()
-					.json()
-					.catch(() => ({}))
-			).code === 'rest_cookie_invalid_nonce'
-		) {
-			if (!retryNonce)
-				throw new Error(
-					'Your session could not be refreshed. Please try again.'
-				);
-			const renewed = await fetch(root.dataset.nonceUrl, {
-				credentials: 'same-origin',
-				cache: 'no-store',
-				signal,
-			});
-			const nonce = (await renewed.text()).trim();
-			if (renewed.ok && /^[a-z0-9]{10}$/i.test(nonce)) {
-				root.dataset.nonce = nonce;
-				return request(path, body, false, signal);
-			}
-			if (nonce !== '0' && nonce !== '-1')
-				throw new Error(
-					'Your session could not be refreshed. Please try again.'
-				);
-		}
-		if ([401, 403].includes(res.status)) {
+	let visibleMessages = new Set();
+	async function request(path, body, signal) {
+		try {
+			return await postWordPress(root, endpoints[path], body, signal);
+		} catch (error) {
+			if (![401, 403].includes(error.status)) throw error;
 			if (path !== 'profile') onDenied();
 			throw denied();
 		}
-		if (!res.ok)
-			throw new Error('Loop could not complete the request. Please try again.');
-		return res.json();
 	}
 	async function token() {
 		if (closed) throw denied();
@@ -114,27 +75,38 @@ export function connect(root, notify, status, onDenied) {
 		for (const table of directory
 			? ['messages', 'channels', 'channel_memberships']
 			: ['messages', 'channels', 'message_reactions', 'channel_memberships']) {
-			const change = { schema: 'public', table, event: '*' };
+			const change = { schema: 'public', table };
 			if (table === 'messages') change.filter = 'channel_id=eq.' + id;
 			if (table === 'channels') change.filter = 'id=eq.' + id;
 			if (table === 'channel_memberships')
 				change.filter = 'user_id=eq.' + session.member;
-			live.on('postgres_changes', change, (event) => {
-				if (
-					table === 'message_reactions' &&
-					!visibleMessages.has(event.new?.message_id) &&
-					!visibleMessages.has(event.old?.message_id) &&
-					!visibleReactions.has(event.old?.id)
-				)
-					return;
-				notify();
-			});
+			for (const event of ['INSERT', 'UPDATE']) {
+				live.on('postgres_changes', { ...change, event }, ({ new: row }) => {
+					if (table === 'message_reactions' && !visibleMessages.has(row?.message_id)) return;
+					notify();
+				});
+			}
 		}
 		live.subscribe((state) => {
 			if (closed) return;
 			status(state === 'SUBSCRIBED' ? 'Live' : 'Reconnecting…');
 			if (state === 'SUBSCRIBED') notify();
 		});
+		const invalidations = {
+			schema: 'public',
+			table: 'loop_committee_invalidations',
+			filter: 'channel_id=eq.' + id,
+		};
+		const reconcile = () => {
+			if (!closed) notify();
+		};
+		socket
+			.channel('wp-conversation-invalidations:' + id)
+			.on('postgres_changes', { ...invalidations, event: 'INSERT' }, reconcile)
+			.on('postgres_changes', { ...invalidations, event: 'UPDATE' }, reconcile)
+			.subscribe((state) => {
+				if (state === 'SUBSCRIBED') reconcile();
+			});
 		socket
 			.channel('user:' + session.member, { config: { private: true } })
 			.on('broadcast', { event: 'membership:revoked' }, ({ payload }) => {
@@ -224,9 +196,6 @@ export function connect(root, notify, status, onDenied) {
 			);
 		}
 		visibleMessages = new Set(rows.map((row) => row.id));
-		visibleReactions = new Set(
-			rows.flatMap((row) => row.reactions.map((reaction) => reaction.id))
-		);
 		return {
 			channel,
 			parent: rootMessage,
@@ -267,7 +236,7 @@ export function connect(root, notify, status, onDenied) {
 				photo: readProfilePhoto(db, session?.url, id, authorId, messageId, signal),
 				enrichment: readProfileEnrichment(
 					(body, requestSignal) =>
-						endpoints.profile && request('profile', body, true, requestSignal),
+						endpoints.profile && request('profile', body, requestSignal),
 					messageId,
 					signal
 				),
