@@ -82,11 +82,11 @@ function agend_loop_conversation_session( $request ) {
 	if ( is_wp_error( $channel ) ) {
 		return $channel;
 	}
-	$session = agend_loop_member_session();
+	$session = agend_loop_wordpress_session();
 	return is_wp_error( $session ) ? $session : $session + array( 'channel' => $channel['id'], 'name' => $channel['name'] );
 }
 
-function agend_loop_member_session() {
+function agend_loop_wordpress_session() {
 	$connection = agend_loop_conversation_connection();
 	$url = $connection['url'];
 	$key = $connection['key'];
@@ -106,25 +106,43 @@ function agend_loop_member_session() {
 	if ( ! wp_is_uuid( $member ) ) {
 		return agend_loop_conversation_denied();
 	}
-	$cache_key = 'agend_loop_' . hash( 'sha256', $account . $member . wp_get_session_token() );
-	$session = get_transient( $cache_key );
-	if ( ! is_array( $session ) || $session['expires'] < time() + 90 ) {
+	$now = time();
+	$cache_key = 'agend_loop_wp_' . hash( 'sha256', $account . $member . wp_get_session_token() );
+	$token = get_transient( $cache_key );
+	$expiry = agend_loop_wordpress_session_expiry( $token, $member, $account );
+	if ( $expiry <= $now + 90 ) {
 		$mint = agend_loop_conversation_request( 'POST', '/mobile/me/session', array(
-			'bearer_token' => $bearer, 'body' => array( 'account_id' => $account, 'profile' => 'member' ),
+			'bearer_token' => $bearer, 'body' => array( 'account_id' => $account, 'purpose' => 'wordpress_loop' ),
 		) );
 		if ( is_wp_error( $mint ) ) {
 			return $mint;
 		}
 		$token = $mint['data']['access_token'] ?? '';
-		$claims = agend_loop_conversation_claims( $token );
-		if ( 'mobile_member' !== ( $claims['role'] ?? '' ) || $member !== ( $claims['sub'] ?? '' ) || $account !== ( $claims['mobile_account_id'] ?? '' ) || ( $claims['exp'] ?? 0 ) <= time() ) {
+		$expiry = agend_loop_wordpress_session_expiry( $token, $member, $account );
+		$now = time();
+		if ( $expiry <= $now ) {
 			return agend_loop_conversation_denied();
 		}
-		$session = array( 'token' => $token, 'expires' => (int) $claims['exp'] );
-		set_transient( $cache_key, $session, $session['expires'] - time() );
+		set_transient( $cache_key, $token, $expiry - $now );
 	}
-	return array( 'token' => $session['token'], 'expires_in' => $session['expires'] - time(),
+	return array( 'token' => $token, 'expires_in' => $expiry - $now,
 		'url' => $url, 'key' => $key, 'member' => $member, 'account' => $account );
+}
+
+/** Only forward an account-bound browser credential returned by the gateway. */
+function agend_loop_wordpress_session_expiry( $token, $member, $account ): int {
+	$claims = is_string( $token ) ? agend_loop_conversation_claims( $token ) : array();
+	if ( 'wordpress_loop' !== ( $claims['role'] ?? null )
+		|| 'wordpress_loop' !== ( $claims['mobile_purpose'] ?? null )
+		|| 'agend-mobile' !== ( $claims['aud'] ?? null )
+		|| 'member' !== ( $claims['mobile_scope'] ?? null )
+		|| 2 !== ( $claims['mobile_contract_version'] ?? null )
+		|| $member !== ( $claims['sub'] ?? null )
+		|| $account !== ( $claims['mobile_account_id'] ?? null )
+		|| ! is_int( $claims['exp'] ?? null ) ) {
+		return 0;
+	}
+	return $claims['exp'];
 }
 
 function agend_loop_conversation_post( $request ) {

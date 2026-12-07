@@ -12,7 +12,18 @@ function agend_loop_dm_route( $operation, array $body ) {
 	$uuid = static fn( $value ) => is_string( $value ) && wp_is_uuid( $value );
 	$base = '/loop/me/dms';
 	if ( 'inbox' === $operation ) {
-		return array( 'GET', $base, array() );
+		$before_time = $body['beforeMessageAt'] ?? null;
+		$before_id = $body['beforeConversationId'] ?? null;
+		if ( null === $before_time && null === $before_id ) {
+			return array( 'GET', $base, array() );
+		}
+		if ( ! is_string( $before_time ) || strlen( $before_time ) > 40 || ! $uuid( $before_id ) ) {
+			return new WP_Error( 'invalid_private_inbox_cursor', 'This inbox page could not be loaded.', array( 'status' => 400 ) );
+		}
+		return array( 'GET', $base, array( 'query' => array(
+			'beforeMessageAt' => $before_time,
+			'beforeConversationId' => $before_id,
+		) ) );
 	}
 	if ( 'eligibility' === $operation && $uuid( $message ) ) {
 		return array( 'GET', $base . '/eligibility', array( 'query' => array( 'messageId' => $message ) ) );
@@ -84,7 +95,7 @@ add_action( 'rest_api_init', static function () {
 				if ( is_wp_error( $inbox ) ) {
 					return $inbox;
 				}
-				$session = agend_loop_member_session();
+				$session = agend_loop_wordpress_session();
 				return is_wp_error( $session ) && 403 === ( $session->get_error_data()['status'] ?? null ) ? agend_loop_dm_denied() : $session;
 			}
 			$result = agend_loop_dm_request( $operation, (array) $request->get_json_params() );

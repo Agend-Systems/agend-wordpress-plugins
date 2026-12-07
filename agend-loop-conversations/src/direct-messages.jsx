@@ -1,5 +1,5 @@
 import { directMessageClient } from './dm-live';
-import { compareMessages, dmUuid, mergeMessages, sendAttempt } from './dm-data.mjs';
+import { compareMessages, dmUuid, loadInbox, mergeMessages, sendAttempt } from './dm-data.mjs';
 import { MessageContent } from './message-content';
 import { displayName } from './profile-data.mjs';
 
@@ -66,7 +66,7 @@ function DirectMessages({ roots }) {
 			}
 			running = true;
 			try {
-				const data = await api.request('inbox');
+				const data = await loadInbox((cursor) => api.request('inbox', cursor));
 				if (!active) return;
 				setInbox(data.conversations);
 				setStatus('ready');
@@ -82,6 +82,8 @@ function DirectMessages({ roots }) {
 				if (denied(error)) {
 					setInbox(null);
 					setMember(null);
+					setOpened(null);
+					setCompose(null);
 					setDrafts({});
 					attempts.current.clear();
 					api.stopListening();

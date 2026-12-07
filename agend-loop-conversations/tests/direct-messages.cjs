@@ -31,6 +31,8 @@ const reads = [];
 let messages = [];
 let unread = false;
 let allowed = true;
+let pagedInbox = [];
+let denyNextInboxPage = false;
 let origin;
 
 function send(response, value, code = 200) {
@@ -62,6 +64,15 @@ const server = createServer(async (request, response) => {
 		if (path === '/committee/session' || path === '/dms/session') return send(response, sessions);
 		if (path === '/committee/profile') return send(response, { badges: [], canMessage: body.message === source });
 		if (!allowed) return send(response, { code: 'private_conversation_unavailable' }, 403);
+		if (path === '/dms/inbox' && pagedInbox.length) {
+			if (body.beforeConversationId && denyNextInboxPage) {
+				return send(response, { code: 'private_conversation_unavailable' }, 403);
+			}
+			const after = body.beforeConversationId
+				? pagedInbox.findIndex((row) => row.id === body.beforeConversationId && row.last_message_at === body.beforeMessageAt) + 1
+				: 0;
+			return send(response, { member, conversations: pagedInbox.slice(after, after + 50) });
+		}
 		if (path === '/dms/inbox') return send(response, { member, conversations: messages.length ? [
 			{ id: conversation, display_name: 'Alex River', last_message: messages.at(-1).content, unread_count: unread ? 1 : 0 },
 		] : [] });
@@ -166,7 +177,24 @@ const server = createServer(async (request, response) => {
 		await page.evaluate(() => window.dispatchEvent(new Event('online')));
 		await page.getByText('This private conversation is unavailable.').waitFor();
 		assert.equal(await page.getByText('Conversation history 1', { exact: true }).count(), 0);
-		console.log('Passed mobile committee profile, focus, draft retry, inbox, read reconciliation, reconnect and revocation.');
+		allowed = true;
+		pagedInbox = Array.from({ length: 51 }, (_, index) => ({
+			id: `eb991e22-8888-4444-a9d9-${String(index).padStart(12, '0')}`,
+			display_name: `Private peer ${index + 1}`,
+			last_message: 'Inbox preview',
+			last_message_at: '2026-12-07T01:00:00.123456+00:00',
+			unread_count: index === 50 ? 3 : 1,
+		}));
+		await page.goto(origin);
+		await page.getByLabel('53 unread').waitFor();
+		await page.getByRole('link', { name: /^Private messages/ }).click();
+		await page.getByRole('link', { name: /Private peer 51/ }).waitFor();
+		assert.equal(await page.locator('.loop-dm-inbox li').count(), 51);
+		denyNextInboxPage = true;
+		await page.evaluate(() => window.dispatchEvent(new Event('online')));
+		await page.getByText('This private conversation is unavailable.').waitFor();
+		assert.equal(await page.locator('.loop-dm-inbox li').count(), 0);
+		console.log('Passed mobile committee profile, focus, draft retry, 51-conversation inbox and unread badge, read reconciliation, reconnect and revocation.');
 	} finally {
 		await browser.close();
 	}

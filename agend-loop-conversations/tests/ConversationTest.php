@@ -5,6 +5,8 @@ namespace Agend\Tests\Loop;
 
 use Agend\Tests\TestCase;
 use Agend_Test_WP;
+use PHPUnit\Framework\Attributes\PreserveGlobalState;
+use PHPUnit\Framework\Attributes\RunInSeparateProcess;
 use PHPUnit\Framework\Attributes\Test;
 
 require_once AGEND_TESTS_ROOT . '/agend-apps-core/includes/class-agend-apps-api.php';
@@ -79,6 +81,50 @@ final class ConversationTest extends TestCase {
 		self::assertTrue( agend_loop_conversation_public_key( $jwt( 'anon' ) ) );
 		self::assertFalse( agend_loop_conversation_public_key( 'sb_secret_test' ) );
 		self::assertFalse( agend_loop_conversation_public_key( $jwt( 'service_role' ) ) );
+	}
+
+	#[Test]
+	#[RunInSeparateProcess]
+	#[PreserveGlobalState( false )]
+	public function the_browser_session_requires_a_scoped_token_from_the_gateway_or_cache(): void {
+		if ( ! defined( 'AGEND_APPS_CORE_VERSION' ) ) {
+			define( 'AGEND_APPS_CORE_VERSION', '1.106.0' );
+		}
+		update_option( 'agend_loop_connection', array( 'url' => 'https://data.example.test', 'key' => 'sb_publishable_fixture' ) );
+		$GLOBALS['agend_test_session_token'] = 'wordpress-authenticated-session';
+
+		$claims = array(
+			'sub' => self::AUTHOR,
+			'mobile_account_id' => self::ACCOUNT,
+			'aud' => 'agend-mobile',
+			'mobile_scope' => 'member',
+			'mobile_contract_version' => 2,
+			'exp' => time() + 300,
+		);
+		$jwt = static fn( $payload ) => 'eyJ.' . rtrim( strtr( base64_encode( json_encode( $payload ) ), '+/', '-_' ), '=' ) . '.fixture';
+		$legacy = $jwt( $claims + array( 'role' => 'mobile_member' ) );
+		$scoped = $jwt( $claims + array( 'role' => 'wordpress_loop', 'mobile_purpose' => 'wordpress_loop' ) );
+		add_filter( 'agend_apps_bearer_token', static fn() => $jwt( array( 'sub' => self::AUTHOR ) ) );
+		$cache_hash = hash( 'sha256', self::ACCOUNT . self::AUTHOR . wp_get_session_token() );
+		set_transient( 'agend_loop_' . $cache_hash, array( 'token' => $legacy, 'expires' => $claims['exp'] ) );
+		set_transient( 'agend_loop_wp_' . $cache_hash, $legacy );
+		$health = array( 'success' => true, 'data' => array( 'account_id' => self::ACCOUNT ) );
+		$this->queue_rows( $health, array( 'success' => true, 'data' => array( 'access_token' => $legacy ) ) );
+
+		$rejected = agend_loop_wordpress_session();
+		self::assertInstanceOf( \WP_Error::class, $rejected );
+		self::assertSame( 403, $rejected->get_error_data()['status'] );
+		self::assertCount( 2, Agend_Test_WP::$requests );
+
+		$this->queue_rows( $health, array( 'success' => true, 'data' => array( 'access_token' => $scoped ) ) );
+		$session = agend_loop_wordpress_session();
+		self::assertSame( $scoped, $session['token'] );
+		self::assertSame( array( 'account_id' => self::ACCOUNT, 'purpose' => 'wordpress_loop' ), json_decode( Agend_Test_WP::$requests[3]['body'], true ) );
+		self::assertSame( $scoped, get_transient( 'agend_loop_wp_' . $cache_hash ) );
+
+		$this->queue_rows( $health );
+		self::assertSame( $scoped, agend_loop_wordpress_session()['token'] );
+		self::assertCount( 5, Agend_Test_WP::$requests );
 	}
 
 	#[Test]

@@ -43,13 +43,14 @@ export function directMessageClient(root, onChange) {
 				params: { apikey: session.key },
 				accessToken,
 			});
+			const invalidations = {
+				schema: 'public',
+				table: 'loop_dm_invalidations',
+				filter: `user_id=eq.${session.member}`,
+			};
 			socket.channel(`wp-dm:${session.account}:${session.member}`)
-				.on('postgres_changes', {
-					schema: 'public',
-					table: 'loop_dm_invalidations',
-					event: '*',
-					filter: `user_id=eq.${session.member}`,
-				}, onChange)
+				.on('postgres_changes', { ...invalidations, event: 'INSERT' }, onChange)
+				.on('postgres_changes', { ...invalidations, event: 'UPDATE' }, onChange)
 				.subscribe((state) => {
 					if (state === 'SUBSCRIBED') onChange();
 				});

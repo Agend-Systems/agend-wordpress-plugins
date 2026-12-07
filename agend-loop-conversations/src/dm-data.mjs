@@ -1,5 +1,30 @@
 export const dmUuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 
+export async function loadInbox(requestPage) {
+	const conversations = new Map();
+	const cursors = new Set();
+	let cursor;
+	let member;
+	for (;;) {
+		const page = await requestPage(cursor);
+		if (cursor && page.member !== member) {
+			throw Object.assign(new Error('The private inbox session changed.'), { status: 403 });
+		}
+		member = page.member;
+		for (const row of page.conversations) {
+			// A conversation can move between pages as replies arrive.
+			if (!conversations.has(row.id)) conversations.set(row.id, row);
+		}
+		if (page.conversations.length < 50) break;
+		const last = page.conversations.at(-1);
+		const key = last.last_message_at + '/' + last.id;
+		if (cursors.has(key)) throw new Error('The inbox page did not advance.');
+		cursors.add(key);
+		cursor = { beforeMessageAt: last.last_message_at, beforeConversationId: last.id };
+	}
+	return { conversations: [...conversations.values()], member };
+}
+
 export function compareMessages(left, right) {
 	const timestamp = Date.parse(left.created_at) - Date.parse(right.created_at);
 	// Gateway timestamps can have microseconds, which Date would truncate.
