@@ -153,12 +153,19 @@ function agend_loop_conversation_post( $request ) {
 	$body = $request->get_json_params();
 	$content = is_string( $body['content'] ?? null ) ? trim( $body['content'] ) : '';
 	$parent = $body['parent'] ?? null;
-	if ( '' === $content || mb_strlen( $content ) > 10000 || ( null !== $parent && ( ! is_string( $parent ) || ! wp_is_uuid( $parent ) ) ) ) {
+	$attachments = $body['attachments'] ?? array();
+	if ( ! agend_loop_attachment_ids( $attachments ) ) {
+		return agend_loop_attachment_invalid();
+	}
+	if ( ( '' === $content && ! $attachments ) || mb_strlen( $content ) > 10000 || ( null !== $parent && ( ! is_string( $parent ) || ! wp_is_uuid( $parent ) ) ) ) {
 		return new WP_Error( 'invalid_message', 'Enter a message of up to 10,000 characters.', array( 'status' => 400 ) );
 	}
 	$auth = array( 'bearer_token' => agend_apps_get_bearer_token() );
 	if ( '' === $auth['bearer_token'] ) {
 		return agend_loop_conversation_denied();
+	}
+	if ( $attachments ) {
+		return agend_loop_attachment_post( $channel['id'], $parent, $content, $body, $auth );
 	}
 	if ( $parent ) {
 		$thread = agend_loop_conversation_request( 'GET', '/loop/threads/' . $parent, $auth );

@@ -1,3 +1,4 @@
+import { MessageAttachments } from './attachments';
 import { MessageAuthor } from './member-profile';
 import { MessageContent } from './message-content';
 import { displayName } from './profile-data.mjs';
@@ -13,6 +14,10 @@ const time = new Intl.DateTimeFormat(undefined, {
 
 export function Message({
 	row,
+	root,
+	decisionAction,
+	resolveFile,
+	highlight,
 	grouped,
 	thread,
 	member,
@@ -36,6 +41,8 @@ export function Message({
 	];
 	return (
 		<article
+			tabIndex={-1}
+			data-highlighted={highlight || undefined}
 			data-message={row.id}
 			className={grouped ? 'loop-continuation' : ''}
 			aria-label={name}
@@ -48,10 +55,10 @@ export function Message({
 					{time.format(new Date(row.created_at))}
 				</time>
 			</div>
-			<p>
-				<MessageContent content={row.content} />
-			</p>
+			<MessageContent root={root} content={row.content} />
+			<MessageAttachments attachments={row.attachments || []} resolve={resolveFile} />
 			<div className="loop-actions">
+				{decisionAction}
 				{emojis.map((emoji) => {
 					const matches = row.reactions.filter((r) => r.emoji === emoji),
 						mine = matches.some((r) => r.user_id === member);

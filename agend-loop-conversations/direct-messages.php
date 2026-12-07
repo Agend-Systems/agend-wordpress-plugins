@@ -52,10 +52,17 @@ function agend_loop_dm_route( $operation, array $body ) {
 	}
 	$content = is_string( $body['content'] ?? null ) ? trim( $body['content'] ) : '';
 	$request_id = $body['requestId'] ?? '';
-	if ( '' === $content || mb_strlen( $content ) > 10000 || ! $uuid( $request_id ) ) {
+	$attachments = $body['attachments'] ?? array();
+	if ( ! agend_loop_attachment_ids( $attachments ) ) {
+		return agend_loop_attachment_invalid();
+	}
+	if ( ( '' === $content && ! $attachments ) || mb_strlen( $content ) > 10000 || ! $uuid( $request_id ) ) {
 		return new WP_Error( 'invalid_private_message', 'Enter a message of up to 10,000 characters.', array( 'status' => 400 ) );
 	}
 	$payload = array( 'content' => $content, 'request_id' => $request_id );
+	if ( $attachments ) {
+		$payload['attachments'] = $attachments;
+	}
 	if ( 'start' === $operation ) {
 		$payload['message_id'] = $message;
 	}
@@ -120,8 +127,8 @@ function agend_loop_dm_mount( $mode ): string {
 	wp_enqueue_style( 'agend-loop-conversation' );
 	wp_enqueue_script( 'agend-loop-conversation' );
 	return sprintf(
-		'<div class="agend-loop-dm" data-loop-dm="%s" data-endpoint="%s" data-inbox-url="%s" data-nonce-url="%s" data-nonce="%s"></div>',
-		esc_attr( $mode ), esc_url( rest_url( 'agend-loop/v1/dms/' ) ), esc_url( agend_loop_dm_url() ),
+		'<div class="agend-loop-dm" data-loop-dm="%s" data-attachments-url="%s" data-endpoint="%s" data-inbox-url="%s" data-nonce-url="%s" data-nonce="%s"></div>',
+		esc_attr( $mode ), esc_url( rest_url( 'agend-loop/v1/attachments' ) ), esc_url( rest_url( 'agend-loop/v1/dms/' ) ), esc_url( agend_loop_dm_url() ),
 		esc_url( admin_url( 'admin-ajax.php?action=rest-nonce' ) ), esc_attr( wp_create_nonce( 'wp_rest' ) )
 	);
 }

@@ -1,3 +1,8 @@
+import { createComposerState } from './composer-state.mjs';
+import { AttentionInbox, ThreadMute, useMessageAttention, startAttentionInboxes } from './attention';
+import { CommitteeSearch, ThreadDecision, DecisionAction } from './committee-find-decide.jsx';
+import { MessageComposer } from './message-composer';
+import { MessageAttachments, resolveLoopAttachment } from './attachments';
 import { connect } from './live';
 import { startDirectMessages } from './direct-messages';
 import { Message } from './message';
@@ -23,6 +28,10 @@ function Conversation({ root }) {
 			? requested
 			: null;
 	const targetedChannel = query.get('loop_channel');
+	const requestedMessage = initialThread && query.get('loop_message');
+	const target = useRef(requestedMessage && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(requestedMessage) ? requestedMessage : null);
+	const [highlight, setHighlight] = useState(null);
+	const positionedTarget = useRef(null);
 	const firstOpen = useRef(true),
 		anchor = useRef(null),
 		reading = useRef(null);
@@ -31,8 +40,7 @@ function Conversation({ root }) {
 			initialThread ? { id: initialThread } : null
 		),
 		[drafts, setDrafts] = useState({});
-	const [busy, setBusy] = useState(false),
-		[newItems, setNewItems] = useState(false);
+	const [newItems, setNewItems] = useState(false);
 	const [pending, setPending] = useState({});
 	const api = useRef(),
 		refresh = useRef(),
@@ -42,10 +50,12 @@ function Conversation({ root }) {
 		pinned = useRef(true);
 	const positions = useRef(new Map()),
 		previous = useRef({ key: null, last: null }),
-		writing = useRef(false),
+
 		changing = useRef(new Set());
+	const [attempts] = useState(createComposerState);
 	const key = thread?.id || 'channel',
 		draft = drafts[key] || '';
+	const resolveFile = useCallback((attachment, download) => resolveLoopAttachment(root, attachment, 'committee', download), [root]);
 	const loadProfile = useCallback(
 		(authorId, messageId, signal) => api.current.profile(authorId, messageId, signal),
 		[]
@@ -60,6 +70,7 @@ function Conversation({ root }) {
 			if (!active) return;
 			ready = false;
 			setRefused(true);
+			attempts.clear();
 			setData(null);
 			setThread(null);
 			setDrafts({});
@@ -78,7 +89,17 @@ function Conversation({ root }) {
 				if (!active || !ready || parent !== threadRef.current) return;
 				if (firstOpen.current) {
 					firstOpen.current = false;
-					if (
+					if (target.current) {
+						const requestedId = target.current;
+						const focus = await client.messageAnchor(requestedId);
+						if (!active || parent !== threadRef.current || target.current !== requestedId) return;
+						if (focus && (focus.parent_id || focus.id) === parent) {
+							anchor.current = focus;
+							setHighlight(focus.id);
+						} else {
+							setLinkStatus('This message is unavailable.');
+						}
+					} else if (
 						summary.first &&
 						(!parent ||
 							parent === summary.first.parent_id ||
@@ -93,6 +114,7 @@ function Conversation({ root }) {
 					}
 				}
 				const result = await client.snapshot(parent, anchor.current, summary);
+				const decision = parent && result.parent && summary.channel.channel_type === 'committee' ? await client.threadDecision(parent) : null;
 				if (active && ready && parent === threadRef.current) {
 					if (parent && !result.parent) {
 						threadRef.current = null;
@@ -114,6 +136,7 @@ function Conversation({ root }) {
 					if (parent) setThread(result.parent);
 					setData({
 						...result,
+						decision,
 						first: summary.first,
 						key: parent || 'channel',
 					});
@@ -216,6 +239,16 @@ function Conversation({ root }) {
 		else if (prev.last !== last) setNewItems(true);
 		previous.current = { key, last, marker: marker?.dataset.unreadMarker };
 	}, [data, key]);
+	useLayoutEffect(() => {
+		if (!highlight || positionedTarget.current === highlight || data?.key !== key) return;
+		const element = root.querySelector('[data-message="' + highlight + '"]');
+		if (!element) return;
+		positionedTarget.current = highlight;
+		element.focus({ preventScroll: true });
+		element.scrollIntoView({ block: 'nearest' });
+	}, [data, key, highlight, root]);
+	useMessageAttention(root, highlight, Boolean(highlight && data?.key === key && (data.parent?.id === highlight || data.rows.some((row) => row.id === highlight))));
+	const search = useCallback((query, signal) => api.current.search(query, signal), []);
 	const readId = data?.first?.id;
 	const viewKey = data?.key;
 	const readTargetPresent = Boolean(
@@ -254,7 +287,14 @@ function Conversation({ root }) {
 			document.removeEventListener('visibilitychange', mark);
 		};
 	}, [readId, readTargetPresent, key, viewKey, root, attempt]);
-	function select(row, nextAnchor = null) {
+	function openMessage(message) {
+		select({ id: message.parent_id || message.id }, message, true);
+	}
+	function select(row, nextAnchor = null, exact = false) {
+		target.current = exact ? nextAnchor.id : null;
+		positionedTarget.current = null;
+		firstOpen.current = false;
+		setHighlight(target.current);
 		anchor.current = nextAnchor;
 		setLinkStatus('');
 		if (list.current) positions.current.set(key, list.current.scrollTop);
@@ -265,6 +305,8 @@ function Conversation({ root }) {
 			url.searchParams.get('loop_channel') === root.dataset.channel
 		) {
 			url.searchParams.set('loop_channel', root.dataset.channel);
+			if (target.current) url.searchParams.set('loop_message', target.current);
+			else url.searchParams.delete('loop_message');
 			if (row) url.searchParams.set('loop_thread', row.id);
 			else url.searchParams.delete('loop_thread');
 			window.history.replaceState(window.history.state, '', url);
@@ -273,22 +315,6 @@ function Conversation({ root }) {
 		setNewItems(false);
 		pinned.current = true;
 		refresh.current();
-	}
-	async function send(e) {
-		e.preventDefault();
-		if (writing.current || !draft.trim()) return;
-		writing.current = true;
-		setBusy(true);
-		try {
-			await api.current.post(draft.trim(), threadRef.current);
-			setDrafts((old) => (old[key] === draft ? { ...old, [key]: '' } : old));
-			await refresh.current();
-		} catch (e) {
-			setNotice(e.message);
-		} finally {
-			writing.current = false;
-			setBusy(false);
-		}
 	}
 	async function react(row, emoji, enabled) {
 		const id = row.id + emoji;
@@ -329,13 +355,16 @@ function Conversation({ root }) {
 				</div>
 				<small>{status}</small>
 			</header>
-			{thread?.content && (
+			{data?.channel.channel_type === 'committee' && <AttentionInbox root={root} />}
+			{data?.channel.channel_type === 'committee' && <CommitteeSearch search={search} onOpen={openMessage} />}
+			{thread && data?.key === thread.id && (
 				<>
 					<div className="byline loop-thread-byline">
 						<MessageAuthor key={thread.id} row={thread} loadProfile={loadProfile} snapshot={data} />
 					</div>
-					<blockquote data-message={thread.id}>
-						<MessageContent content={thread.content} />
+					<blockquote tabIndex={-1} data-highlighted={highlight === thread.id || undefined} data-message={thread.id}>
+						<MessageContent root={root} content={thread.content} />
+						<MessageAttachments attachments={thread.attachments || []} resolve={resolveFile} />
 					</blockquote>
 					<button
 						type="button"
@@ -356,6 +385,8 @@ function Conversation({ root }) {
 					>
 						Copy thread link
 					</button>
+					{data.channel.channel_type === 'committee' && <ThreadMute root={root} threadId={thread.id} />}
+					{data.decision?.decision && <ThreadDecision decision={data.decision.decision} onOpen={openMessage} />}
 				</>
 			)}
 			{linkStatus && (
@@ -393,7 +424,7 @@ function Conversation({ root }) {
 				}}
 			>
 				{rows.map((row, index) => {
-					const marker = anchor.current?.id === row.id;
+					const marker = !target.current && anchor.current?.id === row.id;
 					const prior = rows[index - 1];
 					const grouped =
 						!!thread &&
@@ -411,6 +442,13 @@ function Conversation({ root }) {
 							)}
 							<Message
 								row={row}
+								resolveFile={resolveFile}
+								root={root}
+								highlight={row.id === highlight}
+								decisionAction={data.decision?.can_manage && thread && !data.channel.is_locked ? <DecisionAction row={row} decision={data.decision.decision} roster={data.decision.roster} onSave={async (replyId, ownerId, dueDate) => {
+									await api.current.saveDecision(thread.id, replyId, ownerId, dueDate);
+									await refresh.current();
+								}} /> : null}
 								grouped={grouped}
 								thread={thread}
 								member={data.member}
@@ -457,23 +495,12 @@ function Conversation({ root }) {
 			)}
 			{data &&
 				(!data.channel.is_locked && thread?.thread_status !== 'resolved' ? (
-					<form onSubmit={send}>
-						<textarea
-							ref={composer}
-							aria-label={thread ? 'Write a reply' : 'Write a message'}
-							placeholder={thread ? 'Write a reply…' : 'Write a message…'}
-							maxLength={10000}
-							rows={2}
-							value={draft}
-							onChange={(e) => {
-								const value = e.target.value;
-								setDrafts((old) => ({ ...old, [key]: value }));
-							}}
-						/>
-						<button type="submit" disabled={busy || !draft.trim()}>
-							{busy ? 'Sending…' : 'Send'}
-						</button>
-					</form>
+					<MessageComposer key={key} root={root} targetKind="committee" targetId={root.dataset.channel} draftKey={key}
+						mentions={data.channel.channel_type === 'committee'} field={composer} value={draft} attempts={attempts}
+						onChange={(value, expected) => setDrafts((old) => expected !== undefined && (old[key] || '') !== expected ? old : { ...old, [key]: value })}
+						label={thread ? 'Write a reply' : 'Write a message'}
+						send={({ content, attachments, requestId }) => api.current.post(content, thread?.id || null, attachments, requestId)}
+						onSaved={() => refresh.current()} />
 				) : (
 					<p>This conversation is read-only.</p>
 				))}
@@ -486,5 +513,6 @@ document
 		React.createRoot(root).render(<Conversation root={root} />)
 	);
 
+startAttentionInboxes();
 startDirectories();
 startDirectMessages();

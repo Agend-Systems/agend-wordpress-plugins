@@ -1,3 +1,4 @@
+import { committeeFindDecide } from './committee-find-decide.mjs';
 import { PostgrestClient } from '@supabase/postgrest-js';
 import { RealtimeClient } from '@supabase/realtime-js';
 import { postWordPress } from './wp-rest.mjs';
@@ -8,7 +9,8 @@ import {
 } from './profile-data.mjs';
 
 const authorColumns = 'author:users!messages_author_id_fkey(display_name)';
-const columns = `id,author_id,content,created_at,parent_id,reply_count,thread_status,${authorColumns},reactions:message_reactions(id,emoji,user_id)`;
+const attachmentColumns = 'attachments:message_attachments(id,file_name,file_size,mime_type)';
+const columns = `id,author_id,content,created_at,parent_id,reply_count,thread_status,${authorColumns},${attachmentColumns},reactions:message_reactions(id,emoji,user_id)`;
 const denied = () =>
 	Object.assign(
 		new Error('This conversation is available to committee members.'),
@@ -83,6 +85,7 @@ export function connect(root, notify, status, onDenied) {
 			for (const event of ['INSERT', 'UPDATE']) {
 				live.on('postgres_changes', { ...change, event }, ({ new: row }) => {
 					if (table === 'message_reactions' && !visibleMessages.has(row?.message_id)) return;
+					if (table === 'messages' || table === 'channel_memberships') document.dispatchEvent(new Event('loop-attention-change'));
 					notify();
 				});
 			}
@@ -128,7 +131,7 @@ export function connect(root, notify, status, onDenied) {
 		const channel = unwrap(
 			await db
 				.from('channels')
-				.select('name,is_locked,is_archived')
+				.select('name,is_locked,is_archived,channel_type')
 				.eq('id', id)
 				.maybeSingle()
 		);
@@ -155,7 +158,7 @@ export function connect(root, notify, status, onDenied) {
 			? unwrap(
 					await hideEmailDisplayNames(db
 						.from('messages')
-						.select(`id,author_id,content,thread_status,${authorColumns}`))
+						.select(`id,author_id,content,thread_status,${authorColumns},${attachmentColumns}`))
 						.eq('channel_id', id)
 						.eq('id', parent)
 						.is('parent_id', null)
@@ -187,7 +190,7 @@ export function connect(root, notify, status, onDenied) {
 			let windowQuery = hideEmailDisplayNames(db.from('messages').select(columns))
 				.eq('channel_id', id)
 				.eq('is_deleted', false)
-				.gte('created_at', anchor.created_at);
+				.or('created_at.gt.' + anchor.created_at + ',and(created_at.eq.' + anchor.created_at + ',id.gte.' + anchor.id + ')');
 			windowQuery = parent
 				? windowQuery.eq('parent_id', parent)
 				: windowQuery.is('parent_id', null);
@@ -227,6 +230,13 @@ export function connect(root, notify, status, onDenied) {
 			throw new Error('Your reaction could not be saved.');
 	}
 	return {
+		search: (query, signal) => committeeFindDecide(db, id).search(query, signal),
+		threadDecision: (threadId) => committeeFindDecide(db, id).threadDecision(threadId),
+		saveDecision: (...args) => committeeFindDecide(db, id).saveDecision(...args),
+		async messageAnchor(messageId) {
+			return unwrap(await db.from('messages').select('id,parent_id,created_at')
+				.eq('channel_id', id).eq('id', messageId).eq('is_deleted', false).is('system_event', null).maybeSingle());
+		},
 		open,
 		snapshot,
 		overview,
@@ -253,7 +263,7 @@ export function connect(root, notify, status, onDenied) {
 			);
 		},
 		react,
-		post: (content, parent) => request('post', { content, parent }),
+		post: (content, parent, attachments, requestId) => request('post', { content, parent, attachments, request_id: requestId }),
 		close() {
 			closed = true;
 			if (socket) {

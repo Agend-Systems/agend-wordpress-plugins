@@ -1,5 +1,8 @@
+import { createComposerState } from './composer-state.mjs';
+import { MessageComposer } from './message-composer';
+import { MessageAttachments, resolveLoopAttachment } from './attachments';
 import { directMessageClient } from './dm-live';
-import { compareMessages, dmUuid, loadInbox, mergeMessages, sendAttempt } from './dm-data.mjs';
+import { compareMessages, dmUuid, loadInbox, mergeMessages } from './dm-data.mjs';
 import { MessageContent } from './message-content';
 import { displayName } from './profile-data.mjs';
 
@@ -42,9 +45,9 @@ function DirectMessages({ roots }) {
 	const listFocus = useRef(null);
 	const focusConversation = useRef(null);
 	const [drafts, setDrafts] = useState({});
-	const attempts = useRef(new Map());
+	const [attempts] = useState(createComposerState);
 	const draft = (key) => drafts[key] ?? '';
-	const changeDraft = (key, value) => setDrafts((current) => ({ ...current, [key]: value }));
+	const changeDraft = (key, value, expected) => setDrafts((current) => expected !== undefined && (current[key] || '') !== expected ? current : { ...current, [key]: value });
 
 	useEffect(() => {
 		let active = true;
@@ -85,7 +88,7 @@ function DirectMessages({ roots }) {
 					setOpened(null);
 					setCompose(null);
 					setDrafts({});
-					attempts.current.clear();
+					attempts.clear();
 					api.stopListening();
 				}
 			} finally {
@@ -166,10 +169,10 @@ function DirectMessages({ roots }) {
 	return <>
 		{roots.map((placement, index) => React.createPortal(placement.dataset.loopDm === 'inbox' ? (
 			busy ? <p role="status">Opening your inbox…</p> : status === 'denied' ? <p role="status">{unavailable}</p> : selected ? (
-				<Transcript key={selected} conversation={selected} name={name(selectedRow)}
+				<Transcript root={root} key={selected} conversation={selected} name={name(selectedRow)}
 					inboxItem={selectedRow} revision={revision} request={request} refresh={refresh} member={member}
-					autoFocus={focusConversation.current === selected} draft={draft(selected)} changeDraft={(value) => changeDraft(selected, value)}
-					attempts={attempts.current} onBack={() => select(null)} />
+					autoFocus={focusConversation.current === selected} draft={draft(selected)} changeDraft={(...args) => changeDraft(selected, ...args)}
+					attempts={attempts} onBack={() => select(null)} />
 			) : (
 				<section aria-label="Private inbox">
 					{status === 'failed' && <p role="status">Your inbox could not refresh. <button type="button" onClick={refresh}>Try again</button></p>}
@@ -183,7 +186,7 @@ function DirectMessages({ roots }) {
 								}}>
 									<strong>{name(row)}</strong>
 									{row.unread_count > 0 && <span className="loop-dm-count" aria-label={`${row.unread_count} unread`}>{row.unread_count}</span>}
-									{row.last_message && <span className="loop-dm-preview">{row.last_message}</span>}
+									{row.last_message != null && <span className="loop-dm-preview">{row.last_message || 'Attachment'}</span>}
 								</a>
 							</li>
 						))}
@@ -197,13 +200,13 @@ function DirectMessages({ roots }) {
 			<dialog ref={dialog} className="agend-loop-dm loop-dm-dialog" aria-label={`Private message to ${compose.name}`} onClose={close}>
 				<button type="button" className="loop-dm-close" aria-label="Close private messages" onClick={() => dialog.current.close()}>×</button>
 				{opened ? <>
-					<Transcript key={opened.conversation_id} conversation={opened.conversation_id} name={compose.name}
+					<Transcript root={root} key={opened.conversation_id} conversation={opened.conversation_id} name={compose.name}
 						revision={revision} request={request} refresh={refresh} member={member} initialMessage={opened.message} autoFocus
-						attempts={attempts.current} draft={draft(opened.conversation_id)} changeDraft={(value) => changeDraft(opened.conversation_id, value)} />
+						attempts={attempts} draft={draft(opened.conversation_id)} changeDraft={(...args) => changeDraft(opened.conversation_id, ...args)} />
 					<a className="loop-dm-link" href={inboxUrl(root, opened.conversation_id)}>Open in private inbox</a>
 				</> : <section>
 					<h2>Private message to {compose.name}</h2>
-					<Composer key={compose.message} draftKey={compose.message} attempts={attempts.current} autoFocus draft={draft(compose.message)} changeDraft={(value) => changeDraft(compose.message, value)}
+					<Composer root={root} targetKind="dm-start" key={compose.message} draftKey={compose.message} attempts={attempts} autoFocus draft={draft(compose.message)} changeDraft={(...args) => changeDraft(compose.message, ...args)}
 						send={(body) => request('start', { message: compose.message, ...body })}
 						onSaved={(result) => {
 							if (dialog.current?.open) setOpened(result);
@@ -214,52 +217,15 @@ function DirectMessages({ roots }) {
 	</>;
 }
 
-function Composer({ autoFocus, draft, draftKey, attempts, changeDraft, send, onSaved }) {
+function Composer({ root, targetKind = 'dm', autoFocus, draft, draftKey, attempts, changeDraft, send, onSaved }) {
 	const field = useRef(null);
-	const writing = useRef(false);
-	const live = useRef(false);
-	const [busy, setBusy] = useState(false);
-	const [notice, setNotice] = useState('');
-	useLayoutEffect(() => {
-		live.current = true;
-		if (autoFocus) field.current.focus({ preventScroll: true });
-		return () => { live.current = false; };
-	}, [autoFocus]);
-	async function submit(event) {
-		event.preventDefault();
-		const content = draft.trim();
-		if (!content || writing.current || attempts.get(draftKey)?.busy) return;
-		writing.current = true;
-		setNotice('');
-		setBusy(true);
-		const attempt = sendAttempt(attempts.get(draftKey), content);
-		attempts.set(draftKey, { ...attempt, busy: true });
-		try {
-			const result = await send(attempt);
-			attempts.delete(draftKey);
-			changeDraft('');
-			if (live.current) {
-				onSaved(result);
-			}
-		} catch (error) {
-			if (attempts.has(draftKey)) attempts.set(draftKey, attempt);
-			if (live.current) setNotice(denied(error) ? unavailable : 'Message could not be sent. Try again.');
-		} finally {
-			writing.current = false;
-			if (live.current) setBusy(false);
-		}
-	}
-	return <form className="loop-dm-compose" onSubmit={submit}>
-		<label>Write a private message
-			<textarea ref={field} autoFocus={autoFocus} value={draft} maxLength={10000} rows={3} readOnly={busy}
-				onChange={(event) => changeDraft(event.target.value)} />
-		</label>
-		{notice && <p role="alert">{notice}</p>}
-		<button type="submit" disabled={busy || !draft.trim()}>{busy ? 'Sending…' : 'Send message'}</button>
-	</form>;
+	return <MessageComposer privateMessage root={root} targetKind={targetKind} targetId={draftKey} draftKey={draftKey}
+		field={field} label="Write a private message" value={draft} onChange={changeDraft}
+		attempts={attempts} autoFocus={autoFocus} send={send} onSaved={onSaved} />;
 }
 
-function Transcript({ conversation, name, inboxItem, revision, request, refresh, member, initialMessage, autoFocus, draft, changeDraft, attempts, onBack }) {
+function Transcript({ root, conversation, name, inboxItem, revision, request, refresh, member, initialMessage, autoFocus, draft, changeDraft, attempts, onBack }) {
+	const resolveFile = useCallback((attachment, download) => resolveLoopAttachment(root, attachment, 'dm', download), [root]);
 	const scroll = useRef(null);
 	const cached = useRef(initialMessage ? [initialMessage] : []);
 	const pinned = useRef(true);
@@ -453,12 +419,12 @@ function Transcript({ conversation, name, inboxItem, revision, request, refresh,
 						<strong>{row.sender_id === member ? 'You' : name}</strong>
 						<time dateTime={row.created_at}>{new Date(row.created_at).toLocaleString()}</time>
 					</div>
-					<p className="loop-dm-content"><MessageContent content={row.content} /></p>
+					<div className="loop-dm-content"><MessageContent root={root} content={row.content} /><MessageAttachments attachments={row.attachments || []} resolve={resolveFile} /></div>
 					<span className="loop-dm-seen" aria-hidden="true" />
 				</article>)}
 			</div>
 			{unseen && <button type="button" className="loop-dm-back" onClick={jumpToEnd}>New messages ↓</button>}
-			{state === 'ready' && <Composer draftKey={conversation} attempts={attempts} autoFocus={autoFocus} draft={draft} changeDraft={changeDraft}
+			{state === 'ready' && <Composer root={root} draftKey={conversation} attempts={attempts} autoFocus={autoFocus} draft={draft} changeDraft={changeDraft}
 				send={(body) => request('send', { conversation, ...body })}
 				onSaved={(result) => { store([result.message]); refresh(); }} />}
 		</>}

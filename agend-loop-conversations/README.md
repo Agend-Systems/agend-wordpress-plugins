@@ -45,3 +45,11 @@ The browser regression test posts one reply from a second member. Run it against
 Run `node --test tests/member-profile-data.test.mjs` to check the profile field filters. Run `node tests/member-profile.cjs` with `COMMITTEE_URL`, `WP_SESSION`, `PROFILE_AUTHOR` and `PROFILE_REPLY_AUTHOR` to exercise the card in Chrome. Choose a post with a reply from the second named author. Supply `PROFILE_ROLE` to check the first author's committee role and `DENIED_WP_SESSION` to include a signed-in non-member.
 
 Run `npm run test:dm` in the plugin directory after building the bundle and installing the root npm dependencies. The Chromium fixture exercises the WordPress browser flows with a simulated gateway. Set `WP_TEST_REACT_ROOT` to the path containing the React and ReactDOM dependencies if they are installed outside the repository root.
+
+## Committee tools
+
+The composer supports bold text, bulleted lists, named web links and automatic links for pasted HTTP or HTTPS addresses. Members can select, paste or drop up to five images or PDFs of up to 3 MB each. The same file controls work in private messages. Downloads use the connected member’s current access.
+
+In a committee post or reply, type **@** to choose a member. **Committee notifications** opens the member’s mentions and replies. A notification opens the precise message. Members can mute a thread. The committee directory includes notifications automatically. Use `[agend_loop_attention pages="12,34"]` to show them elsewhere, replacing the example IDs with the WordPress pages that host the conversations.
+
+**Search this committee** finds posts, replies and filenames. A committee owner or channel administrator can choose **Mark as decision** on a reply and optionally add an owner and due date. The saved decision appears above the thread. These tools require the matching Loop gateway and database update.

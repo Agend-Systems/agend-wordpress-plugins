@@ -1,7 +1,7 @@
 // Match only the inline formatting supported by the conversation surface.
-const inline = /(?<html><(?:!--|\/?[a-z][\w-]*(?=[\s/>]))[^<>\r\n]*>)|(?<marker>\*\*|__)(?<bold>[^\r\n]+?)\k<marker>|!?\[(?<label>[^\[\]\r\n]+)\]\((?<destination>(?:[^\s<>()]|\([^\s<>()]*\))+)\)|(?<bare>https?:\/\/[^\s<>"'”’]+)/gi;
+const inline = /@\[(?<mention>[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})\]|(?<html><(?:!--|\/?[a-z][\w-]*(?=[\s/>]))[^<>\r\n]*>)|(?<marker>\*\*|__)(?<bold>[^\r\n]+?)\k<marker>|!?\[(?<label>[^\[\]\r\n]+)\]\((?<destination>(?:[^\s<>()]|\([^\s<>()]*\))+)\)|(?<bare>https?:\/\/[^\s<>"'”’]+)/gi;
 
-function webUrl(value) {
+export function webUrl(value) {
 	if (!/^https?:\/\//i.test(value) || /[\\\u0000-\u0020<>"']/.test(value)) return null;
 	try {
 		const url = new URL(value);
@@ -28,12 +28,14 @@ export function formatMessage(content, allowLinks = true) {
 	let position = 0;
 
 	for (const match of content.matchAll(inline)) {
-		const { html, bold, label, destination, bare } = match.groups;
+		const { html, bold, label, destination, bare, mention } = match.groups;
 		if (html) continue;
 
 		let part;
 		let length = match[0].length;
-		if (bold) {
+		if (mention) {
+			part = { type: 'mention', id: mention.toLowerCase() };
+		} else if (bold) {
 			part = { type: 'strong', children: formatMessage(bold, allowLinks) };
 		} else if (allowLinks && label && !match[0].startsWith('!')) {
 			const href = webUrl(destination);
