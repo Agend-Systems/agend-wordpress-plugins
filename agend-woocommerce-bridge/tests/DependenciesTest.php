@@ -20,6 +20,7 @@ final class DependenciesTest extends TestCase {
 	#[RunInSeparateProcess]
 	#[PreserveGlobalState( false )]
 	public function no_woocommerce_dependencies_means_no_work_or_fatal(): void {
+		require_once __DIR__ . '/fixtures-wordpress.php';
 		require_once AGEND_TESTS_ROOT . '/agend-woocommerce-bridge/agend-woocommerce-bridge.php';
 		\agend_woocommerce_bridge_bootstrap();
 		$this->assertFalse( \Agend_WooCommerce_Bridge_Collector::available() );

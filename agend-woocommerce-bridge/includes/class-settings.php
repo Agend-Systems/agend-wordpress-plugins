@@ -74,7 +74,7 @@ final class Agend_WooCommerce_Bridge_Settings {
 		?>
 		<div class="wrap">
 			<h1><?php esc_html_e( 'Agend WooCommerce Bridge', 'agend-woocommerce-bridge' ); ?></h1>
-			<p><?php esc_html_e( 'Requires Agend Apps Core, WooCommerce Memberships and WooCommerce Subscriptions. Team seats are handled by a later reconcile.', 'agend-woocommerce-bridge' ); ?></p>
+			<p><?php esc_html_e( 'Requires Agend Apps Core, WooCommerce Memberships and WooCommerce Subscriptions. Daily reconcile includes team seats.', 'agend-woocommerce-bridge' ); ?></p>
 			<form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>">
 				<input type="hidden" name="action" value="agend_woocommerce_bridge_save" />
 				<?php wp_nonce_field( 'agend_woocommerce_bridge_save' ); ?>
@@ -84,6 +84,30 @@ final class Agend_WooCommerce_Bridge_Settings {
 					<input name="secret" type="password" class="regular-text" value="" autocomplete="new-password" /></label></p>
 				<?php submit_button(); ?>
 			</form>
+			<h2><?php esc_html_e( 'Reconcile', 'agend-woocommerce-bridge' ); ?></h2>
+			<?php
+			$outcome = get_option( Agend_WooCommerce_Bridge_Reconcile::OUTCOME, array() );
+			$report  = get_option( Agend_WooCommerce_Bridge_Reconcile::REPORT, array() );
+			$time    = (int) get_option( Agend_WooCommerce_Bridge_Reconcile::REPORT_TIME, 0 );
+			?>
+			<p>
+			<?php
+			if ( $outcome ) {
+				echo esc_html( 'Last run: ' . $outcome['outcome'] . ( isset( $outcome['reason'] ) ? ' (' . $outcome['reason'] . ')' : '' ) . ' at ' . wp_date( 'c', (int) $outcome['time'] ) . '.' );
+			} else {
+				esc_html_e( 'No reconcile run recorded.', 'agend-woocommerce-bridge' );
+			}
+			?>
+			</p>
+			<p>
+			<?php
+			if ( $report ) {
+				echo esc_html( 'Last completed report: ' . wp_date( 'c', $time ) . '. ' . Agend_WooCommerce_Bridge_Reconcile::summary( $report ) );
+			} else {
+				esc_html_e( 'No completed reconcile report.', 'agend-woocommerce-bridge' );
+			}
+			?>
+			</p>
 		</div>
 		<?php
 	}

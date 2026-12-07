@@ -41,4 +41,37 @@ final class Agend_WooCommerce_Bridge_CLI_Command {
 		}
 		WP_CLI::success( $message );
 	}
+	/**
+	 * Sends a complete membership and seat snapshot and prints Agend's report.
+	 *
+	 * ## OPTIONS
+	 *
+	 * [--format=<format>]
+	 * : Output format: summary (default) or json.
+	 *
+	 * @param array $args Positional arguments (unused).
+	 * @param array $assoc_args Named arguments.
+	 */
+	public function reconcile( $args, $assoc_args ): void {
+		unset( $args );
+		$format = $assoc_args['format'] ?? 'summary';
+		if ( ! in_array( $format, array( 'summary', 'json' ), true ) ) {
+			WP_CLI::error( 'Format must be summary or json.' );
+			return;
+		}
+		$result = Agend_WooCommerce_Bridge_Reconcile::run();
+		if ( 'busy' === $result['outcome'] ) {
+			WP_CLI::success( 'Reconcile busy: a run is already in progress.' );
+			return;
+		}
+		if ( 'failed' === $result['outcome'] ) {
+			WP_CLI::error( 'Reconcile failed: ' . $result['reason'] );
+			return;
+		}
+		if ( 'json' === $format ) {
+			WP_CLI::line( wp_json_encode( $result['report'] ) );
+			return;
+		}
+		WP_CLI::success( Agend_WooCommerce_Bridge_Reconcile::summary( $result['report'] ) );
+	}
 }

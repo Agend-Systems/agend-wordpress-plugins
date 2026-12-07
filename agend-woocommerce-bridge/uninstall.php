@@ -10,6 +10,7 @@ if ( ! defined( 'WP_UNINSTALL_PLUGIN' ) ) {
 }
 
 wp_unschedule_hook( 'agend_woocommerce_bridge_retry' );
+wp_unschedule_hook( 'agend_woocommerce_bridge_reconcile' );
 global $wpdb;
 foreach ( array( 'agend_woocommerce_bridge_', 'agend_wc_bridge_' ) as $agend_bridge_prefix ) {
 	// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching -- Enumerate only this plugin's credentials, jobs, leases and legacy dirty markers.

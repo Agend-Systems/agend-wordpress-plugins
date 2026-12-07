@@ -128,6 +128,107 @@ final class Agend_WooCommerce_Bridge_Collector {
 	}
 
 	/**
+	 * Uses the push collector so reconcile cannot drift from holding fields.
+	 *
+	 * @param callable $heartbeat Renews the run lease between bounded queries.
+	 * @throws RuntimeException When a source holding or seat holder cannot be read.
+	 * @return Generator Snapshot items.
+	 */
+	public static function snapshot( callable $heartbeat ): Generator {
+		foreach ( self::snapshot_posts( 'wc_user_membership', $heartbeat ) as $id ) {
+			if ( self::team_id( $id ) ) {
+				continue;
+			}
+			$item = self::individual( $id );
+			if ( ! $item ) {
+				throw new RuntimeException( 'membership_unavailable' );
+			}
+			$item['fingerprint'] = hash( 'sha256', wp_json_encode( $item ) );
+			yield $item;
+		}
+		foreach ( self::snapshot_posts( 'wc_memberships_team', $heartbeat ) as $id ) {
+			$item = self::team( $id );
+			if ( ! $item ) {
+				throw new RuntimeException( 'team_unavailable' );
+			}
+			$item['members'] = array();
+			$seen            = array();
+			foreach ( self::snapshot_posts( 'wc_user_membership', $heartbeat, $id ) as $membership_id ) {
+				if ( self::team_id( $membership_id ) !== $id ) {
+					continue;
+				}
+				$membership = wc_memberships_get_user_membership( $membership_id );
+				$user       = $membership && ! is_wp_error( $membership ) ? get_userdata( $membership->get_user_id() ) : false;
+				if ( ! $user ) {
+					throw new RuntimeException( 'seat_holder_unavailable' );
+				}
+				if ( isset( $seen[ $user->ID ] ) ) {
+					continue;
+				}
+				$seen[ $user->ID ] = true;
+				$item['members'][] = array(
+					'wp_user_id' => (int) $user->ID,
+					'email'      => (string) $user->user_email,
+					'first_name' => (string) $user->first_name,
+					'last_name'  => (string) $user->last_name,
+				);
+			}
+			$item['fingerprint'] = hash( 'sha256', wp_json_encode( $item ) );
+			yield $item;
+		}
+	}
+
+	/**
+	 * Pages all registered statuses, including statuses excluded by WordPress' any query.
+	 *
+	 * @param string   $type Post type.
+	 * @param callable $heartbeat Run lease renewal.
+	 * @param int      $team_id Optional current seat linkage.
+	 * @return Generator Post ids.
+	 */
+	private static function snapshot_posts( string $type, callable $heartbeat, int $team_id = 0 ): Generator {
+		$statuses = array_values( get_post_stati() );
+		if ( $team_id ) {
+			// Trashed seat memberships no longer allocate a current seat.
+			$statuses = array_values( array_diff( $statuses, array( 'trash' ) ) );
+		}
+		$offset = 0;
+		do {
+			$heartbeat();
+			$args = array(
+				'post_type'              => $type,
+				'post_status'            => $statuses,
+				'fields'                 => 'ids',
+				'no_found_rows'          => true,
+				'posts_per_page'         => 100,
+				'offset'                 => $offset,
+				'orderby'                => 'ID',
+				'order'                  => 'ASC',
+				'update_post_meta_cache' => false,
+			);
+			if ( $team_id ) {
+				$args['meta_query'] = array( // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_query -- Both supported links identify seats; an owner is included only when holding a seat.
+					'relation' => 'OR',
+					array(
+						'key'   => '_team_id',
+						'value' => (string) $team_id,
+					),
+					array(
+						'key'   => '_wc_memberships_for_teams_team_id',
+						'value' => (string) $team_id,
+					),
+				);
+			}
+			$ids     = get_posts( $args );
+			$count   = count( $ids );
+			$offset += $count;
+			foreach ( $ids as $id ) {
+				yield (int) $id;
+			}
+		} while ( 100 === $count );
+	}
+
+	/**
 	 * Gets the raw subscription status. There is no membership status mapping.
 	 *
 	 * @param int $subscription_id Subscription id.

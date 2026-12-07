@@ -19,6 +19,7 @@ use PHPUnit\Framework\Attributes\Test;
 require_once AGEND_TESTS_ROOT . '/agend-woocommerce-bridge/includes/class-settings.php';
 require_once AGEND_TESTS_ROOT . '/agend-woocommerce-bridge/includes/class-collector.php';
 require_once AGEND_TESTS_ROOT . '/agend-woocommerce-bridge/includes/class-sync.php';
+require_once AGEND_TESTS_ROOT . '/agend-woocommerce-bridge/includes/class-reconcile.php';
 
 final class BridgeTest extends TestCase {
 	protected function setUp(): void {
