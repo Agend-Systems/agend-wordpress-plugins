@@ -67,6 +67,25 @@ final class GravityFormsWorkflowsTest extends TestCase {
 		foreach ( $invalid as $key ) { self::assertNull( Connection::parse_key( $key ) ); }
 	}
 
+	public static function connection_environments(): array {
+		return array( 'production' => array( 'production', false ), 'staging' => array( 'staging', false ), 'local' => array( 'local', false ), 'custom' => array( 'custom', true ) );
+	}
+
+	#[Test]
+	#[DataProvider( 'connection_environments' )]
+	public function only_custom_environment_allows_non_local_http_connections( string $environment, bool $http_allowed ): void {
+		update_option( 'agend_apps_environment', $environment );
+		$http_url = 'http://agend-relay';
+		$connection = Connection::parse_key( $this->key( array( 'u' => $http_url ) ) );
+		if ( $http_allowed ) {
+			self::assertSame( $http_url, $connection['u'] );
+		} else {
+			self::assertNull( $connection );
+		}
+		self::assertSame( 'https://workflows.example.test', Connection::parse_key( $this->key() )['u'] );
+		self::assertNull( Connection::parse_key( $this->key( array( 'u' => 'ftp://agend-relay' ) ) ) );
+	}
+
 	#[Test]
 	public function pins_the_node_crypto_hmac_vector(): void {
 		self::assertSame( 't=1700000000,v1=83171cbb758ad8691565f1c3f7f4593a985a0451a5e67181aba825c6a58bb106', Connection::signature( 'whsec_test', 1700000000, '{"version":1}' ) );

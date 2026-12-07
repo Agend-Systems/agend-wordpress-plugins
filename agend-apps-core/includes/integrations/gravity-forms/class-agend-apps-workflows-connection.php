@@ -28,7 +28,8 @@ class Agend_Apps_Workflows_Connection {
 			return null;
 		}
 		$local = in_array( $url['host'], array( 'localhost', '127.0.0.1', '[::1]' ), true );
-		if ( ( $url['scheme'] ?? '' ) !== 'https' && ( ! $local || ( $url['scheme'] ?? '' ) !== 'http' ) ) {
+		$http_allowed = $local || 'custom' === get_option( 'agend_apps_environment' );
+		if ( ( $url['scheme'] ?? '' ) !== 'https' && ( ! $http_allowed || ( $url['scheme'] ?? '' ) !== 'http' ) ) {
 			return null;
 		}
 		if ( ! preg_match( '/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/iD', $data['c'] ) || ! preg_match( '/^whsec_[A-Za-z0-9_-]+$/D', $data['s'] ) ) {
