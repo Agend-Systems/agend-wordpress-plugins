@@ -125,7 +125,7 @@ function agend_loop_wordpress_session() {
 		}
 		set_transient( $cache_key, $token, $expiry - $now );
 	}
-	return array( 'token' => $token, 'expires_in' => $expiry - $now,
+	return array( 'draft' => agend_loop_draft_session( $account, $member ), 'token' => $token, 'expires_in' => $expiry - $now,
 		'url' => $url, 'key' => $key, 'member' => $member, 'account' => $account );
 }
 

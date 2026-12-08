@@ -1,7 +1,8 @@
 import { AttachmentPicker, uploadLoopAttachment, useAttachments } from './attachments';
 import { ComposerToolbar } from './composer-toolbar';
 import { MentionPicker, encodeMentions, clearMentionDraft } from './attention';
-import { applyMentionFormatting } from './attention-data.mjs';
+import { readDraft, writeDraft } from './local-drafts.mjs';
+import { applyMentionFormatting, syncMentionDraft } from './attention-data.mjs';
 const React = window.wp.element;
 
 export function MessageComposer({ root, targetKind, targetId, draftKey, field, value, mentions, onChange, attempts, send, onSaved, label, autoFocus, privateMessage }) {
@@ -16,6 +17,36 @@ export function MessageComposer({ root, targetKind, targetId, draftKey, field, v
 		if (autoFocus) field.current?.focus({ preventScroll: true });
 		return () => { mounted.current = false; };
 	}, [autoFocus, field]);
+	const storageKey = [targetKind, targetId, draftKey].join(':');
+	const latest = React.useRef();
+	latest.current = { value, onChange };
+	const edited = React.useRef(false);
+	React.useEffect(() => {
+		let active = true;
+		async function restore() {
+			const saved = await readDraft(root, storageKey);
+			if (!active) return;
+			if (edited.current || latest.current.value) {
+				persist(latest.current.value);
+				return;
+			}
+			if (!saved?.value) return;
+			if (mentions) syncMentionDraft(root, draftKey, saved.value).ranges = saved.ranges || [];
+			latest.current.onChange(saved.value);
+		}
+		root.addEventListener('loop-draft-ready', restore);
+		restore();
+		return () => { active = false; root.removeEventListener('loop-draft-ready', restore); };
+	}, [root, storageKey]);
+	function persist(text) {
+		const ranges = mentions ? [...syncMentionDraft(root, draftKey, text).ranges] : [];
+		writeDraft(root, storageKey, { value: text, ranges });
+	}
+	function change(text) {
+		edited.current = true;
+		persist(text);
+		onChange(text);
+	}
 	async function submit(event) {
 		event.preventDefault();
 		const content = value.trim();
@@ -31,6 +62,7 @@ export function MessageComposer({ root, targetKind, targetId, draftKey, field, v
 			const saved = await send({ content: text, requestId: attempt.requestId, attachments });
 			if (!attempts.finish(draftKey, attempt, true)) return;
 			if (mentions) clearMentionDraft(root, draftKey, value);
+			writeDraft(root, storageKey, { value: '' }, value);
 			onChange('', value);
 			if (mounted.current) onSaved(saved);
 		} catch (err) {
@@ -39,13 +71,13 @@ export function MessageComposer({ root, targetKind, targetId, draftKey, field, v
 		}
 	}
 	return <form className={'loop-compose' + (privateMessage ? ' loop-dm-compose' : '')} onSubmit={submit} {...files.dragProps}>
-		<ComposerToolbar field={field} value={value} onChange={onChange} disabled={busy}
+		<ComposerToolbar field={field} value={value} onChange={change} disabled={busy}
 			onFormat={mentions ? (draft, edits) => applyMentionFormatting(root, draftKey, draft, edits) : undefined}>
 			<AttachmentPicker draft={files} disabled={busy} />
-			{mentions && <MentionPicker draftKey={draftKey} root={root} composer={field} value={value} onChange={onChange} disabled={busy} />}
+			{mentions && <MentionPicker draftKey={draftKey} root={root} composer={field} value={value} onChange={change} disabled={busy} />}
 		</ComposerToolbar>
 		<textarea aria-label={label} placeholder={label + '…'} ref={field} maxLength={10000} rows={privateMessage ? 3 : 2} readOnly={busy}
-			value={value} onChange={(e) => onChange(e.target.value)} onPaste={files.paste} />
+			value={value} onChange={(e) => change(e.target.value)} onPaste={files.paste} />
 		{error && <p role="alert">{error}</p>}
 		<button type="submit" disabled={busy || (!value.trim() && !files.count)}>{busy ? 'Sending…' : privateMessage ? 'Send message' : 'Send'}</button>
 	</form>;

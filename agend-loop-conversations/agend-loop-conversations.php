@@ -2,21 +2,24 @@
 /**
  * Plugin Name: Agend Loop Conversations
  * Description: A live, member-only Loop conversation on a WordPress page.
- * Version: 0.6.2
+ * Version: 0.7.0
  * Requires Plugins: agend-apps-core
  * Text Domain: agend-loop-conversations
  */
 defined( 'ABSPATH' ) || exit;
 
-define( 'AGEND_LOOP_CONVERSATIONS_VERSION', '0.6.2' );
+define( 'AGEND_LOOP_CONVERSATIONS_VERSION', '0.7.0' );
 
 require_once __DIR__ . '/attachments.php';
 require_once __DIR__ . '/attention.php';
+require_once __DIR__ . '/drafts.php';
+require_once __DIR__ . '/saved-items.php';
 require_once __DIR__ . '/rest.php';
 require_once __DIR__ . '/profile.php';
 require_once __DIR__ . '/directory.php';
 require_once __DIR__ . '/settings.php';
 require_once __DIR__ . '/direct-messages.php';
+require_once __DIR__ . '/safety.php';
 
 function agend_loop_conversation_render( $attributes ): string {
 	$id = (string) ( $attributes['channel'] ?? '' );

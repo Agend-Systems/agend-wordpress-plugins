@@ -212,7 +212,17 @@ export function useMentionNames(root, ids) {
 	return names;
 }
 
-export function ThreadMute({ root, threadId }) {
+export function ThreadMute(props) {
+	return <ThreadPreference {...props} preference="mute" activeLabel="Unmute thread" inactiveLabel="Mute thread"
+		errorLabel="Thread notification settings" />;
+}
+
+export function ThreadFollow(props) {
+	return <ThreadPreference {...props} preference="follow" activeLabel="Unfollow thread" inactiveLabel="Follow thread"
+		errorLabel="Thread follow settings" />;
+}
+
+function ThreadPreference({ root, threadId, preference, activeLabel, inactiveLabel, errorLabel }) {
 	const [state, setState] = useState(null);
 	const [error, setError] = useState('');
 	const [saving, setSaving] = useState(false);
@@ -223,33 +233,33 @@ export function ThreadMute({ root, threadId }) {
 		setState(null);
 		setError('');
 		setSaving(false);
-		committeeAttention(root).mute(threadId)
-			.then((muted) => { if (live) setState({ threadId, muted }); })
-			.catch(() => { if (live) setError('Thread notification settings are unavailable.'); });
+		committeeAttention(root)[preference](threadId)
+			.then((enabled) => { if (live) setState({ threadId, enabled }); })
+			.catch(() => { if (live) setError(errorLabel + ' are unavailable.'); });
 		return () => {
 			live = false;
 			current.current = null;
 		};
-	}, [root, threadId]);
+	}, [root, threadId, preference, errorLabel]);
 
 	async function save() {
 		if (saving || state?.threadId !== threadId) return;
 		setSaving(true);
 		setError('');
 		try {
-			const muted = await committeeAttention(root).mute(threadId, !state.muted);
-			if (current.current === threadId) setState({ threadId, muted });
+			const enabled = await committeeAttention(root)[preference](threadId, !state.enabled);
+			if (current.current === threadId) setState({ threadId, enabled });
 		} catch {
-			if (current.current === threadId) setError('Thread notification settings could not be saved.');
+			if (current.current === threadId) setError(errorLabel + ' could not be saved.');
 		} finally {
 			if (current.current === threadId) setSaving(false);
 		}
 	}
 
 	return (
-		<div className="loop-thread-mute">
+		<div className="loop-thread-preference">
 			{state?.threadId === threadId && <button type="button" className="back" onClick={save} disabled={saving}>
-				{state.muted ? 'Unmute thread' : 'Mute thread'}
+				{state.enabled ? activeLabel : inactiveLabel}
 			</button>}
 			{error && <p role="status">{error}</p>}
 		</div>
@@ -393,10 +403,4 @@ export function AttentionInbox({ root }) {
 			</button>}
 		</details>
 	);
-}
-
-export function startAttentionInboxes() {
-	document.querySelectorAll('[data-loop-attention]').forEach((root) => {
-		React.createRoot(root).render(<AttentionInbox root={root} />);
-	});
 }

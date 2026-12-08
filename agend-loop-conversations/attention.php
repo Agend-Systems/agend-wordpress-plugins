@@ -11,11 +11,12 @@ add_action( 'rest_api_init', static function () {
 	) );
 } );
 
-function agend_loop_attention_mount( $pages ): string {
+function agend_loop_attention_mount( $pages, $include_catchup = false ): string {
 	wp_enqueue_style( 'agend-loop-conversation' );
 	wp_enqueue_script( 'agend-loop-conversation' );
 	return sprintf(
-		'<div class="agend-loop-attention" data-loop-attention data-session-url="%s" data-nonce-url="%s" data-nonce="%s" data-placements="%s"></div>',
+		'<div class="agend-loop-attention" data-loop-attention data-catchup="%s" data-session-url="%s" data-nonce-url="%s" data-nonce="%s" data-placements="%s"></div>',
+		$include_catchup ? '1' : '0',
 		esc_url( rest_url( 'agend-loop/v1/attention/session' ) ),
 		esc_url( admin_url( 'admin-ajax.php?action=rest-nonce' ) ),
 		esc_attr( wp_create_nonce( 'wp_rest' ) ),

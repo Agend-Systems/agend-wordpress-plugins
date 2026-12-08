@@ -15,13 +15,14 @@ export function committeeFindDecide(db, channelId) {
 			if (error) throw new Error('The thread decision could not be loaded.');
 			return data;
 		},
-		async saveDecision(threadId, replyId, ownerId, dueDate) {
+		async saveDecision(threadId, replyId, ownerId, dueDate, refreshContent) {
 			const { error } = await db.rpc('loop_wp_mark_decision', {
 				p_channel_id: channelId,
 				p_thread_id: threadId,
 				p_reply_id: replyId,
 				p_owner_id: ownerId,
 				p_due_date: dueDate,
+				...(refreshContent ? { p_refresh_content: true } : {}),
 			});
 			if (!error) return;
 			if (error.code === '42501')

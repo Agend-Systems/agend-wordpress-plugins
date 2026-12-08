@@ -1,4 +1,6 @@
+import { enableLocalDrafts } from './local-drafts.mjs';
 import { committeeHistory } from './committee-history.mjs';
+import { correctMessage } from './message-corrections.mjs';
 import { committeeFindDecide } from './committee-find-decide.mjs';
 import { PostgrestClient } from '@supabase/postgrest-js';
 import { RealtimeClient } from '@supabase/realtime-js';
@@ -11,7 +13,7 @@ import {
 
 const authorColumns = 'author:users!messages_author_id_fkey(display_name)';
 const attachmentColumns = 'attachments:message_attachments(id,file_name,file_size,mime_type)';
-const columns = `id,author_id,content,created_at,parent_id,reply_count,thread_status,${authorColumns},${attachmentColumns},reactions:message_reactions(id,emoji,user_id)`;
+const columns = `id,author_id,content,created_at,parent_id,reply_count,thread_status,is_edited,system_event,${authorColumns},${attachmentColumns},reactions:message_reactions(id,emoji,user_id)`;
 const denied = () =>
 	Object.assign(
 		new Error('This conversation is available to committee members.'),
@@ -52,6 +54,7 @@ export function connect(root, notify, status, onDenied) {
 			.then((data) => {
 				if (closed) throw denied();
 				session = data;
+				enableLocalDrafts(root, data.draft);
 				expires = Date.now() + Math.max(0, data.expires_in - 60) * 1000;
 				return data.token;
 			})
@@ -123,7 +126,7 @@ export function connect(root, notify, status, onDenied) {
 		const member = unwrap(
 			await db
 				.from('channel_memberships')
-				.select('channel_id,last_read_at')
+				.select('channel_id,last_read_at,role')
 				.eq('channel_id', id)
 				.eq('user_id', session.member)
 				.maybeSingle()
@@ -141,7 +144,7 @@ export function connect(root, notify, status, onDenied) {
 			.from('messages')
 			.select('id,parent_id,created_at', { count: 'exact' })
 			.eq('channel_id', id)
-			.eq('is_deleted', false)
+			.eq('is_deleted', false).is('deleted_at', null)
 			.is('system_event', null)
 			.neq('author_id', session.member);
 		if (member.last_read_at)
@@ -149,21 +152,22 @@ export function connect(root, notify, status, onDenied) {
 		const result = await unread.order('created_at').order('id').limit(1);
 		return {
 			channel,
+			canEditOlderMessages: ['owner', 'admin', 'moderator'].includes(member.role),
 			first: unwrap(result)[0] || null,
 			count: result.count || 0,
 		};
 	}
 	async function snapshot(parent, anchor, summary, current, direction) {
-		const { channel } = summary;
+		const { channel, canEditOlderMessages } = summary;
 		const rootMessage = parent
 			? unwrap(
 					await hideEmailDisplayNames(db
 						.from('messages')
-						.select(`id,author_id,content,thread_status,${authorColumns},${attachmentColumns}`))
+						.select(`id,author_id,content,created_at,thread_status,is_edited,system_event,${authorColumns},${attachmentColumns}`))
 						.eq('channel_id', id)
 						.eq('id', parent)
 						.is('parent_id', null)
-						.eq('is_deleted', false)
+						.eq('is_deleted', false).is('deleted_at', null)
 						.maybeSingle()
 				)
 			: null;
@@ -171,7 +175,7 @@ export function connect(root, notify, status, onDenied) {
 			return { channel, parent: null, rows: [], member: session.member };
 		async function fetchRows(mode, cursor, limit, idsOnly = false) {
 			let query = db.from('messages').select(idsOnly ? 'id' : columns)
-				.eq('channel_id', id).eq('is_deleted', false);
+				.eq('channel_id', id).eq('is_deleted', false).is('deleted_at', null);
 			if (!idsOnly) query = hideEmailDisplayNames(query);
 			query = parent ? query.eq('parent_id', parent) : query.is('parent_id', null);
 			const ascending = mode === 'from' || mode === 'after';
@@ -184,7 +188,7 @@ export function connect(root, notify, status, onDenied) {
 		}
 		const history = await committeeHistory(fetchRows, anchor?.parent_id === parent ? anchor : null, current, direction);
 		visibleMessages = new Set(history.rows.map((row) => row.id));
-		return { channel, parent: rootMessage, member: session.member, history, rows: history.rows };
+		return { channel, parent: rootMessage, member: session.member, canEditOlderMessages, history, rows: history.rows };
 	}
 
 	async function profileRole(authorId, signal) {
@@ -216,7 +220,7 @@ export function connect(root, notify, status, onDenied) {
 		saveDecision: (...args) => committeeFindDecide(db, id).saveDecision(...args),
 		async messageAnchor(messageId) {
 			return unwrap(await db.from('messages').select('id,parent_id,created_at')
-				.eq('channel_id', id).eq('id', messageId).eq('is_deleted', false).is('system_event', null).maybeSingle());
+				.eq('channel_id', id).eq('id', messageId).eq('is_deleted', false).is('deleted_at', null).is('system_event', null).maybeSingle());
 		},
 		open,
 		snapshot,
@@ -244,6 +248,7 @@ export function connect(root, notify, status, onDenied) {
 			);
 		},
 		react,
+		correct: (row, change) => correctMessage(db, 'loop_wp_correct_committee_message', { p_channel_id: id }, row.id, change),
 		post: (content, parent, attachments, requestId) => request('post', { content, parent, attachments, request_id: requestId }),
 		close() {
 			closed = true;

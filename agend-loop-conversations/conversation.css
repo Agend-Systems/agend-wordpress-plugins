@@ -523,6 +523,86 @@
 .loop-attention-inbox summary { cursor: pointer; }
 .loop-attention-inbox ul { padding-inline-start: 1.25rem; }
 .loop-attention-unread { font-weight: 650; }
-.loop-thread-mute { display: inline-block; margin: 0 .5rem; }
 .loop-mention-picker { position: relative; }
 .loop-mention-picker ul { margin: .25rem 0; padding: 0; list-style: none; }
+
+.loop-sr-announcement {
+	position: absolute;
+	width: 1px;
+	height: 1px;
+	margin: -1px;
+	padding: 0;
+	overflow: hidden;
+	clip-path: inset(50%);
+	white-space: nowrap;
+	border: 0;
+}
+
+.loop-message-corrections {
+	margin-block: .35rem;
+}
+.loop-message-correction-buttons {
+	display: flex;
+	flex-wrap: wrap;
+	gap: .35rem .75rem;
+}
+.agend-conversation .loop-message-correction-buttons button,
+.agend-loop-dm .loop-message-correction-buttons button {
+	padding: .25em .4em;
+	font-size: .875em;
+}
+.loop-message-corrections form {
+	margin-block: .5rem;
+}
+.loop-message-corrections form textarea {
+	box-sizing: border-box;
+	display: block;
+	width: 100%;
+	margin-block-end: .5rem;
+}
+
+.loop-catchup { margin: .75rem 1.15rem 1.25rem; }
+.loop-catchup h2, .loop-catchup h3 { margin-block: .75em .3em; }
+.loop-catchup h3 { font-size: 1rem; }
+.loop-catchup ul { padding-inline-start: 1.25rem; }
+.loop-catchup li + li { margin-block-start: .6rem; }
+.loop-catchup-dates, .loop-catchup-excerpt { font-size: .9em; }
+.loop-catchup-excerpt { overflow-wrap: anywhere; }
+.loop-catchup-excerpt p { margin: .15rem 0; }
+.loop-thread-preferences { display: flex; flex-wrap: wrap; gap: .35rem; }
+.loop-thread-preference { display: inline-block; }
+
+.loop-safety-trigger {
+	font-size: .875em;
+}
+.loop-safety-dialog form {
+	display: grid;
+	gap: .75rem;
+	padding: 0;
+}
+.loop-safety-dialog :where(h2, p, blockquote) {
+	margin: 0;
+}
+.loop-safety-dialog blockquote {
+	padding-inline-start: .75rem;
+	border-inline-start: 2px solid #c8bfce;
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+}
+.loop-safety-dialog label {
+	display: grid;
+	gap: .25rem;
+}
+.loop-safety-dialog :where(select, textarea) {
+	font: inherit;
+}
+.loop-safety-actions {
+	display: flex;
+	justify-content: flex-end;
+	gap: .5rem;
+}
+.loop-save-actions { display: inline-block; margin: .25rem .35rem; }
+.loop-save-actions summary, .agend-conversation-saved summary { cursor: pointer; }
+.loop-save-actions summary { font-size: .85em; }
+.loop-save-actions button, .agend-conversation-saved li > * { margin: .3rem .5rem .3rem 0; }
+.agend-conversation-saved { margin-block: 1rem; }

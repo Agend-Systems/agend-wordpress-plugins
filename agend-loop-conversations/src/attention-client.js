@@ -40,6 +40,16 @@ export function committeeAttention(root) {
 		mute: (thread, muted) => rpc('wordpress_loop_thread_mute', {
 			p_channel_id: root.dataset.channel, p_thread_id: thread, p_muted: muted ?? null,
 		}),
+		follow: (thread, followed) => rpc('wordpress_loop_thread_follow', {
+			p_channel_id: root.dataset.channel, p_thread_id: thread, p_followed: followed ?? null,
+		}),
+		catchup: (channels, windowUntil, cursor, signal) => rpc('wordpress_loop_committee_catchup', {
+			p_channel_ids: channels,
+			p_window_until: windowUntil,
+			p_before: cursor?.created_at ?? null,
+			p_before_id: cursor?.id ?? null,
+			p_before_kind: cursor?.kind ?? null,
+		}, signal),
 		list: (channel, cursor, signal) => rpc('wordpress_loop_committee_attention', {
 			p_channel_id: channel ?? null, p_before: cursor?.created_at ?? null, p_before_id: cursor?.id ?? null,
 		}, signal),

@@ -80,7 +80,7 @@ export function CommitteeSearch({ search, onOpen }) {
 	);
 }
 
-export function ThreadDecision({ decision, onOpen, root }) {
+export function ThreadDecision({ decision, onOpen, root, editAction }) {
 	if (!decision) return null;
 	return (
 		<section className="loop-thread-decision" aria-label="Thread decision">
@@ -96,7 +96,10 @@ export function ThreadDecision({ decision, onOpen, root }) {
 					)}
 				</dl>
 			)}
-			<button type="button" onClick={() => onOpen(decision)}>Go to decision reply</button>
+			{decision.source_available === false
+				? <p>The source reply was removed.</p>
+				: <button type="button" onClick={() => onOpen(decision)}>Go to decision reply</button>}
+			{editAction}
 		</section>
 	);
 }
@@ -105,6 +108,7 @@ export function DecisionAction({ row, decision, roster, onSave }) {
 	const [open, setOpen] = useState(false);
 	const [ownerId, setOwnerId] = useState('');
 	const [dueDate, setDueDate] = useState('');
+	const [refreshContent, setRefreshContent] = useState(false);
 	const [pending, setPending] = useState(false);
 	const [error, setError] = useState('');
 	const trigger = useRef(null);
@@ -115,6 +119,7 @@ export function DecisionAction({ row, decision, roster, onSave }) {
 		setOwnerId(isDecision ? decision.owner_id || '' : '');
 		setDueDate(isDecision ? decision.due_date || '' : '');
 		setError('');
+		setRefreshContent(false);
 		setOpen(true);
 	}
 
@@ -130,7 +135,7 @@ export function DecisionAction({ row, decision, roster, onSave }) {
 		setPending(true);
 		setError('');
 		try {
-			await onSave(row.id, ownerId || null, dueDate || null);
+			await onSave(row.id, ownerId || null, dueDate || null, refreshContent);
 			close();
 		} catch (error) {
 			setError(error.message);
@@ -150,6 +155,13 @@ export function DecisionAction({ row, decision, roster, onSave }) {
 			{open && (
 				<form aria-label="Record decision" onSubmit={submit}>
 					{decision && !isDecision && <p>This will replace the current thread decision.</p>}
+					{isDecision && decision.source_available !== false && row.content !== decision.content && (
+						<label>
+							<input type="checkbox" checked={refreshContent} disabled={pending}
+								onChange={(event) => setRefreshContent(event.target.checked)} />
+							Adopt the edited reply wording
+						</label>
+					)}
 					<label>
 						Owner (optional)
 						<select value={ownerId} onChange={(event) => setOwnerId(event.target.value)} disabled={pending}>

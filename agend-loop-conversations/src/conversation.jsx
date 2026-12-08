@@ -1,11 +1,16 @@
+import { SaveActions, startSavedItems } from './saved-items';
+import { LiveAnnouncement } from './live-announcement';
 import { createComposerState } from './composer-state.mjs';
-import { AttentionInbox, ThreadMute, useMessageAttention, startAttentionInboxes } from './attention';
+import { AttentionInbox, ThreadFollow, ThreadMute, useMessageAttention } from './attention';
+import { CommitteeCatchup } from './committee-catchup.jsx';
 import { CommitteeSearch, ThreadDecision, DecisionAction } from './committee-find-decide.jsx';
 import { MessageComposer } from './message-composer';
 import { MessageAttachments, resolveLoopAttachment } from './attachments';
 import { connect } from './live';
 import { startDirectMessages } from './direct-messages';
 import { Message } from './message';
+import { ReportLoopMessage } from './loop-safety';
+import { MessageCorrections } from './message-corrections';
 import { MessageContent } from './message-content';
 import { MessageAuthor } from './member-profile';
 import { startDirectories, conversationUrl } from './committees';
@@ -169,6 +174,7 @@ function Conversation({ root }) {
 					if (parent) setThread(result.parent);
 					setData({
 						...result,
+						view, pagingHistory: Boolean(direction),
 						decision,
 						first: summary.first,
 						key: parent || 'channel',
@@ -414,6 +420,21 @@ function Conversation({ root }) {
 	const history = data?.key === key ? data.history : null;
 	const rows = history?.rows || [];
 	const itemName = thread ? 'replies' : 'posts';
+	const mayCorrect = (row) => data.channel.channel_type === 'committee' && !data.channel.is_locked
+		&& row.author_id === data.member && !row.system_event;
+	const mayEdit = (row) => data.canEditOlderMessages || Date.now() - Date.parse(row.created_at) <= 15 * 60 * 1000;
+	async function correct(row, change) {
+		try {
+			await api.current.correct(row, change);
+		} finally {
+			await refresh.current();
+		}
+	}
+	async function saveDecision(replyId, ownerId, dueDate, refreshContent) {
+		await api.current.saveDecision(thread.id, replyId, ownerId, dueDate, refreshContent);
+		await refresh.current();
+	}
+
 	function historyButton(direction, label) {
 		return <button type="button" className={direction === 'latest' ? 'jump loop-new-messages' : 'back'} data-history-action={direction}
 			aria-disabled={Boolean(paging)} onClick={() => loadPage(direction)}>
@@ -441,11 +462,15 @@ function Conversation({ root }) {
 				<>
 					<div className="byline loop-thread-byline">
 						<MessageAuthor key={thread.id} row={thread} loadProfile={loadProfile} snapshot={data} />
+						{thread.is_edited && <small>Edited</small>}
 					</div>
 					<blockquote tabIndex={-1} data-highlighted={highlight === thread.id || undefined} data-message={thread.id}>
 						<MessageContent root={root} content={thread.content} />
 						<MessageAttachments attachments={thread.attachments || []} resolve={resolveFile} />
 					</blockquote>
+					{mayCorrect(thread) && <MessageCorrections key={thread.id} row={thread} onCorrect={correct} canEdit={mayEdit(thread)}
+						removePrompt="Remove this post? The thread will no longer be visible in the committee." />}
+					{data.channel.channel_type === 'committee' && <SaveActions root={root} kind="committee" row={thread} />}
 					<button
 						type="button"
 						className="back copy-link"
@@ -465,8 +490,16 @@ function Conversation({ root }) {
 					>
 						Copy thread link
 					</button>
-					{data.channel.channel_type === 'committee' && <ThreadMute root={root} threadId={thread.id} />}
-					{data.decision?.decision && <ThreadDecision root={root} decision={data.decision.decision} onOpen={openMessage} />}
+					{data.channel.channel_type === 'committee' && (
+						<div key={thread.id} className="loop-thread-preferences">
+							<ThreadFollow root={root} threadId={thread.id} />
+							<ThreadMute root={root} threadId={thread.id} />
+						</div>
+					)}
+					{data.decision?.decision && <ThreadDecision root={root} decision={data.decision.decision} onOpen={openMessage}
+						editAction={data.decision.can_manage && data.decision.decision.source_available === false
+							? <DecisionAction row={data.decision.decision} decision={data.decision.decision} roster={data.decision.roster} onSave={saveDecision} />
+							: null} />}
 				</>
 			)}
 			{linkStatus && (
@@ -497,6 +530,7 @@ function Conversation({ root }) {
 			{history?.hasEarlier && <div className="loop-history-controls">
 				{historyButton('earlier', 'Load earlier ' + itemName)}
 			</div>}
+			<LiveAnnouncement rows={rows} view={data?.view} ready={Boolean(history)} quiet={data?.pagingHistory || history?.hasNewer} member={data?.member} replies={Boolean(thread)} />
 			<div className="messages" ref={list} aria-busy={Boolean(paging)}>
 				{rows.map((row, index) => {
 					const marker = !target.current && anchor.current?.id === row.id;
@@ -520,10 +554,11 @@ function Conversation({ root }) {
 								resolveFile={resolveFile}
 								root={root}
 								highlight={row.id === highlight}
-								decisionAction={data.decision?.can_manage && thread && !data.channel.is_locked ? <DecisionAction row={row} decision={data.decision.decision} roster={data.decision.roster} onSave={async (replyId, ownerId, dueDate) => {
-									await api.current.saveDecision(thread.id, replyId, ownerId, dueDate);
-									await refresh.current();
-								}} /> : null}
+								decisionAction={data.decision?.can_manage && thread && !data.channel.is_locked ? <DecisionAction row={row} decision={data.decision.decision} roster={data.decision.roster} onSave={saveDecision} /> : null}
+								onCorrect={mayCorrect(row) ? correct : null}
+								canEdit={mayEdit(row)}
+								removePrompt={!thread ? "Remove this post? The thread will no longer be visible in the committee."
+									: data.decision?.decision?.id === row.id ? "Remove this reply? The recorded decision will remain." : undefined}
 								grouped={grouped}
 								thread={thread}
 								member={data.member}
@@ -592,6 +627,12 @@ document
 		React.createRoot(root).render(<Conversation root={root} />)
 	);
 
-startAttentionInboxes();
+document.querySelectorAll('[data-loop-attention]').forEach((root) => {
+	React.createRoot(root).render(<>
+		<AttentionInbox root={root} />
+		{root.dataset.catchup === '1' && <CommitteeCatchup root={root} />}
+	</>);
+});
 startDirectories();
+startSavedItems();
 startDirectMessages();

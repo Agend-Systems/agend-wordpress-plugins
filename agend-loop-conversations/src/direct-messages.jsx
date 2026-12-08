@@ -1,9 +1,14 @@
+import { postWordPress } from './wp-rest.mjs';
+import { SaveActions } from './saved-items';
+import { LiveAnnouncement } from './live-announcement';
 import { createComposerState } from './composer-state.mjs';
 import { MessageComposer } from './message-composer';
 import { MessageAttachments, resolveLoopAttachment } from './attachments';
 import { directMessageClient } from './dm-live';
 import { compareMessages, dmUuid, loadInbox, mergeMessages } from './dm-data.mjs';
+import { MessageCorrections } from './message-corrections';
 import { MessageContent } from './message-content';
+import { DmBlockControl, ReportLoopMessage, useDmSafety } from './loop-safety';
 import { displayName } from './profile-data.mjs';
 
 const React = window.wp.element;
@@ -160,6 +165,7 @@ function DirectMessages({ roots }) {
 	}, [selected]);
 
 	const request = useCallback((...args) => client.current.request(...args), []);
+	const correct = useCallback((...args) => client.current.correct(...args), []);
 	const refresh = useCallback(() => update.current(), []);
 	const count = (inbox ?? []).reduce((total, row) => total + Number(row.unread_count || 0), 0);
 	const busy = status === 'loading';
@@ -170,7 +176,7 @@ function DirectMessages({ roots }) {
 		{roots.map((placement, index) => React.createPortal(placement.dataset.loopDm === 'inbox' ? (
 			busy ? <p role="status">Opening your inbox…</p> : status === 'denied' ? <p role="status">{unavailable}</p> : selected ? (
 				<Transcript root={root} key={selected} conversation={selected} name={name(selectedRow)}
-					inboxItem={selectedRow} revision={revision} request={request} refresh={refresh} member={member}
+					inboxItem={selectedRow} revision={revision} request={request} correct={correct} refresh={refresh} member={member}
 					autoFocus={focusConversation.current === selected} draft={draft(selected)} changeDraft={(...args) => changeDraft(selected, ...args)}
 					attempts={attempts} onBack={() => select(null)} />
 			) : (
@@ -201,7 +207,7 @@ function DirectMessages({ roots }) {
 				<button type="button" className="loop-dm-close" aria-label="Close private messages" onClick={() => dialog.current.close()}>×</button>
 				{opened ? <>
 					<Transcript root={root} key={opened.conversation_id} conversation={opened.conversation_id} name={compose.name}
-						revision={revision} request={request} refresh={refresh} member={member} initialMessage={opened.message} autoFocus
+						revision={revision} request={request} correct={correct} refresh={refresh} member={member} initialMessage={opened.message} autoFocus
 						attempts={attempts} draft={draft(opened.conversation_id)} changeDraft={(...args) => changeDraft(opened.conversation_id, ...args)} />
 					<a className="loop-dm-link" href={inboxUrl(root, opened.conversation_id)}>Open in private inbox</a>
 				</> : <section>
@@ -224,7 +230,7 @@ function Composer({ root, targetKind = 'dm', autoFocus, draft, draftKey, attempt
 		attempts={attempts} autoFocus={autoFocus} send={send} onSaved={onSaved} />;
 }
 
-function Transcript({ root, conversation, name, inboxItem, revision, request, refresh, member, initialMessage, autoFocus, draft, changeDraft, attempts, onBack }) {
+function Transcript({ root, conversation, name, inboxItem, revision, request, correct, refresh, member, initialMessage, autoFocus, draft, changeDraft, attempts, onBack }) {
 	const resolveFile = useCallback((attachment, download) => resolveLoopAttachment(root, attachment, 'dm', download), [root]);
 	const scroll = useRef(null);
 	const cached = useRef(initialMessage ? [initialMessage] : []);
@@ -243,6 +249,13 @@ function Transcript({ root, conversation, name, inboxItem, revision, request, re
 	const [unseen, setUnseen] = useState(false);
 	const [notice, setNotice] = useState('');
 	const [firstUnread, setFirstUnread] = useState(null);
+	const link = new URLSearchParams(location.search);
+	const sourceId = link.get('loop_dm') === conversation && dmUuid.test(link.get('loop_dm_message')) ? link.get('loop_dm_message') : null;
+	const savedFile = dmUuid.test(link.get('loop_saved_file')) ? link.get('loop_saved_file') : undefined;
+	const [linkedRow,setLinkedRow] = useState(undefined);
+	const sourceNode = useRef(null);
+	const focusedSource = useRef(false);
+	const { status: safety, setBlocked } = useDmSafety(root, conversation, revision);
 
 	const store = useCallback((incoming) => {
 		cached.current = mergeMessages(cached.current, incoming);
@@ -269,6 +282,28 @@ function Transcript({ root, conversation, name, inboxItem, revision, request, re
 				}
 				if (life.signal.aborted) return;
 				const incoming = mergeMessages([], pages.reverse().flat());
+				if (sourceId) {
+					let row = incoming.find((item) => item.id === sourceId);
+					if (!row) {
+						try {
+							const saved = await postWordPress(root, root.dataset.savedUrl, {
+								kind: 'dm', operation: 'open', message_id: sourceId, attachment_id: savedFile,
+							}, life.signal);
+							if (saved[0]?.container_id === conversation) {
+								const sourcePage = await request('transcript', {
+									conversation, before: saved[0].next_id || undefined,
+								}, life.signal);
+								row = sourcePage.find((item) => item.id === sourceId);
+							}
+						} catch (error) {
+							// A saved message or its neighbouring cursor can disappear after the inbox loads.
+							if (life.signal.aborted || !denied(error)) throw error;
+						}
+					}
+					if (life.signal.aborted) return;
+					setLinkedRow(row || null);
+				}
+
 				const area = scroll.current;
 				if (area && !pinned.current) {
 					const keys = new Set(incoming.map((row) => row.id));
@@ -301,7 +336,7 @@ function Transcript({ root, conversation, name, inboxItem, revision, request, re
 		}
 		load();
 		return () => life.abort();
-	}, [conversation, revision, request, paging]);
+	}, [conversation, revision, request, paging, root, sourceId, savedFile]);
 
 	const jumpToEnd = () => {
 		scroll.current.scrollTop = scroll.current.scrollHeight;
@@ -398,34 +433,68 @@ function Transcript({ root, conversation, name, inboxItem, revision, request, re
 		}
 	}
 
+	useLayoutEffect(() => {
+		if (!focusedSource.current && sourceNode.current) {
+			focusedSource.current = true;
+			sourceNode.current.focus({preventScroll:true});
+			sourceNode.current.scrollIntoView({block:'nearest'});
+		}
+	},[rows,linkedRow]);
+	const renderRow = (row) => <article key={row.id} data-dm-id={row.id} tabIndex={-1} ref={row.id === sourceId ? sourceNode : undefined} data-highlighted={row.id === sourceId || undefined} className={row.sender_id === member ? 'loop-dm-own' : ''}>
+					{row.id === firstUnread && <p className="loop-dm-new">Unread messages</p>}
+					<div className="loop-dm-meta">
+						<strong>{row.sender_id === member ? 'You' : name}</strong>
+						<time dateTime={row.created_at}>{new Date(row.created_at).toLocaleString()}</time>
+						{row.is_edited && <small>Edited</small>}
+					</div>
+					<div className="loop-dm-content"><MessageContent root={root} content={row.content} /><MessageAttachments attachments={row.attachments || []} resolve={resolveFile} /></div>
+					{state === 'ready' && row.can_correct && row.sender_id === member && (
+						<MessageCorrections row={row} canEdit={safety?.can_send !== false} onCorrect={async (message, change) => {
+							try {
+								await correct(conversation, message, change);
+							} finally {
+								refresh();
+							}
+						}} />
+					)}
+					{member && row.sender_id !== member && <ReportLoopMessage root={root} kind="dm" location={conversation} row={row} author={name} />}
+					<SaveActions root={root} kind="dm" row={row} />
+					<span className="loop-dm-seen" aria-hidden="true" />
+				</article>;
 	return <section aria-label="Private conversation" className="loop-dm-transcript">
 		{onBack && <button type="button" className="loop-dm-back" onClick={onBack}>← Private inbox</button>}
 		<h2>{name}</h2>
+		{state === 'ready' && safety && (
+			<DmBlockControl name={name} blocked={safety.blocked_by_you} setBlocked={setBlocked} />
+		)}
 		{state === 'denied' ? <p role="status">{unavailable}</p> : <>
 			{state === 'loading' && !rows.length && !notice && <p role="status">Opening conversation…</p>}
 			{notice && <p role="status">{notice} <button type="button" onClick={refresh}>Try again</button></p>}
 			{canPage && <button type="button" className="loop-dm-back" onClick={loadOlder} disabled={paging}>
 				{paging ? 'Loading…' : 'Load earlier messages'}
 			</button>}
+			<LiveAnnouncement rows={rows} view={conversation} ready={state === 'ready'} quiet={paging} member={member} privateName={name} />
+			{sourceId && linkedRow === null && <p role="status">This saved message is unavailable.</p>}
+			{linkedRow && !rows.some((row)=>row.id===sourceId) && <section aria-label="Saved message"><h3>Saved message</h3>{renderRow(linkedRow)}</section>}
 			<div className="loop-dm-history" ref={scroll} aria-label="Message history" tabIndex={0} onScroll={() => {
 				const area = scroll.current;
 				pinned.current = area.scrollHeight - area.scrollTop - area.clientHeight < 36;
 				if (pinned.current) setUnseen(false);
 				scrollMark.current?.();
 			}}>
-				{rows.map((row) => <article key={row.id} data-dm-id={row.id} className={row.sender_id === member ? 'loop-dm-own' : ''}>
-					{row.id === firstUnread && <p className="loop-dm-new">Unread messages</p>}
-					<div className="loop-dm-meta">
-						<strong>{row.sender_id === member ? 'You' : name}</strong>
-						<time dateTime={row.created_at}>{new Date(row.created_at).toLocaleString()}</time>
-					</div>
-					<div className="loop-dm-content"><MessageContent root={root} content={row.content} /><MessageAttachments attachments={row.attachments || []} resolve={resolveFile} /></div>
-					<span className="loop-dm-seen" aria-hidden="true" />
-				</article>)}
+				{rows.map(renderRow)}
 			</div>
 			{unseen && <button type="button" className="loop-dm-back" onClick={jumpToEnd}>New messages ↓</button>}
-			{state === 'ready' && <Composer root={root} draftKey={conversation} attempts={attempts} autoFocus={autoFocus} draft={draft} changeDraft={changeDraft}
-				send={(body) => request('send', { conversation, ...body })}
+			{state === 'ready' && safety?.can_send === false && <p role="status">New messages are unavailable in this conversation.</p>}
+			{state === 'ready' && safety?.can_send !== false && <Composer root={root} draftKey={conversation} attempts={attempts} autoFocus={autoFocus} draft={draft} changeDraft={changeDraft}
+				send={async (body) => {
+					try {
+						return await request('send', { conversation, ...body });
+					} catch (error) {
+						if (denied(error)) refresh();
+						throw error;
+					}
+				}}
 				onSaved={(result) => { store([result.message]); refresh(); }} />}
 		</>}
 	</section>;

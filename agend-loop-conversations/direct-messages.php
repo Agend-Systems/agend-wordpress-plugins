@@ -127,8 +127,8 @@ function agend_loop_dm_mount( $mode ): string {
 	wp_enqueue_style( 'agend-loop-conversation' );
 	wp_enqueue_script( 'agend-loop-conversation' );
 	return sprintf(
-		'<div class="agend-loop-dm" data-loop-dm="%s" data-attachments-url="%s" data-endpoint="%s" data-inbox-url="%s" data-nonce-url="%s" data-nonce="%s"></div>',
-		esc_attr( $mode ), esc_url( rest_url( 'agend-loop/v1/attachments' ) ), esc_url( rest_url( 'agend-loop/v1/dms/' ) ), esc_url( agend_loop_dm_url() ),
+		'<div class="agend-loop-dm" data-loop-dm="%s" data-saved-url="%s" data-attachments-url="%s" data-safety-url="%s" data-endpoint="%s" data-inbox-url="%s" data-nonce-url="%s" data-nonce="%s"></div>',
+		esc_attr( $mode ), esc_url( rest_url( 'agend-loop/v1/saved-items' ) ), esc_url( rest_url( 'agend-loop/v1/attachments' ) ), esc_url( rest_url( 'agend-loop/v1/safety' ) ), esc_url( rest_url( 'agend-loop/v1/dms/' ) ), esc_url( agend_loop_dm_url() ),
 		esc_url( admin_url( 'admin-ajax.php?action=rest-nonce' ) ), esc_attr( wp_create_nonce( 'wp_rest' ) )
 	);
 }
@@ -144,7 +144,13 @@ add_action( 'template_redirect', static function () {
 	$conversation = $_GET['loop_dm'] ?? '';
 	nocache_headers();
 	if ( ! is_user_logged_in() ) {
-		wp_safe_redirect( wp_login_url( agend_loop_dm_url( $conversation ) ) );
+		$return_url = agend_loop_dm_url( $conversation );
+		foreach ( array( 'loop_dm_message', 'loop_saved_file' ) as $key ) {
+			if ( isset( $_GET[ $key ] ) && is_string( $_GET[ $key ] ) && wp_is_uuid( $_GET[ $key ] ) ) {
+				$return_url = add_query_arg( $key, sanitize_text_field( wp_unslash( $_GET[ $key ] ) ), $return_url );
+			}
+		}
+		wp_safe_redirect( wp_login_url( $return_url ) );
 		exit;
 	}
 	$inbox = agend_loop_dm_mount( 'inbox' );
