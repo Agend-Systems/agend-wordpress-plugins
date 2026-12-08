@@ -3,7 +3,7 @@ defined( 'ABSPATH' ) || exit;
 
 function agend_loop_reader_url( $url ) {
 	$args = array();
-	foreach ( array( 'loop_channel', 'loop_thread' ) as $key ) {
+	foreach ( array( 'loop_channel', 'loop_thread', 'loop_message' ) as $key ) {
 		$value = $_GET[ $key ] ?? null;
 		if ( is_string( $value ) && wp_is_uuid( $value ) ) {
 			$args[ $key ] = $value;
@@ -14,8 +14,8 @@ function agend_loop_reader_url( $url ) {
 
 function agend_loop_connection_attributes( $id ) {
 	return sprintf(
-		'data-channel="%s" data-session-url="%s" data-post-url="%s" data-profile-url="%s" data-nonce-url="%s" data-nonce="%s"',
-		esc_attr( $id ), esc_url( rest_url( 'agend-loop/v1/channels/' . $id . '/session' ) ),
+		'data-saved-url="%s" data-attachments-url="%s" data-safety-url="%s" data-channel="%s" data-session-url="%s" data-post-url="%s" data-profile-url="%s" data-nonce-url="%s" data-nonce="%s"',
+		esc_url( rest_url( 'agend-loop/v1/saved-items' ) ), esc_url( rest_url( 'agend-loop/v1/attachments' ) ), esc_url( rest_url( 'agend-loop/v1/safety' ) ), esc_attr( $id ), esc_url( rest_url( 'agend-loop/v1/channels/' . $id . '/session' ) ),
 		esc_url( rest_url( 'agend-loop/v1/channels/' . $id . '/post' ) ), esc_url( rest_url( 'agend-loop/v1/channels/' . $id . '/profile' ) ),
 		esc_url( admin_url( 'admin-ajax.php?action=rest-nonce' ) ), esc_attr( wp_create_nonce( 'wp_rest' ) )
 	);
@@ -67,7 +67,7 @@ function agend_loop_committee_shell( $pages, $menu = false ) {
 	if ( $menu ) {
 		return '<span data-loop-menu>' . $entries . '<span data-loop-count hidden></span></span>';
 	}
-	return agend_loop_dm_mount( 'link' ) . '<div class="agend-committees" data-loop-directory><p role="status">Loading committees…</p>' . $entries . '</div>';
+	return agend_loop_dm_mount( 'link' ) . agend_loop_attention_mount( $pages, true ) . agend_loop_saved_mount( $pages ) . '<div class="agend-committees" data-loop-directory><p role="status">Loading committees…</p>' . $entries . '</div>';
 }
 
 add_shortcode( 'agend_loop_committees', static function ( $attributes ) {

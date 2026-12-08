@@ -36,7 +36,7 @@ The inbox uses content-free change notices to reconcile from the member gateway.
 
 ## Pilot coverage
 
-The screen shows up to 50 posts or replies at once, starting at the unread item when it predates the latest 50. Members can reply and toggle three emoji reactions. Returning to a tab or reconnecting reconciles with the saved conversation. A denied member session clears the conversation. Text drafts remain in this browser tab while it is open.
+The screen initially shows up to 50 posts or replies. An older unread item or linked reply opens at its place in the discussion. Members can load earlier or newer items in batches of 50, or jump to the latest. Loading earlier items preserves the reading position. Members can reply and toggle three emoji reactions. Returning to a tab or reconnecting reconciles with the saved conversation. A denied member session clears the conversation.
 
 Run `npm ci` and `npm run build` inside the plugin directory after changing the front-end source. The built JavaScript ships with the plugin.
 
@@ -45,3 +45,46 @@ The browser regression test posts one reply from a second member. Run it against
 Run `node --test tests/member-profile-data.test.mjs` to check the profile field filters. Run `node tests/member-profile.cjs` with `COMMITTEE_URL`, `WP_SESSION`, `PROFILE_AUTHOR` and `PROFILE_REPLY_AUTHOR` to exercise the card in Chrome. Choose a post with a reply from the second named author. Supply `PROFILE_ROLE` to check the first author's committee role and `DENIED_WP_SESSION` to include a signed-in non-member.
 
 Run `npm run test:dm` in the plugin directory after building the bundle and installing the root npm dependencies. The Chromium fixture exercises the WordPress browser flows with a simulated gateway. Set `WP_TEST_REACT_ROOT` to the path containing the React and ReactDOM dependencies if they are installed outside the repository root.
+
+## Committee tools
+
+The composer supports bold text, bulleted lists, named web links and automatic links for pasted HTTP or HTTPS addresses. Members can select, paste or drop up to five images or PDFs of up to 3 MB each. The same file controls work in private messages. Downloads use the connected member’s current access.
+
+In a committee post or reply, type **@** to choose a member. **Committee notifications** opens the member’s mentions and replies. A notification opens the precise message. Members can mute a thread. The committee directory includes notifications automatically. Use `[agend_loop_attention pages="12,34"]` to show them elsewhere, replacing the example IDs with the WordPress pages that host the conversations.
+
+**Search this committee** finds posts, replies and filenames. A committee owner or channel administrator can choose **Mark as decision** on a reply and optionally add an owner and due date. The saved decision appears above the thread. These tools require the matching Loop gateway and database update.
+
+
+## Returning to WordPress conversations
+
+### Catch up on a committee
+
+Open **My Committees → Since your last visit** for new decisions, actions assigned to you and replies from threads you follow. Each item opens its message in WordPress. Choose **Follow thread** or **Unfollow thread** from the thread itself. Following controls catch-up. **Mute thread** controls notifications independently.
+
+Your first catch-up shows the previous seven days. A visit uses the same snapshot across your devices for 30 minutes. The next visit starts where the previous window ended.
+
+### Save a message or file
+
+Open **Save for later** on a committee message or private message and choose the message or an attached file. Return to **My Committees → Saved for later** to open the message, download a file or remove it from your list. Saved items are private to you. WordPress checks your access to the source again when you return. If an older saved message has become unavailable, you can still read the rest of the conversation while you have access.
+
+### Correct a message you sent
+
+Use **Edit message** to correct the text, or **Remove message** and confirm to remove it from the conversation. The controls appear on eligible messages you sent. Edited messages are marked in the conversation. A recorded committee decision retains its adopted text if the source reply is removed.
+
+### Report a message or block private contact
+
+Use **Report message** on another member’s message, check the text shown in the dialog and choose a reason. Organisation moderators receive the reported message, its sender and time, your name and any details you enter. For a private message, the rest of the transcript and attachments stay private.
+
+Use **Block member** in a private conversation to stop new messages between you. You can still read existing messages. Choose **Unblock member** to remove your block.
+
+### Recover an unfinished draft
+
+An eligible browser can recover the text of an unfinished post, reply or private message after a reload in the same WordPress login session. The browser stores the draft encrypted. Reattach any files before sending a recovered draft.
+
+### Read updates with a keyboard or screen reader
+
+Use Tab to reach the conversation controls and the message composer. The conversation uses a polite live region for new messages from other members. Opening a conversation or loading older history keeps the live region quiet.
+
+### Browser regressions
+
+After building the bundle, run `node tests/saved-items.cjs` for opening an older saved private message and downloading its PDF, including when the message’s paging cursor becomes unavailable. The test uses a simulated gateway and no site credentials. Run `node tests/accessibility-and-drafts.cjs` for the browser accessibility tree, keyboard entry and encrypted draft recovery. Both commands use the same `WP_TEST_REACT_ROOT` setting as `test:dm`. Set `CHROME_CHANNEL=chrome` to use a locally installed Google Chrome.

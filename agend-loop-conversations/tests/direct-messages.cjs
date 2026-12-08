@@ -14,7 +14,7 @@ const replyId = '47a05d63-5edd-4ba1-a69f-d0be9202825a';
 const firstId = 'bf94cbde-f1e0-4724-a4c8-2a21b2afb016';
 const sent = {
 	id: firstId, sender_id: member, content: 'Private **hello**', conversation_id: conversation,
-	created_at: '2026-12-07T01:00:00+00:00',
+	created_at: '2026-12-07T01:00:00+00:00', can_correct: true,
 };
 const reply = {
 	id: replyId, sender_id: recipient, content: 'Reply from Loop', conversation_id: conversation,
@@ -25,10 +25,14 @@ const reactScripts = ['react', 'react-dom'].map((name) => {
 	return readFileSync(join(base, name, 'umd', `${name}.production.min.js`));
 });
 const css = readFileSync(join(__dirname, '../conversation.css'));
-const script = readFileSync(join(__dirname, '../conversation.js'));
+const script = readFileSync(process.env.WP_TEST_CONVERSATION_BUNDLE || join(__dirname, '../conversation.js'));
 const attempts = [];
 const reads = [];
 let messages = [];
+const corrections = [];
+const reports = [];
+let blockedByViewer = false;
+let blockedByPeer = false;
 let unread = false;
 let allowed = true;
 let pagedInbox = [];
@@ -52,12 +56,38 @@ const server = createServer(async (request, response) => {
 	if (path === '/conversation.js') return response.writeHead(200, { 'Content-Type': 'text/javascript' }).end(script);
 	if (path === '/conversation.css') return response.writeHead(200, { 'Content-Type': 'text/css' }).end(css);
 	if (path === '/rest/v1/channel_memberships') return send(response, [{ channel_id: channel, last_read_at: '2026-12-07T10:00:00Z', role: 'member' }]);
-	if (path === '/rest/v1/channels') return send(response, [{ name: 'Test Committee', is_locked: false, is_archived: false }]);
+	if (path === '/rest/v1/channels') return send(response, [{ name: 'Test Committee', is_locked: false, is_archived: false, channel_type: 'committee' }]);
+	if (path === '/rest/v1/rpc/loop_wp_correct_dm') {
+		let raw = '';
+		for await (const part of request) raw += part;
+		const body = JSON.parse(raw);
+		assert.equal(request.headers.authorization, 'Bearer fixture_token');
+		assert.equal(body.p_conversation_id, conversation);
+		assert.equal(body.p_message_id, firstId);
+		assert.equal(Object.hasOwn(body, 'p_user_id'), false);
+		corrections.push(body);
+		messages = body.p_delete ? messages.filter((item) => item.id !== firstId)
+			: messages.map((item) => item.id === firstId ? { ...item, content: body.p_content, is_edited: true } : item);
+		return send(response, null);
+	}
 	if (path === '/rest/v1/messages') {
 		const select = url.searchParams.get('select');
 		if (!select.includes('reactions:')) return send(response, []);
 		return send(response, committeeRows);
 	}
+	if (path === '/safety') {
+		let raw = '';
+		for await (const part of request) raw += part;
+		const body = JSON.parse(raw);
+		if (body.operation === 'report') {
+			reports.push(body);
+			return send(response, { report_id: crypto.randomUUID() });
+		}
+		assert.equal(body.conversation_id, conversation);
+		if (body.operation === 'block') blockedByViewer = body.blocked;
+		return send(response, { blocked_by_you: blockedByViewer, can_send: !blockedByViewer && !blockedByPeer });
+	}
+
 	if (path.startsWith('/committee/') || path.startsWith('/dms/')) {
 		let raw = '';
 		for await (const part of request) raw += part;
@@ -95,18 +125,18 @@ const server = createServer(async (request, response) => {
 	}
 	if (path !== '/') return response.writeHead(404).end();
 	const inInbox = url.searchParams.has('loop_inbox');
-	const committee = `<div class="agend-conversation" data-channel="${channel}" data-permalink="${origin}/" data-session-url="${origin}/committee/session" data-profile-url="${origin}/committee/profile" data-nonce="fixture"></div>`;
+	const committee = `<div class="agend-conversation" data-channel="${channel}" data-permalink="${origin}/" data-session-url="${origin}/committee/session" data-profile-url="${origin}/committee/profile" data-safety-url="${origin}/safety" data-nonce="fixture"></div>`;
 	response.writeHead(200, { 'Content-Type': 'text/html' }).end(`<!doctype html><meta name="viewport" content="width=device-width, initial-scale=1">
 		<link rel="stylesheet" href="/conversation.css"><script src="/react.js"></script><script src="/react-dom.js"></script>
 		<main ${inInbox ? 'class="agend-loop-dm-page"' : ''}>
-		<div class="agend-loop-dm" data-loop-dm="${inInbox ? 'inbox' : 'link'}" data-endpoint="${origin}/dms/" data-inbox-url="${origin}/?loop_inbox=1" data-nonce="fixture"></div>
+		<div class="agend-loop-dm" data-loop-dm="${inInbox ? 'inbox' : 'link'}" data-endpoint="${origin}/dms/" data-inbox-url="${origin}/?loop_inbox=1" data-safety-url="${origin}/safety" data-nonce="fixture"></div>
 		${inInbox ? '' : committee}</main><script>window.wp = { element: {...React, ...ReactDOM} };</script><script src="/conversation.js"></script>`);
 });
 
 (async () => {
 	await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
 	origin = `http://127.0.0.1:${server.address().port}`;
-	const browser = await chromium.launch();
+	const browser = await chromium.launch({ channel: process.env.CHROME_CHANNEL });
 	try {
 		const page = await browser.newPage({ viewport: { width: 390, height: 650 } });
 		page.on('pageerror', (error) => console.error(error));
@@ -160,7 +190,16 @@ const server = createServer(async (request, response) => {
 		assert.equal(await discussion.inputValue(), 'Keep my committee draft');
 		await dialog.getByRole('button', { name: 'Close private messages' }).press('Escape');
 		await dialog.waitFor({ state: 'detached' });
-		assert.ok(await author.evaluate((button) => button === document.activeElement));
+		await author.and(page.locator(':focus')).waitFor();
+		await committee.locator(`[data-message="${source}"]`).getByRole('button', { name: 'Report message' }).click();
+		const committeeReport = page.getByRole('dialog', { name: 'Report message' });
+		await committeeReport.getByText('Hello committee', { exact: true }).waitFor();
+		await committeeReport.getByRole('button', { name: 'Send report' }).click();
+		await committee.getByText('Report sent for moderation.').waitFor();
+		assert.equal(reports[0].kind, 'committee');
+		assert.equal(reports[0].location_id, channel);
+		assert.equal(reports[0].message_id, source);
+
 		const reaction = committee.getByRole('button', { name: '👍 reaction' });
 		await reaction.waitFor();
 		const invalidationTopic = `realtime:wp-conversation-invalidations:${channel}`;
@@ -182,6 +221,34 @@ const server = createServer(async (request, response) => {
 		await committee.getByText('Other committee post').waitFor({ state: 'detached' });
 		assert.equal(await discussion.inputValue(), 'Keep my committee draft');
 
+		// The fixture API returns newest first, as PostgREST does for this query.
+		const addCommitteePost = (index) => {
+			committeeRows.unshift({
+				...committeeRows[0], id: crypto.randomUUID(), content: 'Committee update ' + index,
+			});
+		};
+		for (let index = 1; index <= 12; index++) addCommitteePost(index);
+		sendInvalidation('UPDATE');
+		await committee.getByText('Committee update 12', { exact: true }).waitFor();
+		await committee.getByText('Committee update 4', { exact: true })
+			.evaluate((row) => row.scrollIntoView({ block: 'center' }));
+		const readingAt = await page.evaluate(() => window.scrollY);
+		assert.ok(readingAt > 0, 'Reading a long discussion scrolls the WordPress page.');
+		addCommitteePost(13);
+		sendInvalidation('UPDATE');
+		const jump = committee.getByRole('button', { name: 'New messages ↓' });
+		await jump.waitFor();
+		assert.equal(await page.evaluate(() => window.scrollY), readingAt);
+		await jump.click();
+		await jump.waitFor({ state: 'detached' });
+		const newest = committee.locator('article').last();
+		assert.ok(await newest.evaluate((row) => row.getBoundingClientRect().bottom <= innerHeight + 1));
+		assert.equal(await committee.locator('.messages').evaluate((list) => list.scrollTop), 0);
+		addCommitteePost(14);
+		sendInvalidation('UPDATE');
+		await committee.getByText('Committee update 14', { exact: true }).waitFor();
+		assert.ok(await newest.evaluate((row) => row.getBoundingClientRect().bottom <= innerHeight + 1));
+
 		messages.push(reply);
 		unread = true;
 		await page.getByRole('link', { name: /^Private messages/ }).click();
@@ -198,10 +265,60 @@ const server = createServer(async (request, response) => {
 		await page.waitForTimeout(400);
 		assert.equal(await page.getByRole('textbox', { name: 'Write a private message' }).inputValue(), 'Keep my reply');
 		assert.equal(await page.getByText(reply.content, { exact: true }).count(), 1);
-		messages.shift();
-		await page.evaluate(() => window.dispatchEvent(new Event('online')));
-		await page.getByText('Private hello', { exact: true }).waitFor({ state: 'detached' });
+		const own = page.locator('[data-dm-id="' + firstId + '"]');
+		const peer = page.locator('[data-dm-id="' + replyId + '"]');
+		assert.equal(await peer.getByRole('button', { name: 'Edit message' }).count(), 0);
+		assert.equal(await peer.getByRole('button', { name: 'Remove message' }).count(), 0);
+		await own.getByRole('button', { name: 'Edit message' }).click({ timeout: 5000 });
+		const edit = own.getByRole('textbox', { name: 'Edit message' });
+		assert.ok(await edit.evaluate((input) => input === document.activeElement));
+		assert.equal(await edit.inputValue(), sent.content);
+		await edit.fill('Corrected private **hello**');
+		await own.getByRole('button', { name: 'Save changes' }).click();
+		await own.getByText('Corrected private hello', { exact: true }).waitFor();
+		await own.getByText('Edited', { exact: true }).waitFor();
+		await own.getByRole('button', { name: 'Remove message' }).click();
+		await own.getByRole('button', { name: 'Cancel' }).click();
+		assert.equal(corrections.length, 1);
+		await own.getByRole('button', { name: 'Remove message' }).click();
+		await own.getByRole('button', { name: 'Confirm removal' }).click();
+		await own.waitFor({ state: 'detached' });
+		assert.equal(corrections.length, 2);
 		assert.equal(await page.getByRole('textbox', { name: 'Write a private message' }).inputValue(), 'Keep my reply');
+		await peer.getByRole('button', { name: 'Report message' }).click();
+		const privateReport = page.getByRole('dialog', { name: 'Report message' });
+		await privateReport.getByText(reply.content, { exact: true }).waitFor();
+		await privateReport.getByRole('combobox', { name: 'Reason' }).selectOption('harassment');
+		await privateReport.getByRole('textbox', { name: 'Details (optional)' }).fill('Only this reply');
+		await privateReport.getByRole('button', { name: 'Send report' }).click();
+		await peer.getByText('Report sent for moderation.').waitFor();
+		const { request_id: reportId, ...privatePayload } = reports[1];
+		assert.equal(typeof reportId, 'string');
+		assert.deepEqual(privatePayload, {
+			operation: 'report',
+			kind: 'dm',
+			location_id: conversation,
+			message_id: replyId,
+			expected_content: reply.content,
+			reason: 'harassment',
+			details: 'Only this reply',
+		});
+		await page.getByRole('button', { name: 'Block member' }).click();
+		await page.getByRole('dialog', { name: 'Block Alex River?' }).getByRole('button', { name: 'Block member' }).click();
+		await page.getByText('New messages are unavailable in this conversation.').waitFor();
+		await peer.getByText(reply.content, { exact: true }).waitFor();
+		assert.equal(await page.getByRole('textbox', { name: 'Write a private message' }).count(), 0);
+		await page.getByRole('button', { name: 'Unblock member' }).click();
+		await page.getByRole('dialog', { name: 'Unblock Alex River?' }).getByRole('button', { name: 'Unblock member' }).click();
+		await page.getByRole('textbox', { name: 'Write a private message' }).waitFor();
+		assert.equal(await page.getByRole('textbox', { name: 'Write a private message' }).inputValue(), 'Keep my reply');
+		blockedByPeer = true;
+		await page.evaluate(() => window.dispatchEvent(new Event('online')));
+		await page.getByText('New messages are unavailable in this conversation.').waitFor();
+		await peer.getByText(reply.content, { exact: true }).waitFor();
+		assert.equal(await page.getByRole('button', { name: 'Unblock member' }).count(), 0);
+		blockedByPeer = false;
+
 		const base = Date.parse('2026-12-07T01:03:00Z');
 		messages = Array.from({ length: 54 }, (_, index) => ({
 			...reply,
@@ -238,7 +355,7 @@ const server = createServer(async (request, response) => {
 		await page.evaluate(() => window.dispatchEvent(new Event('online')));
 		await page.getByText('This private conversation is unavailable.').waitFor();
 		assert.equal(await page.locator('.loop-dm-inbox li').count(), 0);
-		console.log('Passed committee reaction and post removal, mobile profile, focus, draft retry, 51-conversation inbox and unread badge, read reconciliation, reconnect and revocation.');
+		console.log('Passed committee reaction and post removal, mobile profile, focus, draft retry, 51-conversation inbox and unread badge, read reconciliation, reconnect, revocation, reporting and bidirectional block controls.');
 	} finally {
 		await browser.close();
 	}

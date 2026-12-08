@@ -1,0 +1,41 @@
+const { chromium } = require('playwright');
+const assert = require('node:assert/strict');
+const pdf = Buffer.from('%PDF-1.4\n1 0 obj\n<< /Type /Catalog >>\nendobj\n%%EOF\n');
+const first = 'private-agenda-' + Date.now() + '.pdf';
+const second = 'private-notes-' + Date.now() + '.pdf';
+const file = (name) => ({name, mimeType:'application/pdf', buffer:pdf});
+(async () => {
+	const browser = await chromium.launch();
+	try {
+		const author = await browser.newContext({storageState:process.env.AUTHOR_STATE});
+		const reader = await browser.newContext({storageState:process.env.READER_STATE});
+		const sender = await author.newPage(), other = await reader.newPage();
+		await sender.goto(process.env.COMMITTEE_URL);
+		const region = sender.getByRole('region',{name:'Committee conversation'});
+		const channel = region.getByRole('button',{name:'← Channel',exact:true});
+		await region.getByRole('textbox',{name:'Write a message'}).or(channel).waitFor();
+		if (await channel.isVisible()) await channel.click();
+		await region.getByRole('button',{name:'View profile for '+process.env.RECIPIENT_NAME}).last().click();
+		await sender.getByRole('dialog',{name:process.env.RECIPIENT_NAME,exact:true}).getByRole('button',{name:'Message',exact:true}).click();
+		const dialog=sender.getByRole('dialog',{name:'Private message to '+process.env.RECIPIENT_NAME});
+		await dialog.locator('input[type=file]').setInputFiles(file(first));
+		const started=sender.waitForResponse((r)=>r.url().includes('/dms/start'));
+		await dialog.getByRole('button',{name:'Send message'}).click();
+		const response=await started;
+		assert.equal(response.status(),200,JSON.stringify((await response.json()).code));
+		const body=await response.json();
+		await dialog.getByRole('button',{name:'Download '+first}).waitFor();
+		const target=await dialog.getByRole('link',{name:'Open in private inbox'}).getAttribute('href');
+		await other.goto(target);
+		const received=other.getByRole('region',{name:'Private conversation'});
+		const download=other.waitForEvent('download');
+		await received.getByRole('button',{name:'Download '+first}).click();
+		assert.equal((await download).suggestedFilename(), first);
+		await received.locator('input[type=file]').setInputFiles(file(second));
+		await received.getByRole('button',{name:'Send message'}).click();
+		await dialog.getByRole('button',{name:'Download '+second}).waitFor({timeout:30000});
+		await sender.goto(target);
+		await sender.getByRole('button',{name:'Download '+second}).waitFor();
+		console.log('A private file-only message started from a profile, downloaded in the recipient inbox, and a file-only reply appeared live and after reload.',body.conversation_id);
+	} finally { await browser.close(); }
+})().catch((err)=>{console.error(err.message);process.exitCode=1});

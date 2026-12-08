@@ -1,6 +1,16 @@
+import { SaveActions, startSavedItems } from './saved-items';
+import { LiveAnnouncement } from './live-announcement';
+import { createComposerState } from './composer-state.mjs';
+import { AttentionInbox, ThreadFollow, ThreadMute, useMessageAttention } from './attention';
+import { CommitteeCatchup } from './committee-catchup.jsx';
+import { CommitteeSearch, ThreadDecision, DecisionAction } from './committee-find-decide.jsx';
+import { MessageComposer } from './message-composer';
+import { MessageAttachments, resolveLoopAttachment } from './attachments';
 import { connect } from './live';
 import { startDirectMessages } from './direct-messages';
 import { Message } from './message';
+import { ReportLoopMessage } from './loop-safety';
+import { MessageCorrections } from './message-corrections';
 import { MessageContent } from './message-content';
 import { MessageAuthor } from './member-profile';
 import { startDirectories, conversationUrl } from './committees';
@@ -23,6 +33,10 @@ function Conversation({ root }) {
 			? requested
 			: null;
 	const targetedChannel = query.get('loop_channel');
+	const requestedMessage = initialThread && query.get('loop_message');
+	const target = useRef(requestedMessage && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(requestedMessage) ? requestedMessage : null);
+	const [highlight, setHighlight] = useState(null);
+	const positionedTarget = useRef(null);
 	const firstOpen = useRef(true),
 		anchor = useRef(null),
 		reading = useRef(null);
@@ -31,21 +45,25 @@ function Conversation({ root }) {
 			initialThread ? { id: initialThread } : null
 		),
 		[drafts, setDrafts] = useState({});
-	const [busy, setBusy] = useState(false),
-		[newItems, setNewItems] = useState(false);
+	const [newItems, setNewItems] = useState(false);
+	const [paging, setPaging] = useState(null);
+	const historyView = useRef({ page: null, direction: null });
+	const channelPage = useRef(null);
+	const pagePosition = useRef(null);
 	const [pending, setPending] = useState({});
 	const api = useRef(),
 		refresh = useRef(),
 		threadRef = useRef(initialThread),
 		list = useRef(),
-		composer = useRef(null),
-		pinned = useRef(true);
+		composer = useRef(null);
 	const positions = useRef(new Map()),
 		previous = useRef({ key: null, last: null }),
-		writing = useRef(false),
+
 		changing = useRef(new Set());
+	const [attempts] = useState(createComposerState);
 	const key = thread?.id || 'channel',
 		draft = drafts[key] || '';
+	const resolveFile = useCallback((attachment, download) => resolveLoopAttachment(root, attachment, 'committee', download), [root]);
 	const loadProfile = useCallback(
 		(authorId, messageId, signal) => api.current.profile(authorId, messageId, signal),
 		[]
@@ -60,6 +78,9 @@ function Conversation({ root }) {
 			if (!active) return;
 			ready = false;
 			setRefused(true);
+			historyView.current = {};
+			channelPage.current = null;
+			attempts.clear();
 			setData(null);
 			setThread(null);
 			setDrafts({});
@@ -73,12 +94,24 @@ function Conversation({ root }) {
 			}
 			fetching = true;
 			let parent = threadRef.current;
+			const view = historyView.current;
+			const direction = view.direction;
 			try {
 				const summary = await client.overview();
 				if (!active || !ready || parent !== threadRef.current) return;
 				if (firstOpen.current) {
 					firstOpen.current = false;
-					if (
+					if (target.current) {
+						const requestedId = target.current;
+						const focus = await client.messageAnchor(requestedId);
+						if (!active || parent !== threadRef.current || target.current !== requestedId) return;
+						if (focus && (focus.parent_id || focus.id) === parent) {
+							anchor.current = focus;
+							setHighlight(focus.id);
+						} else {
+							setLinkStatus('This message is unavailable.');
+						}
+					} else if (
 						summary.first &&
 						(!parent ||
 							parent === summary.first.parent_id ||
@@ -92,10 +125,14 @@ function Conversation({ root }) {
 						}
 					}
 				}
-				const result = await client.snapshot(parent, anchor.current, summary);
-				if (active && ready && parent === threadRef.current) {
+				const result = await client.snapshot(parent, anchor.current, summary, view.page, direction);
+				if (historyView.current !== view || direction !== view.direction) return;
+				const decision = parent && result.parent && summary.channel.channel_type === 'committee' ? await client.threadDecision(parent) : null;
+				if (active && ready && parent === threadRef.current && view === historyView.current && view.direction === direction) {
 					if (parent && !result.parent) {
 						threadRef.current = null;
+						historyView.current = { page: null, direction: null };
+						setPaging(null);
 						anchor.current = null;
 						setLinkStatus(
 							'This thread is unavailable. Showing the committee instead.'
@@ -111,9 +148,34 @@ function Conversation({ root }) {
 						again = true;
 						return;
 					}
+					if (direction) {
+						const oldRows = view.page?.rows || [];
+						const visible = Array.from(list.current?.querySelectorAll('article[data-message]') || [])
+							.find((item) => item.getBoundingClientRect().bottom > 0);
+						pagePosition.current = {
+							direction, oldLast: oldRows.at(-1)?.id,
+							id: visible?.dataset.message, top: visible?.getBoundingClientRect().top,
+							focusedButton: document.activeElement?.dataset.historyAction === direction,
+						};
+						if (direction === 'latest') {
+							target.current = null;
+							anchor.current = null;
+							setHighlight(null);
+							const url = new URL(window.location.href);
+							if (url.searchParams.get('loop_channel') === root.dataset.channel) {
+								url.searchParams.delete('loop_message');
+								window.history.replaceState(window.history.state, '', url);
+							}
+						}
+						view.direction = null;
+						setPaging(null);
+					}
+					view.page = result.history;
 					if (parent) setThread(result.parent);
 					setData({
 						...result,
+						view, pagingHistory: Boolean(direction),
+						decision,
 						first: summary.first,
 						key: parent || 'channel',
 					});
@@ -122,7 +184,11 @@ function Conversation({ root }) {
 			} catch (err) {
 				if (active) {
 					if (err.status === 403) refuse();
-					else setNotice(err.message);
+					else if (view === historyView.current && direction === view.direction) {
+						view.direction = null;
+						setPaging(null);
+						setNotice(err.message);
+					}
 				}
 			} finally {
 				fetching = false;
@@ -195,27 +261,61 @@ function Conversation({ root }) {
 		const last = data.rows.at(-1)?.id,
 			prev = previous.current;
 		const marker = list.current.querySelector('[data-unread-marker]');
-		if (
-			prev.key !== key ||
-			(marker && previous.current.marker !== marker.dataset.unreadMarker)
-		) {
-			if (marker) {
-				list.current.scrollTop +=
-					marker.getBoundingClientRect().top -
-					list.current.getBoundingClientRect().top;
-			} else
-				list.current.scrollTop =
-					positions.current.get(key) ?? list.current.scrollHeight;
-			pinned.current =
-				list.current.scrollHeight -
-					list.current.scrollTop -
-					list.current.clientHeight <
-				60;
-		} else if (pinned.current)
-			list.current.scrollTop = list.current.scrollHeight;
-		else if (prev.last !== last) setNewItems(true);
-		previous.current = { key, last, marker: marker?.dataset.unreadMarker };
-	}, [data, key]);
+		const markerId = marker?.dataset.unreadMarker;
+		const changedView = prev.key !== key;
+		const move = pagePosition.current;
+		pagePosition.current = null;
+		if (move) {
+			const row = (id) => list.current.querySelector('[data-message="' + id + '"]');
+			if (move.direction === 'earlier') {
+				const reading = row(move.id);
+				if (reading) {
+					window.scrollBy(0, reading.getBoundingClientRect().top - move.top);
+					if (move.focusedButton) reading.focus({ preventScroll: true });
+				}
+			} else {
+				const destination = move.direction === 'latest' ? list.current.lastElementChild : row(move.oldLast)?.nextElementSibling;
+				destination?.scrollIntoView({ block: move.direction === 'latest' ? 'end' : 'nearest' });
+				if (move.focusedButton) destination?.focus({ preventScroll: true });
+			}
+		} else if (!target.current && marker && (changedView || prev.marker !== markerId)) {
+			const ownsNavigation = targetedChannel ? targetedChannel === root.dataset.channel :
+				document.querySelectorAll('.agend-conversation[data-channel]').length === 1;
+			if (prev.key || ownsNavigation) marker.scrollIntoView({ block: 'nearest' });
+		} else if (changedView && prev.key && !target.current) {
+			const offset = positions.current.get(key);
+			if (offset !== undefined) window.scrollBy(0, root.getBoundingClientRect().top - offset);
+			else root.querySelector('header')?.scrollIntoView({ block: 'nearest' });
+		} else if (!data.history?.hasNewer && !changedView && prev.last !== last && last && prev.last) {
+			const oldTail = list.current.querySelector('[data-message="' + prev.last + '"]');
+			const oldBottom = oldTail?.getBoundingClientRect().bottom;
+			const tail = list.current.lastElementChild;
+			if (oldTail && tail.getBoundingClientRect().bottom > window.innerHeight) {
+				if (oldBottom > 0 && oldBottom <= window.innerHeight + 24) tail.scrollIntoView({ block: 'end' });
+				else setNewItems(true);
+			}
+		}
+		previous.current = { key, last, marker: markerId };
+	}, [data, key, root, targetedChannel]);
+	useEffect(() => {
+		const tail = list.current?.lastElementChild;
+		if (!newItems || !tail) return;
+		const observer = new IntersectionObserver(([entry]) => {
+			if (entry.isIntersecting) setNewItems(false);
+		});
+		observer.observe(tail);
+		return () => observer.disconnect();
+	}, [newItems, data]);
+	useLayoutEffect(() => {
+		if (!highlight || positionedTarget.current === highlight || data?.key !== key) return;
+		const element = root.querySelector('[data-message="' + highlight + '"]');
+		if (!element) return;
+		positionedTarget.current = highlight;
+		element.focus({ preventScroll: true });
+		element.scrollIntoView({ block: 'nearest' });
+	}, [data, key, highlight, root]);
+	useMessageAttention(root, highlight, Boolean(highlight && data?.key === key && (data.parent?.id === highlight || data.rows.some((row) => row.id === highlight))));
+	const search = useCallback((query, signal) => api.current.search(query, signal), []);
 	const readId = data?.first?.id;
 	const viewKey = data?.key;
 	const readTargetPresent = Boolean(
@@ -254,10 +354,29 @@ function Conversation({ root }) {
 			document.removeEventListener('visibilitychange', mark);
 		};
 	}, [readId, readTargetPresent, key, viewKey, root, attempt]);
-	function select(row, nextAnchor = null) {
+	function openMessage(message) {
+		select({ id: message.parent_id || message.id }, message, true);
+	}
+	function loadPage(direction) {
+		const view = historyView.current;
+		if (!view.page || view.direction) return;
+		view.direction = direction;
+		setNewItems(false);
+		setPaging(direction);
+		refresh.current();
+	}
+	function select(row, nextAnchor = null, exact = false) {
+		if (key === 'channel') channelPage.current = historyView.current.page;
+		historyView.current = { page: !row && !nextAnchor ? channelPage.current : null, direction: null };
+		pagePosition.current = null;
+		setPaging(null);
+		target.current = exact ? nextAnchor.id : null;
+		positionedTarget.current = null;
+		firstOpen.current = false;
+		setHighlight(target.current);
 		anchor.current = nextAnchor;
 		setLinkStatus('');
-		if (list.current) positions.current.set(key, list.current.scrollTop);
+		positions.current.set(key, root.getBoundingClientRect().top);
 		threadRef.current = row?.id || null;
 		const url = new URL(window.location.href);
 		if (
@@ -265,30 +384,15 @@ function Conversation({ root }) {
 			url.searchParams.get('loop_channel') === root.dataset.channel
 		) {
 			url.searchParams.set('loop_channel', root.dataset.channel);
+			if (target.current) url.searchParams.set('loop_message', target.current);
+			else url.searchParams.delete('loop_message');
 			if (row) url.searchParams.set('loop_thread', row.id);
 			else url.searchParams.delete('loop_thread');
 			window.history.replaceState(window.history.state, '', url);
 		}
 		setThread(row);
 		setNewItems(false);
-		pinned.current = true;
 		refresh.current();
-	}
-	async function send(e) {
-		e.preventDefault();
-		if (writing.current || !draft.trim()) return;
-		writing.current = true;
-		setBusy(true);
-		try {
-			await api.current.post(draft.trim(), threadRef.current);
-			setDrafts((old) => (old[key] === draft ? { ...old, [key]: '' } : old));
-			await refresh.current();
-		} catch (e) {
-			setNotice(e.message);
-		} finally {
-			writing.current = false;
-			setBusy(false);
-		}
 	}
 	async function react(row, emoji, enabled) {
 		const id = row.id + emoji;
@@ -313,7 +417,30 @@ function Conversation({ root }) {
 		return (
 			<p role="status">This conversation is available to committee members.</p>
 		);
-	const rows = data?.key === key ? data.rows : [];
+	const history = data?.key === key ? data.history : null;
+	const rows = history?.rows || [];
+	const itemName = thread ? 'replies' : 'posts';
+	const mayCorrect = (row) => data.channel.channel_type === 'committee' && !data.channel.is_locked
+		&& row.author_id === data.member && !row.system_event;
+	const mayEdit = (row) => data.canEditOlderMessages || Date.now() - Date.parse(row.created_at) <= 15 * 60 * 1000;
+	async function correct(row, change) {
+		try {
+			await api.current.correct(row, change);
+		} finally {
+			await refresh.current();
+		}
+	}
+	async function saveDecision(replyId, ownerId, dueDate, refreshContent) {
+		await api.current.saveDecision(thread.id, replyId, ownerId, dueDate, refreshContent);
+		await refresh.current();
+	}
+
+	function historyButton(direction, label) {
+		return <button type="button" className={direction === 'latest' ? 'jump loop-new-messages' : 'back'} data-history-action={direction}
+			aria-disabled={Boolean(paging)} onClick={() => loadPage(direction)}>
+			{paging === direction ? 'Loading…' : label}
+		</button>;
+	}
 	return (
 		<section aria-label="Committee conversation">
 			<header>
@@ -329,14 +456,21 @@ function Conversation({ root }) {
 				</div>
 				<small>{status}</small>
 			</header>
-			{thread?.content && (
+			{data?.channel.channel_type === 'committee' && <AttentionInbox root={root} />}
+			{data?.channel.channel_type === 'committee' && <CommitteeSearch search={search} onOpen={openMessage} />}
+			{thread && data?.key === thread.id && (
 				<>
 					<div className="byline loop-thread-byline">
 						<MessageAuthor key={thread.id} row={thread} loadProfile={loadProfile} snapshot={data} />
+						{thread.is_edited && <small>Edited</small>}
 					</div>
-					<blockquote data-message={thread.id}>
-						<MessageContent content={thread.content} />
+					<blockquote tabIndex={-1} data-highlighted={highlight === thread.id || undefined} data-message={thread.id}>
+						<MessageContent root={root} content={thread.content} />
+						<MessageAttachments attachments={thread.attachments || []} resolve={resolveFile} />
 					</blockquote>
+					{mayCorrect(thread) && <MessageCorrections key={thread.id} row={thread} onCorrect={correct} canEdit={mayEdit(thread)}
+						removePrompt="Remove this post? The thread will no longer be visible in the committee." />}
+					{data.channel.channel_type === 'committee' && <SaveActions root={root} kind="committee" row={thread} />}
 					<button
 						type="button"
 						className="back copy-link"
@@ -356,6 +490,16 @@ function Conversation({ root }) {
 					>
 						Copy thread link
 					</button>
+					{data.channel.channel_type === 'committee' && (
+						<div key={thread.id} className="loop-thread-preferences">
+							<ThreadFollow root={root} threadId={thread.id} />
+							<ThreadMute root={root} threadId={thread.id} />
+						</div>
+					)}
+					{data.decision?.decision && <ThreadDecision root={root} decision={data.decision.decision} onOpen={openMessage}
+						editAction={data.decision.can_manage && data.decision.decision.source_available === false
+							? <DecisionAction row={data.decision.decision} decision={data.decision.decision} roster={data.decision.roster} onSave={saveDecision} />
+							: null} />}
 				</>
 			)}
 			{linkStatus && (
@@ -383,17 +527,13 @@ function Conversation({ root }) {
 						Go to next unread {data.first.parent_id ? 'reply' : 'post'}
 					</button>
 				)}
-			<div
-				className="messages"
-				ref={list}
-				onScroll={() => {
-					const n = list.current;
-					pinned.current = n.scrollHeight - n.scrollTop - n.clientHeight < 60;
-					if (pinned.current) setNewItems(false);
-				}}
-			>
+			{history?.hasEarlier && <div className="loop-history-controls">
+				{historyButton('earlier', 'Load earlier ' + itemName)}
+			</div>}
+			<LiveAnnouncement rows={rows} view={data?.view} ready={Boolean(history)} quiet={data?.pagingHistory || history?.hasNewer} member={data?.member} replies={Boolean(thread)} />
+			<div className="messages" ref={list} aria-busy={Boolean(paging)}>
 				{rows.map((row, index) => {
-					const marker = anchor.current?.id === row.id;
+					const marker = !target.current && anchor.current?.id === row.id;
 					const prior = rows[index - 1];
 					const grouped =
 						!!thread &&
@@ -411,6 +551,14 @@ function Conversation({ root }) {
 							)}
 							<Message
 								row={row}
+								resolveFile={resolveFile}
+								root={root}
+								highlight={row.id === highlight}
+								decisionAction={data.decision?.can_manage && thread && !data.channel.is_locked ? <DecisionAction row={row} decision={data.decision.decision} roster={data.decision.roster} onSave={saveDecision} /> : null}
+								onCorrect={mayCorrect(row) ? correct : null}
+								canEdit={mayEdit(row)}
+								removePrompt={!thread ? "Remove this post? The thread will no longer be visible in the committee."
+									: data.decision?.decision?.id === row.id ? "Remove this reply? The recorded decision will remain." : undefined}
 								grouped={grouped}
 								thread={thread}
 								member={data.member}
@@ -428,11 +576,15 @@ function Conversation({ root }) {
 					<p>{thread ? 'Write the first reply.' : 'Start the conversation.'}</p>
 				)}
 			</div>
-			{newItems && (
+			{history?.hasNewer && <div className="loop-history-controls">
+				{historyButton('newer', 'Load newer ' + itemName)}
+			</div>}
+			{history?.hasNewer && historyButton('latest', 'Jump to latest')}
+			{newItems && !history?.hasNewer && (
 				<button
-					className="jump"
+					className="jump loop-new-messages"
 					onClick={() => {
-						list.current.scrollTop = list.current.scrollHeight;
+						list.current.lastElementChild?.scrollIntoView({ block: 'end' });
 						setNewItems(false);
 					}}
 				>
@@ -457,23 +609,12 @@ function Conversation({ root }) {
 			)}
 			{data &&
 				(!data.channel.is_locked && thread?.thread_status !== 'resolved' ? (
-					<form onSubmit={send}>
-						<textarea
-							ref={composer}
-							aria-label={thread ? 'Write a reply' : 'Write a message'}
-							placeholder={thread ? 'Write a reply…' : 'Write a message…'}
-							maxLength={10000}
-							rows={2}
-							value={draft}
-							onChange={(e) => {
-								const value = e.target.value;
-								setDrafts((old) => ({ ...old, [key]: value }));
-							}}
-						/>
-						<button type="submit" disabled={busy || !draft.trim()}>
-							{busy ? 'Sending…' : 'Send'}
-						</button>
-					</form>
+					<MessageComposer key={key} root={root} targetKind="committee" targetId={root.dataset.channel} draftKey={key}
+						mentions={data.channel.channel_type === 'committee'} field={composer} value={draft} attempts={attempts}
+						onChange={(value, expected) => setDrafts((old) => expected !== undefined && (old[key] || '') !== expected ? old : { ...old, [key]: value })}
+						label={thread ? 'Write a reply' : 'Write a message'}
+						send={({ content, attachments, requestId }) => api.current.post(content, thread?.id || null, attachments, requestId)}
+						onSaved={() => refresh.current()} />
 				) : (
 					<p>This conversation is read-only.</p>
 				))}
@@ -486,5 +627,12 @@ document
 		React.createRoot(root).render(<Conversation root={root} />)
 	);
 
+document.querySelectorAll('[data-loop-attention]').forEach((root) => {
+	React.createRoot(root).render(<>
+		<AttentionInbox root={root} />
+		{root.dataset.catchup === '1' && <CommitteeCatchup root={root} />}
+	</>);
+});
 startDirectories();
+startSavedItems();
 startDirectMessages();

@@ -2,19 +2,24 @@
 /**
  * Plugin Name: Agend Loop Conversations
  * Description: A live, member-only Loop conversation on a WordPress page.
- * Version: 0.5.1
+ * Version: 0.7.0
  * Requires Plugins: agend-apps-core
  * Text Domain: agend-loop-conversations
  */
 defined( 'ABSPATH' ) || exit;
 
-define( 'AGEND_LOOP_CONVERSATIONS_VERSION', '0.5.1' );
+define( 'AGEND_LOOP_CONVERSATIONS_VERSION', '0.7.0' );
 
+require_once __DIR__ . '/attachments.php';
+require_once __DIR__ . '/attention.php';
+require_once __DIR__ . '/drafts.php';
+require_once __DIR__ . '/saved-items.php';
 require_once __DIR__ . '/rest.php';
 require_once __DIR__ . '/profile.php';
 require_once __DIR__ . '/directory.php';
 require_once __DIR__ . '/settings.php';
 require_once __DIR__ . '/direct-messages.php';
+require_once __DIR__ . '/safety.php';
 
 function agend_loop_conversation_render( $attributes ): string {
 	$id = (string) ( $attributes['channel'] ?? '' );
@@ -33,7 +38,8 @@ function agend_loop_conversation_render( $attributes ): string {
 }
 
 add_action( 'init', static function () {
-	wp_register_style( 'agend-loop-conversation', plugins_url( 'conversation.css', __FILE__ ), array(), AGEND_LOOP_CONVERSATIONS_VERSION );
+	wp_register_style( 'agend-loop-attachments', plugins_url( 'attachments.css', __FILE__ ), array(), AGEND_LOOP_CONVERSATIONS_VERSION );
+	wp_register_style( 'agend-loop-conversation', plugins_url( 'conversation.css', __FILE__ ), array( 'agend-loop-attachments' ), AGEND_LOOP_CONVERSATIONS_VERSION );
 	wp_register_script( 'agend-loop-conversation', plugins_url( 'conversation.js', __FILE__ ), array( 'wp-element' ), AGEND_LOOP_CONVERSATIONS_VERSION, true );
 	wp_register_script( 'agend-loop-editor', plugins_url( 'editor.js', __FILE__ ), array( 'wp-blocks', 'wp-element', 'wp-block-editor', 'wp-components', 'wp-api-fetch' ), AGEND_LOOP_CONVERSATIONS_VERSION, true );
 	register_block_type( 'agend/loop-conversation', array(

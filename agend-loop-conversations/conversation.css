@@ -5,7 +5,7 @@
 	font: inherit;
 	border: 1px solid var(--line);
 	border-radius: 1rem;
-	overflow: hidden;
+	overflow: clip;
 	background: var(--wp--preset--color--base, #fff);
 }
 .agend-conversation header,
@@ -37,9 +37,6 @@
 	opacity: 0.72;
 }
 .agend-conversation .messages {
-	height: clamp(16rem, 52svh, 38rem);
-	overflow: auto;
-	overscroll-behavior: contain;
 	padding: 0 1.15rem;
 }
 .agend-conversation article {
@@ -59,8 +56,6 @@
 	margin: 0.6rem 1.15rem;
 	padding-left: 0.7rem;
 	border-left: 3px solid var(--accent);
-	max-height: 5em;
-	overflow: auto;
 }
 .agend-conversation button {
 	font: inherit;
@@ -68,6 +63,7 @@
 	line-height: 1.3;
 }
 .agend-conversation .loop-actions button,
+.agend-conversation .loop-thread-decision button,
 .agend-conversation .back,
 .agend-conversation .jump {
 	border: 1px solid var(--line);
@@ -433,3 +429,180 @@
 }
 
 .agend-loop-member-card .loop-profile-message { justify-self: start; margin-block-start: .5rem; }
+
+.agend-conversation .loop-compose, .agend-loop-dm .loop-compose {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr) auto;
+	gap: .5rem;
+	align-items: end;
+}
+.loop-compose .loop-compose-tools, .loop-compose .loop-link-fields {
+	grid-column: 1 / -1;
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: .35rem;
+}
+.loop-compose .loop-compose-tools button, .loop-compose .loop-link-fields button {
+	font: inherit;
+	font-size: .85em;
+	color: inherit;
+	background: transparent;
+	border: 1px solid color-mix(in srgb, currentColor 20%, transparent);
+	border-radius: .45rem;
+	padding: .35rem .6rem;
+}
+.loop-compose .loop-compose-tools button:hover, .loop-compose .loop-compose-tools button:focus-visible {
+	background: color-mix(in srgb, currentColor 9%, transparent);
+}
+.loop-compose .loop-link-fields label { flex: 1 1 12rem; }
+.loop-compose .loop-link-fields input, .loop-compose textarea { width: 100%; box-sizing: border-box; }
+.loop-compose [role='alert'] { grid-column: 1 / -1; }
+.agend-conversation article li, .loop-dm-content li { overflow-wrap: anywhere; }
+@media (max-width: 480px) {
+	.loop-compose textarea { grid-column: 1 / -1; }
+	.loop-compose button[type='submit'] { grid-column: 2; }
+}
+.agend-conversation [data-highlighted] {
+	outline: 2px solid var(--accent);
+	outline-offset: -2px;
+	background: color-mix(in srgb, var(--accent) 6%, transparent);
+}
+.loop-committee-search { padding: .5rem 1.15rem; }
+.agend-conversation .loop-committee-search form { justify-content: start; flex-wrap: wrap; border: 0; padding: 0; }
+.loop-committee-search label { display: flex; gap: .5em; align-items: center; flex-wrap: wrap; }
+.loop-committee-search input, .loop-decision-action :is(input,select), .loop-link-fields input {
+	font: inherit; color: inherit; min-width: 0; border: 1px solid var(--line,#b8bac4);
+	border-radius: .4rem; padding: .35em .55em; background: var(--wp--preset--color--base, white);
+}
+.agend-conversation article[data-highlighted] {
+	padding: 1rem clamp(1rem, 2vw, 1.5rem);
+	border-radius: .65rem;
+}
+.agend-conversation [data-message],
+.agend-conversation [data-unread-marker],
+.agend-conversation header {
+	scroll-margin-block-start: calc(var(--wp-admin--admin-bar--height, 0px) + .75rem);
+}
+.agend-conversation .loop-history-controls {
+	display: flex;
+	flex-wrap: wrap;
+	gap: .5rem;
+	margin: .75rem 1.15rem;
+}
+.agend-conversation .loop-new-messages {
+	position: sticky;
+	bottom: 1rem;
+	background: var(--wp--preset--color--base, white);
+}
+.loop-thread-decision {
+	display: grid;
+	gap: .75rem;
+	margin: 1rem 1.15rem;
+	padding: 1rem clamp(1rem, 2vw, 1.5rem);
+	border-inline-start: 3px solid var(--accent);
+	border-radius: .5rem;
+	background: color-mix(in srgb, var(--accent) 6%, transparent);
+	overflow-wrap: anywhere;
+}
+.loop-thread-decision > :is(h3,p,ul,dl) { margin: 0; }
+.loop-thread-decision dl,
+.loop-thread-decision dl > div {
+	display: flex;
+	align-items: baseline;
+	flex-wrap: wrap;
+	gap: .4em;
+}
+.loop-thread-decision dl { column-gap: 1.25em; }
+.loop-thread-decision dt { font-weight: 650; }
+.loop-thread-decision dd { margin: 0; }
+.loop-thread-decision button { justify-self: start; }
+.loop-committee-search ul { padding-inline-start: 0; list-style: none; }
+.loop-committee-search li button { text-align: start; }
+.loop-attention-inbox { margin: .6rem 1.15rem; }
+.loop-attention-inbox summary { cursor: pointer; }
+.loop-attention-inbox ul { padding-inline-start: 1.25rem; }
+.loop-attention-unread { font-weight: 650; }
+.loop-mention-picker { position: relative; }
+.loop-mention-picker ul { margin: .25rem 0; padding: 0; list-style: none; }
+
+.loop-sr-announcement {
+	position: absolute;
+	width: 1px;
+	height: 1px;
+	margin: -1px;
+	padding: 0;
+	overflow: hidden;
+	clip-path: inset(50%);
+	white-space: nowrap;
+	border: 0;
+}
+
+.loop-message-corrections {
+	margin-block: .35rem;
+}
+.loop-message-correction-buttons {
+	display: flex;
+	flex-wrap: wrap;
+	gap: .35rem .75rem;
+}
+.agend-conversation .loop-message-correction-buttons button,
+.agend-loop-dm .loop-message-correction-buttons button {
+	padding: .25em .4em;
+	font-size: .875em;
+}
+.loop-message-corrections form {
+	margin-block: .5rem;
+}
+.loop-message-corrections form textarea {
+	box-sizing: border-box;
+	display: block;
+	width: 100%;
+	margin-block-end: .5rem;
+}
+
+.loop-catchup { margin: .75rem 1.15rem 1.25rem; }
+.loop-catchup h2, .loop-catchup h3 { margin-block: .75em .3em; }
+.loop-catchup h3 { font-size: 1rem; }
+.loop-catchup ul { padding-inline-start: 1.25rem; }
+.loop-catchup li + li { margin-block-start: .6rem; }
+.loop-catchup-dates, .loop-catchup-excerpt { font-size: .9em; }
+.loop-catchup-excerpt { overflow-wrap: anywhere; }
+.loop-catchup-excerpt p { margin: .15rem 0; }
+.loop-thread-preferences { display: flex; flex-wrap: wrap; gap: .35rem; }
+.loop-thread-preference { display: inline-block; }
+
+.loop-safety-trigger {
+	font-size: .875em;
+}
+.loop-safety-dialog form {
+	display: grid;
+	gap: .75rem;
+	padding: 0;
+}
+.loop-safety-dialog :where(h2, p, blockquote) {
+	margin: 0;
+}
+.loop-safety-dialog blockquote {
+	padding-inline-start: .75rem;
+	border-inline-start: 2px solid #c8bfce;
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+}
+.loop-safety-dialog label {
+	display: grid;
+	gap: .25rem;
+}
+.loop-safety-dialog :where(select, textarea) {
+	font: inherit;
+}
+.loop-safety-actions {
+	display: flex;
+	justify-content: flex-end;
+	gap: .5rem;
+}
+.loop-save-actions { display: inline-block; margin: .25rem .35rem; }
+.loop-save-actions summary, .agend-conversation-saved summary { cursor: pointer; }
+.loop-save-actions summary { font-size: .85em; }
+.loop-save-actions button, .agend-conversation-saved li > * { margin: .3rem .5rem .3rem 0; }
+.agend-conversation-saved { margin-block: 1rem; }
