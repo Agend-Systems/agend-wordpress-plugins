@@ -104,3 +104,14 @@ test('listed tiers keep their sorting, active filter, selection and member summa
   document.querySelector('.agend-mem-card__button').click();
   assert.equal(document.querySelector('.agend-mem-form-wrapper .agend-mem-summary__name').textContent, 'First');
 });
+
+test('no tier is labelled Most Popular, whatever its position', async (t) => {
+  const { window, document } = await build({
+    tiers: [0, 1, 2].map((order) => ({ ...tier, id: 'tier-' + order, name: 'Tier ' + order, sort_order: order })),
+  });
+  t.after(() => window.close());
+  const cards = document.querySelectorAll('.agend-mem-grid .agend-mem-card');
+  assert.equal(cards.length, 3);
+  assert.equal(document.querySelectorAll('.agend-mem-card--popular, .agend-mem-card__ribbon').length, 0);
+  assert.equal(document.querySelector('.agend-mem-grid').textContent.includes('Most Popular'), false);
+});

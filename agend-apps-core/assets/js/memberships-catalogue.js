@@ -207,8 +207,8 @@
       var activeOnly = tiers.filter(function (t) { return t.is_active; });
       activeOnly.sort(function (a, b) { return (a.sort_order || 0) - (b.sort_order || 0); });
 
-      activeOnly.forEach(function (tier, index) {
-        var card = renderCard(tier, cfg, index, activeOnly.length, function () { selectTier(tier, tiers); });
+      activeOnly.forEach(function (tier) {
+        var card = renderCard(tier, cfg, function () { selectTier(tier, tiers); });
         grid.appendChild(card);
       });
     }
@@ -216,20 +216,12 @@
     /**
      * Renders a single tier card.
      */
-    function renderCard(tier, cfg, idx, total, onSelect) {
+    function renderCard(tier, cfg, onSelect) {
       var card = el('article', 'agend-mem-card');
-      var isSecond = idx === 1;
-      if (isSecond && total > 1) {
-        card.classList.add('agend-mem-card--popular');
-      }
 
       var titleRow = el('div', 'agend-mem-card__title-row');
       var title = el('h3', 'agend-mem-card__title', tier.name);
       titleRow.appendChild(title);
-      if (isSecond && total > 1) {
-        var ribbon = el('span', 'agend-mem-card__ribbon', 'Most Popular');
-        titleRow.appendChild(ribbon);
-      }
       card.appendChild(titleRow);
 
       if (cfg.fields && cfg.fields.description && tier.description) {
