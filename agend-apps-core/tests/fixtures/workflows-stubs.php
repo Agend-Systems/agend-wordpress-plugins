@@ -37,6 +37,7 @@ class GFAPI {
 
 class GFCommon {
 	public static array $errors = array();
+	public static function current_user_can_any( $capability ) { return current_user_can( $capability ); }
 	public static function is_pricing_field( $type ) { return in_array( $type, array( 'product', 'singleproduct', 'hiddenproduct', 'option', 'quantity', 'shipping', 'singleshipping', 'total', 'creditcard', 'donation' ), true ); }
 	public static function add_error_message( $message ) { self::$errors[] = $message; }
 }

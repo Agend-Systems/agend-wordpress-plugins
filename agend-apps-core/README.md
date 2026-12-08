@@ -6,6 +6,14 @@ per-endpoint REST wrappers.
 
 ## Changelog
 
+### 1.110.0
+
+- Added delivery status to connected Gravity Forms entry lists and entry details,
+  including receipts, attempt history, safe failure reasons and local times.
+- Staff with permission to edit entries can retry failed or retrying deliveries.
+  Manual retries cancel the pending automatic retry and reuse the original entry
+  identity and saved envelope. Delivered entries have no retry action.
+
 ### 1.109.0
 
 - Added a write-only Agend Workflows connection key with server-side verification.
@@ -70,13 +78,26 @@ Delivery uses the `agend_delivery_status`, `agend_delivery_receipt`,
 `agend_delivery_attempts` (JSON) and `agend_delivery_next_at` (Unix timestamp)
 entry metadata. The original body and connection ID are held in private entry
 metadata for replay. Cron calls `Agend_Apps_Workflows::send_entry( $entry_id )`,
-which is also available for a future staff retry action. A new key for the same
+which is also used by the staff retry action. A new key for the same
 connection re-signs with the new secret; a different connection cannot receive
 an earlier connection's saved envelope. A receipt clears pending retries.
 HTTP 401, 404, 409 and 422 fail without retry. Network errors and server errors
 retry up to five times, as do HTTP 429 rate-limit responses. A 200 without a
 valid receipt also retries because it has not acknowledged delivery. WordPress cron needs traffic or an external
 runner to execute the scheduled events.
+
+Users with `gravityforms_edit_entries` permission see an **Agend delivery**
+column for switched-on forms and an **Agend delivery** box on entry details.
+Entries without delivery metadata show **Not sent**. The box shows the last
+recorded status, receipt, attempt count and each attempt time and safe reason.
+Times use the site's timezone, date format and time format.
+
+**Retry delivery** is available for Failed and Retrying entries in the list and
+in the detail box. It submits a nonce-protected admin POST, cancels any pending
+automatic retry before sending and shows the recorded outcome in an admin notice.
+The original saved entry envelope is replayed with a fresh signature. If Agend
+already accepted that identity, its duplicate response supplies the original
+receipt without starting another run. Delivered entries cannot be retried here.
 
 ### Gravity Forms contact tag setup
 
