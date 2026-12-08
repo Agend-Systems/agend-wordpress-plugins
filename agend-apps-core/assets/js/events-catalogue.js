@@ -1430,6 +1430,92 @@
     return { wrap: wrap, addOption: addOption };
   }
 
+  // The most pages of in-scope events read to build the City options, at the
+  // gateway's largest page size: the first 1000 events. This bounds the
+  // requests one catalogue makes; a city first seen beyond them is not offered.
+  var MAX_CITY_SCOPE_PAGES = 10;
+  var CITY_SCOPE_PAGE_SIZE = 100;
+
+  // The Agend Filter registry's source for the event City filter
+  // (includes/records/filters.php).
+  var CITY_FILTER_SOURCE = '/events/venues';
+
+  // The catalogue's fixed scope: its timeframe and the editor's exclusions,
+  // without any visitor filter. reloadCatalogue() sends the same values.
+  function catalogueScope(cfg) {
+    var exclusions = cfg.exclusions || {};
+    return {
+      timeframe: cfg.timeframe || 'upcoming',
+      excludeCategories: exclusions.categories || [],
+      excludeVenueTypes: exclusions.venueTypes || [],
+      excludeCities: exclusions.cities || [],
+      excludeCategoriesMatch: exclusions.categoryMatch || 'any',
+    };
+  }
+
+  // Groups the venue cities of a list of events, ignoring case and surrounding
+  // spaces. Each option is labelled with the first spelling seen and keeps
+  // every raw spelling, because the gateway's `cities` filter matches exactly.
+  function cityOptionsFromEvents(events) {
+    var byKey = Object.create(null);
+    var options = [];
+    (events || []).forEach(function (event) {
+      var raw = event && typeof event.venue_city === 'string' ? event.venue_city : '';
+      var label = raw.trim();
+      if (!label) {
+        return;
+      }
+      var key = label.toLowerCase();
+      var option = byKey[key];
+      if (!option) {
+        option = byKey[key] = { label: label, values: [] };
+        options.push(option);
+      }
+      if (option.values.indexOf(raw) === -1) {
+        option.values.push(raw);
+      }
+    });
+    return options.sort(function (a, b) {
+      return a.label.localeCompare(b.label, undefined, { sensitivity: 'base' });
+    });
+  }
+
+  // The City options for a catalogue: the cities of the events it can show
+  // (its timeframe and exclusions applied), so every option matches at least
+  // one event. The saved venues list is not used: it holds venues no event in
+  // scope uses and misses one-off event venues.
+  function loadScopeCities(cfg) {
+    var scope = catalogueScope(cfg);
+    var fetchPage = function (page) {
+      var query = { page: page, perPage: CITY_SCOPE_PAGE_SIZE };
+      Object.keys(scope).forEach(function (key) {
+        query[key] = scope[key];
+      });
+      return apiGet('/events', query).then(unwrapList);
+    };
+    return fetchPage(1)
+      .then(function (first) {
+        var pages = Math.min((first.pagination && first.pagination.total_pages) || 1, MAX_CITY_SCOPE_PAGES);
+        var rest = [];
+        for (var page = 2; page <= pages; page++) {
+          rest.push(
+            fetchPage(page).catch(function () {
+              return { items: [] };
+            }),
+          );
+        }
+        return Promise.all(rest).then(function (more) {
+          var events = more.reduce(function (all, result) {
+            return all.concat(result.items);
+          }, first.items);
+          return cityOptionsFromEvents(events);
+        });
+      })
+      .catch(function () {
+        return [];
+      });
+  }
+
   function buildFilterBar(root, cfg, state, reload) {
     if (!cfg.filters.search && !cfg.filters.category && !cfg.filters.type && !cfg.filters.city && !cfg.filters.date) {
       return;
@@ -1526,39 +1612,44 @@
     }
 
     if (cfg.filters.city) {
+      // Both controls filter with `cities`, the exact match, on every raw
+      // spelling an option stands for.
+      var citySpellings = Object.create(null);
+      var cityLoad = loadScopeCities(cfg).then(function (options) {
+        options.forEach(function (option) {
+          citySpellings[option.label] = option.values;
+        });
+        return options;
+      });
+      var citiesFor = function (labels) {
+        return labels.reduce(function (all, label) {
+          return all.concat(citySpellings[label] || [label]);
+        }, []);
+      };
       if (cfg.filters.cityMulti) {
         var cityMulti = buildCheckboxFilter('All Cities', function (values) {
-          state.cities = values;
+          state.cities = citiesFor(values);
           state.city = '';
           state.page = 1;
           reload();
         });
-        apiGet('/events/venues', { limit: 100 }).then(function (body) {
-          var seen = {};
-          unwrapList(body).items.forEach(function (venue) {
-            var name = venue.city || venue.venue_city;
-            if (name && !seen[name]) {
-              seen[name] = true;
-              cityMulti.addOption(name, name);
-            }
+        cityLoad.then(function (options) {
+          options.forEach(function (option) {
+            cityMulti.addOption(option.label, option.label);
           });
         });
         bar.appendChild(cityMulti.wrap);
       } else {
         var city = el('select', 'agend-ev-filter');
         city.appendChild(new Option('All Cities', ''));
-        apiGet('/events/venues', { limit: 100 }).then(function (body) {
-          var seen = {};
-          unwrapList(body).items.forEach(function (venue) {
-            var name = venue.city || venue.venue_city;
-            if (name && !seen[name]) {
-              seen[name] = true;
-              city.appendChild(new Option(name, name));
-            }
+        cityLoad.then(function (options) {
+          options.forEach(function (option) {
+            city.appendChild(new Option(option.label, option.label));
           });
         });
         city.addEventListener('change', function () {
-          state.city = city.value;
+          state.cities = city.value ? citiesFor([city.value]) : [];
+          state.city = '';
           state.page = 1;
           reload();
         });
@@ -3012,10 +3103,24 @@
         if (!target.contains(serverFilters)) {
           target.appendChild(serverFilters);
         }
+        var scopeCities = null;
         window.agendFilters.build(serverFilters, {
           state: state,
           reload: reloadCatalogue,
           apiGet: apiGet,
+          // The City filter's registry source is the saved venues list; answer
+          // it with the cities of the events in this catalogue's scope.
+          sourceValues: function (path) {
+            if (path !== CITY_FILTER_SOURCE) {
+              return null;
+            }
+            scopeCities = scopeCities || loadScopeCities(cfg).then(function (options) {
+              return options.map(function (option) {
+                return { label: option.label, value: option.values.slice() };
+              });
+            });
+            return scopeCities;
+          },
         });
         return;
       }
@@ -3186,7 +3291,7 @@
         grid.innerHTML = '';
         appendGridSkeletons(grid, cfg);
       }
-      var exclusions = cfg.exclusions || {};
+      var scope = catalogueScope(cfg);
       var params = {
         page: state.page,
         limit: cfg.pagination.perPage,
@@ -3198,13 +3303,13 @@
         types: state.types,
         cities: state.cities,
         categoriesMatch: (cfg.filters && cfg.filters.categoryMatch) || 'any',
-        timeframe: cfg.timeframe || 'upcoming',
+        timeframe: scope.timeframe,
         startAfter: state.startAfter,
         startBefore: state.startBefore,
-        excludeCategories: exclusions.categories || [],
-        excludeVenueTypes: exclusions.venueTypes || [],
-        excludeCities: exclusions.cities || [],
-        excludeCategoriesMatch: exclusions.categoryMatch || 'any',
+        excludeCategories: scope.excludeCategories,
+        excludeVenueTypes: scope.excludeVenueTypes,
+        excludeCities: scope.excludeCities,
+        excludeCategoriesMatch: scope.excludeCategoriesMatch,
       };
       (templated ? fragmentGet(params) : apiGet('/events', params)).then(function (body) {
         var result = templated
