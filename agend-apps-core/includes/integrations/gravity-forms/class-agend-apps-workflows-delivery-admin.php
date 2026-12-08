@@ -17,7 +17,9 @@ class Agend_Apps_Workflows_Delivery_Admin {
 		add_filter( 'gform_entry_detail_meta_boxes', array( __CLASS__, 'meta_boxes' ), 10, 3 );
 		add_action( 'admin_footer', array( __CLASS__, 'retry_forms' ) );
 		add_action( 'admin_post_' . self::ACTION, array( __CLASS__, 'handle_retry' ) );
-		add_action( 'admin_notices', array( __CLASS__, 'notice' ) );
+		// Both entry screens call GFForms::admin_header(), which displays GFCommon's
+		// queued messages. Queue on admin_init before either screen renders.
+		add_action( 'admin_init', array( __CLASS__, 'notice' ) );
 	}
 
 	private static function can_edit(): bool {
@@ -196,7 +198,11 @@ class Agend_Apps_Workflows_Delivery_Admin {
 			return;
 		}
 		$status = gform_get_meta( $id, self::COLUMN );
-		$class = 'delivered' === $status ? 'notice-success' : ( 'retrying' === $status ? 'notice-warning' : 'notice-error' );
-		echo '<div class="notice ' . esc_attr( $class ) . ' is-dismissible"><p>' . esc_html__( 'Agend Workflows delivery:', 'agend-apps-core' ) . ' ' . esc_html( self::status_text( $id ) ) . '</p></div>';
+		$message = esc_html__( 'Agend Workflows delivery:', 'agend-apps-core' ) . ' ' . esc_html( self::status_text( $id ) );
+		if ( 'delivered' === $status ) {
+			GFCommon::add_message( $message );
+		} else {
+			GFCommon::add_error_message( $message );
+		}
 	}
 }

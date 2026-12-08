@@ -10,6 +10,7 @@ use Agend_Apps_Workflows as Workflows;
 use Agend_Apps_Workflows_Delivery_Admin as Delivery;
 use Agend_Apps_Workflows_Connection as Connection;
 use GFAPI;
+use GFCommon;
 use PHPUnit\Framework\Attributes\PreserveGlobalState;
 use PHPUnit\Framework\Attributes\RunTestsInSeparateProcesses;
 
@@ -29,7 +30,7 @@ final class GravityFormsDeliveryAdminTest extends TestCase {
 		$this->entry = array( 'id' => 345, 'form_id' => 12, 'status' => 'active', 'date_created' => '2026-12-07 09:30:00', '1' => 'Original answer' );
 		GFAPI::$entries = array( 345 => $this->entry );
 		GFAPI::$forms = array( 12 => array( 'id' => 12, Workflows::SWITCH_KEY => true, 'fields' => array( (object) array( 'id' => 1, 'type' => 'text' ) ) ) );
-		GFAPI::$meta = array();
+		GFAPI::$meta = GFCommon::$messages = GFCommon::$errors = array();
 		$GLOBALS['agend_test_current_user_can'] = array( 'gravityforms_edit_entries' => true );
 		$_POST = $_GET = array();
 		$_SERVER['REQUEST_METHOD'] = 'POST';
@@ -222,21 +223,55 @@ final class GravityFormsDeliveryAdminTest extends TestCase {
 		self::assertStringContainsString( '&lt;img', $this->column() );
 	}
 
-	public function test_notice_reports_persisted_outcome_after_each_retry_and_honours_permission(): void {
-		foreach ( array( 200 => 'notice-success', 429 => 'notice-warning', 422 => 'notice-error' ) as $code => $class ) {
-			$this->outcome( 'failed' );
-			Agend_Test_WP::queue_response( $code, 200 === $code ? array( 'receipt' => self::RECEIPT ) : array( 'message' => '<script>remote secret</script>' ) );
-			$this->post();
-			$_POST['detail'] = '0';
-			$url = Delivery::retry_request();
-			self::assertStringNotContainsString( 'lid=', $url );
-			parse_str( parse_url( $url, PHP_URL_QUERY ), $_GET );
-			ob_start(); do_action( 'admin_notices' ); $html = ob_get_clean();
-			self::assertStringContainsString( $class, $html );
-			self::assertStringContainsString( $this->column(), $html );
-			self::assertStringNotContainsString( 'remote secret', $html );
+	public function test_notice_queues_persisted_outcome_before_list_and_detail_render(): void {
+		self::assertContains( array( Delivery::class, 'notice' ), Agend_Test_WP::$actions['admin_init'] );
+		self::assertArrayNotHasKey( 'admin_notices', Agend_Test_WP::$actions );
+		foreach ( array( '0', '1' ) as $detail ) {
+			foreach ( array( 200, 429, 422 ) as $code ) {
+				GFCommon::$messages = GFCommon::$errors = array();
+				$this->outcome( 'failed' );
+				Agend_Test_WP::queue_response( $code, 200 === $code ? array( 'receipt' => self::RECEIPT ) : array( 'message' => '<script>remote secret</script>' ) );
+				$this->post();
+				$_POST['detail'] = $detail;
+				$url = Delivery::retry_request();
+				parse_str( parse_url( $url, PHP_URL_QUERY ), $_GET );
+				self::assertSame( '1' === $detail, isset( $_GET['lid'] ) );
+				ob_start();
+				do_action( 'admin_init' );
+				self::assertSame( '', ob_get_clean(), 'Queue messages for Gravity Forms rather than echoing outside its screen.' );
+				$expected = array( 'Agend Workflows delivery: ' . $this->column() );
+				self::assertSame( 200 === $code ? $expected : array(), GFCommon::$messages );
+				self::assertSame( 200 === $code ? array() : $expected, GFCommon::$errors );
+				self::assertStringNotContainsString( 'remote secret', implode( '', array_merge( GFCommon::$messages, GFCommon::$errors ) ) );
+			}
 		}
-		$GLOBALS['agend_test_current_user_can']['gravityforms_edit_entries'] = false;
-		ob_start(); do_action( 'admin_notices' ); self::assertSame( '', ob_get_clean() );
+	}
+
+	public function test_notice_keeps_capability_page_entry_and_connected_form_guards(): void {
+		$this->outcome( 'failed' );
+		foreach ( array( 'capability', 'page', 'no_notice', 'array_notice', 'missing_entry', 'disabled_form', 'missing_form' ) as $case ) {
+			GFAPI::$entries = array( 345 => $this->entry );
+			GFAPI::$forms[12] = array( 'id' => 12, Workflows::SWITCH_KEY => true );
+			$GLOBALS['agend_test_current_user_can']['gravityforms_edit_entries'] = 'capability' !== $case;
+			$_GET = array( 'page' => 'gf_entries', 'agend_delivery_notice' => '345' );
+			if ( 'page' === $case ) { $_GET['page'] = 'gf_edit_forms'; }
+			if ( 'no_notice' === $case ) { unset( $_GET['agend_delivery_notice'] ); }
+			if ( 'array_notice' === $case ) { $_GET['agend_delivery_notice'] = array( '345' ); }
+			if ( 'missing_entry' === $case ) { GFAPI::$entries = array(); }
+			if ( 'disabled_form' === $case ) { GFAPI::$forms[12][ Workflows::SWITCH_KEY ] = false; }
+			if ( 'missing_form' === $case ) { GFAPI::$forms = array(); }
+			do_action( 'admin_init' );
+			self::assertSame( array(), GFCommon::$messages, $case );
+			self::assertSame( array(), GFCommon::$errors, $case );
+		}
+	}
+
+	public function test_notice_queues_escaped_plain_message_text(): void {
+		$this->outcome( 'delivered' );
+		gform_update_meta( 345, 'agend_delivery_receipt', '<img src=x onerror=alert(1)>' );
+		$_GET = array( 'page' => 'gf_entries', 'agend_delivery_notice' => '345' );
+		do_action( 'admin_init' );
+		self::assertSame( array( 'Agend Workflows delivery: Delivered. Receipt: &lt;img src=x onerror=alert(1)&gt;' ), GFCommon::$messages );
+		self::assertSame( array(), GFCommon::$errors );
 	}
 }

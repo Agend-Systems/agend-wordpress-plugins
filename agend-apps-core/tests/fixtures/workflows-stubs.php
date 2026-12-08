@@ -37,9 +37,13 @@ class GFAPI {
 
 class GFCommon {
 	public static array $errors = array();
+	public static array $messages = array();
 	public static function current_user_can_any( $capability ) { return current_user_can( $capability ); }
 	public static function is_pricing_field( $type ) { return in_array( $type, array( 'product', 'singleproduct', 'hiddenproduct', 'option', 'quantity', 'shipping', 'singleshipping', 'total', 'creditcard', 'donation' ), true ); }
-	public static function add_error_message( $message ) { self::$errors[] = $message; }
+	public static function add_message( $message, $is_error = false ) {
+		if ( $is_error ) { self::$errors[] = $message; } else { self::$messages[] = $message; }
+	}
+	public static function add_error_message( $message ) { self::add_message( $message, true ); }
 }
 
 function gform_get_meta( $id, $key ) { return GFAPI::$meta[ $id ][ $key ] ?? ''; }
