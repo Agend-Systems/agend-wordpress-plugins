@@ -295,9 +295,9 @@ function Transcript({ root, conversation, name, inboxItem, revision, request, co
 								}, life.signal);
 								row = sourcePage.find((item) => item.id === sourceId);
 							}
-						} catch (error) {
-							// A saved message or its neighbouring cursor can disappear after the inbox loads.
-							if (life.signal.aborted || !denied(error)) throw error;
+						} catch {
+							// The bookmark resolves independently from the authorised transcript.
+							if (life.signal.aborted) return;
 						}
 					}
 					if (life.signal.aborted) return;

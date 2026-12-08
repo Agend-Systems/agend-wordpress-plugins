@@ -34,7 +34,7 @@ function SaveButton({ root, kind, message, file }) {
 				type="button"
 				disabled={state === 'busy'}
 				onClick={save}
-				aria-label={'Save ' + noun + ' for later'}
+				aria-label={state === 'saved' ? noun + ' saved for later' : 'Save ' + noun + ' for later'}
 			>
 				{state === 'saved'
 					? 'Saved'
@@ -44,6 +44,9 @@ function SaveButton({ root, kind, message, file }) {
 							? 'Save ' + noun
 							: 'Save message'}
 			</button>
+			<span role="status" className="loop-sr-announcement">
+				{state === 'saved' ? noun + ' saved for later.' : ''}
+			</span>
 			{error && <span role="status">Couldn’t save this item. Try again.</span>}
 		</>
 	);

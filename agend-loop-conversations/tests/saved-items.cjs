@@ -1,8 +1,8 @@
 const assert = require('node:assert/strict');
-const { readFile, readFileSync } = require('node:fs');
+const { readFileSync } = require('node:fs');
+const { readFile } = require('node:fs/promises');
 const { createServer } = require('node:http');
 const { join } = require('node:path');
-const { promisify } = require('node:util');
 const { chromium } = require('playwright');
 
 const member = '9a024f69-dd20-4240-8936-c3662d067a62';
@@ -37,6 +37,8 @@ const savedFile = {
 
 let origin;
 let removeSuccessor = false;
+let sourceLookupUnavailable = false;
+let sourceLookupFailures = 0;
 const downloadRequests = [];
 const cursorRequests = [];
 
@@ -84,6 +86,10 @@ const server = createServer(async (request, response) => {
 			const body = await readJson(request);
 			if (body.operation === 'list') return send(response, body.kind === 'dm' ? [savedFile] : []);
 			if (body.operation === 'open' && body.kind === 'dm' && body.message_id === olderMessage.id && body.attachment_id === attachment) {
+				if (sourceLookupUnavailable) {
+					sourceLookupFailures++;
+					return send(response, {}, 503);
+				}
 				return send(response, [{ ...savedFile, next_id: successor.id }]);
 			}
 			return send(response, {}, 404);
@@ -134,7 +140,7 @@ async function openSavedList(page) {
 		await saved.getByRole('button', { name: filename, exact: true }).click();
 		const download = await downloadEvent;
 		assert.equal(download.suggestedFilename(), filename);
-		assert.deepEqual(await promisify(readFile)(await download.path()), pdf);
+		assert.deepEqual(await readFile(await download.path()), pdf);
 		assert.deepEqual(downloadRequests, [{ kind: 'dm', id: attachment, download: true }]);
 
 		await saved.getByRole('link', { name: 'Open message', exact: true }).click();
@@ -157,7 +163,15 @@ async function openSavedList(page) {
 		await transcript.getByText(earliestRetainedHistory.content, { exact: true }).waitFor();
 		await transcript.getByText(olderMessage.content, { exact: true }).waitFor();
 		await transcript.getByText(latestMessage.content, { exact: true }).waitFor();
-		console.log('Saved PDF, older private-message link, and intact transcript after a deleted cursor passed.');
+		await openSavedList(page);
+		sourceLookupUnavailable = true;
+		await saved.getByRole('link', { name: 'Open message', exact: true }).click();
+		await transcript.getByText('This saved message is unavailable.', { exact: true }).waitFor();
+		assert.ok(sourceLookupFailures > 0, 'the browser received the expected 503 for the saved reference');
+		await transcript.getByText(latestMessage.content, { exact: true }).waitFor();
+		await transcript.getByRole('textbox', { name: 'Write a private message' }).waitFor();
+
+		console.log('Saved PDF, older message link, and transcript recovery after a deleted cursor or unavailable saved lookup passed.');
 	} finally {
 		await browser.close();
 	}
