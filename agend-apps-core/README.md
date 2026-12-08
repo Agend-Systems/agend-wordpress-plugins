@@ -16,6 +16,14 @@ per-endpoint REST wrappers.
   only in case or spacing are one option. The events list proxy now forwards the
   gateway's `perPage`.
 
+### 1.110.2
+
+- The Events widget shows a checkbox or toggle attendee question's placeholder
+  beside the box as a caption; clicking the caption ticks the box. A caption can
+  link to a page with `[text](url)`: only `https://` and site-relative `/` links
+  are linked and open in a new tab, anything else shows as typed. Clicking a link
+  opens it without ticking the box.
+
 ### 1.110.1
 
 - Removed the "Most Popular" label from the membership catalogue. It was applied

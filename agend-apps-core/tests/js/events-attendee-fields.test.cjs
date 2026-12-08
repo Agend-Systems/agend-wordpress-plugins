@@ -544,3 +544,93 @@ test('should never show the unlimited capacity sentinel as a count', async (t) =
   assert.equal(document.querySelector('.agend-ev-reg__ticket-cap'), null);
   assert.equal(document.body.textContent.includes('1000000'), false);
 });
+
+function terms(placeholder) {
+  return field({ field_key: 'terms', name: 'Terms', field_type: 'checkbox', sort_order: 7, placeholder });
+}
+
+async function caption(t, placeholder) {
+  const { window, document } = await build({ fields: [terms(placeholder)] });
+  t.after(() => window.close());
+  addSeat(document);
+  const question = document.querySelector('[data-field-key="terms"]');
+  return { window, question, box: question.querySelector('input[type="checkbox"]'), label: question.querySelector('.agend-ev-reg__check-caption') };
+}
+
+test('should show the placeholder beside the box in a label tied to the box', async (t) => {
+  const { box, label, question } = await caption(t, 'I agree to the terms');
+  assert.equal(label.textContent, 'I agree to the terms');
+  assert.equal(label.htmlFor, box.id);
+  assert.equal(label.querySelector('a'), null);
+  assert.equal(question.querySelector('.agend-ev-reg__check').contains(box), true);
+});
+
+test('should show nothing beside the box when the field has no placeholder', async (t) => {
+  const { label, question } = await caption(t, undefined);
+  assert.equal(label, null);
+  assert.equal(question.querySelector('.agend-ev-reg__check'), null);
+});
+
+test('should render an https link in the caption opening in a new tab', async (t) => {
+  const { label } = await caption(t, 'I have read and agree to the [Terms and Conditions](https://example.org/terms-and-conditions/)');
+  assert.equal(label.textContent, 'I have read and agree to the Terms and Conditions');
+  const link = label.querySelector('a');
+  assert.equal(link.textContent, 'Terms and Conditions');
+  assert.equal(link.getAttribute('href'), 'https://example.org/terms-and-conditions/');
+  assert.equal(link.target, '_blank');
+  assert.equal(link.rel, 'noopener noreferrer');
+});
+
+test('should link a site-relative path and every link in a caption', async (t) => {
+  const { label } = await caption(t, 'Read the [terms](/terms) and the [privacy policy](https://example.org/privacy).');
+  const links = Array.from(label.querySelectorAll('a'));
+  assert.deepEqual(links.map((link) => [link.textContent, link.getAttribute('href')]), [
+    ['terms', '/terms'],
+    ['privacy policy', 'https://example.org/privacy'],
+  ]);
+  assert.equal(label.textContent, 'Read the terms and the privacy policy.');
+});
+
+test('should link an https url containing balanced parentheses', async (t) => {
+  const { label } = await caption(t, 'See the [terms](https://example.org/terms_(2026)) first');
+  const link = label.querySelector('a');
+  assert.equal(link.textContent, 'terms');
+  assert.equal(link.getAttribute('href'), 'https://example.org/terms_(2026)');
+  assert.equal(label.textContent, 'See the terms first');
+});
+
+test('should show nothing beside the box when the placeholder is only whitespace', async (t) => {
+  const { label, question } = await caption(t, '   ');
+  assert.equal(label, null);
+  assert.equal(question.querySelector('.agend-ev-reg__check'), null);
+});
+
+test('should keep an unlinked caption exactly as typed, spaces included', async (t) => {
+  const { label } = await caption(t, '  [x](javascript:x)  ');
+  assert.equal(label.querySelector('a'), null);
+  assert.equal(label.textContent, '  [x](javascript:x)  ');
+});
+
+test('should keep any other link target as the typed text', async (t) => {
+  for (const typed of [
+    '[click](javascript:alert(1))',
+    '[click](http://example.org/terms)',
+    '[click](mailto:someone@example.org)',
+    '[click](//elsewhere.example/terms)',
+    '[click](/\\elsewhere.example/terms)',
+    '<b>bold</b> [click](data:text/html,hi)',
+  ]) {
+    const { label } = await caption(t, typed);
+    assert.equal(label.querySelector('a'), null, typed);
+    assert.equal(label.querySelector('b'), null, typed);
+    assert.equal(label.textContent, typed);
+  }
+});
+
+test('should tick the box from the caption text but not from the link', async (t) => {
+  const { box, label } = await caption(t, 'I agree to the [terms](https://example.org/terms)');
+  label.querySelector('a').click();
+  assert.equal(box.checked, false);
+  label.click();
+  assert.equal(box.checked, true);
+});
