@@ -484,6 +484,12 @@
 .agend-conversation header {
 	scroll-margin-block-start: calc(var(--wp-admin--admin-bar--height, 0px) + .75rem);
 }
+.agend-conversation .loop-history-controls {
+	display: flex;
+	flex-wrap: wrap;
+	gap: .5rem;
+	margin: .75rem 1.15rem;
+}
 .agend-conversation .loop-new-messages {
 	position: sticky;
 	bottom: 1rem;

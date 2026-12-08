@@ -1,3 +1,4 @@
+import { committeeHistory } from './committee-history.mjs';
 import { committeeFindDecide } from './committee-find-decide.mjs';
 import { PostgrestClient } from '@supabase/postgrest-js';
 import { RealtimeClient } from '@supabase/realtime-js';
@@ -152,7 +153,7 @@ export function connect(root, notify, status, onDenied) {
 			count: result.count || 0,
 		};
 	}
-	async function snapshot(parent, anchor, summary) {
+	async function snapshot(parent, anchor, summary, current, direction) {
 		const { channel } = summary;
 		const rootMessage = parent
 			? unwrap(
@@ -168,44 +169,24 @@ export function connect(root, notify, status, onDenied) {
 			: null;
 		if (parent && !rootMessage)
 			return { channel, parent: null, rows: [], member: session.member };
-		let query = hideEmailDisplayNames(db.from('messages').select(columns))
-			.eq('channel_id', id)
-			.eq('is_deleted', false);
-		query = parent
-			? query.eq('parent_id', parent)
-			: query.is('parent_id', null);
-		let rows = unwrap(
-			await query
-				.order('created_at', { ascending: false })
-				.order('id', { ascending: false })
-				.limit(50)
-		).reverse();
-		if (
-			anchor &&
-			anchor.parent_id === parent &&
-			rows.length === 50 &&
-			anchor.created_at <= rows[0].created_at &&
-			!rows.some((row) => row.id === anchor.id)
-		) {
-			let windowQuery = hideEmailDisplayNames(db.from('messages').select(columns))
-				.eq('channel_id', id)
-				.eq('is_deleted', false)
-				.or('created_at.gt.' + anchor.created_at + ',and(created_at.eq.' + anchor.created_at + ',id.gte.' + anchor.id + ')');
-			windowQuery = parent
-				? windowQuery.eq('parent_id', parent)
-				: windowQuery.is('parent_id', null);
-			rows = unwrap(
-				await windowQuery.order('created_at').order('id').limit(50)
-			);
+		async function fetchRows(mode, cursor, limit, idsOnly = false) {
+			let query = db.from('messages').select(idsOnly ? 'id' : columns)
+				.eq('channel_id', id).eq('is_deleted', false);
+			if (!idsOnly) query = hideEmailDisplayNames(query);
+			query = parent ? query.eq('parent_id', parent) : query.is('parent_id', null);
+			const ascending = mode === 'from' || mode === 'after';
+			if (cursor) {
+				const op = ascending ? 'gt' : 'lt';
+				const tie = mode === 'from' ? 'gte' : op;
+				query = query.or(`created_at.${op}.${cursor.created_at},and(created_at.eq.${cursor.created_at},id.${tie}.${cursor.id})`);
+			}
+			return unwrap(await query.order('created_at', { ascending }).order('id', { ascending }).limit(limit));
 		}
-		visibleMessages = new Set(rows.map((row) => row.id));
-		return {
-			channel,
-			parent: rootMessage,
-			rows,
-			member: session.member,
-		};
+		const history = await committeeHistory(fetchRows, anchor?.parent_id === parent ? anchor : null, current, direction);
+		visibleMessages = new Set(history.rows.map((row) => row.id));
+		return { channel, parent: rootMessage, member: session.member, history, rows: history.rows };
 	}
+
 	async function profileRole(authorId, signal) {
 		try {
 			const { data, error } = await db

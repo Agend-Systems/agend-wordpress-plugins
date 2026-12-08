@@ -41,6 +41,10 @@ function Conversation({ root }) {
 		),
 		[drafts, setDrafts] = useState({});
 	const [newItems, setNewItems] = useState(false);
+	const [paging, setPaging] = useState(null);
+	const historyView = useRef({ page: null, direction: null });
+	const channelPage = useRef(null);
+	const pagePosition = useRef(null);
 	const [pending, setPending] = useState({});
 	const api = useRef(),
 		refresh = useRef(),
@@ -69,6 +73,8 @@ function Conversation({ root }) {
 			if (!active) return;
 			ready = false;
 			setRefused(true);
+			historyView.current = {};
+			channelPage.current = null;
 			attempts.clear();
 			setData(null);
 			setThread(null);
@@ -83,6 +89,8 @@ function Conversation({ root }) {
 			}
 			fetching = true;
 			let parent = threadRef.current;
+			const view = historyView.current;
+			const direction = view.direction;
 			try {
 				const summary = await client.overview();
 				if (!active || !ready || parent !== threadRef.current) return;
@@ -112,11 +120,14 @@ function Conversation({ root }) {
 						}
 					}
 				}
-				const result = await client.snapshot(parent, anchor.current, summary);
+				const result = await client.snapshot(parent, anchor.current, summary, view.page, direction);
+				if (historyView.current !== view || direction !== view.direction) return;
 				const decision = parent && result.parent && summary.channel.channel_type === 'committee' ? await client.threadDecision(parent) : null;
-				if (active && ready && parent === threadRef.current) {
+				if (active && ready && parent === threadRef.current && view === historyView.current && view.direction === direction) {
 					if (parent && !result.parent) {
 						threadRef.current = null;
+						historyView.current = { page: null, direction: null };
+						setPaging(null);
 						anchor.current = null;
 						setLinkStatus(
 							'This thread is unavailable. Showing the committee instead.'
@@ -132,6 +143,29 @@ function Conversation({ root }) {
 						again = true;
 						return;
 					}
+					if (direction) {
+						const oldRows = view.page?.rows || [];
+						const visible = Array.from(list.current?.querySelectorAll('article[data-message]') || [])
+							.find((item) => item.getBoundingClientRect().bottom > 0);
+						pagePosition.current = {
+							direction, oldLast: oldRows.at(-1)?.id,
+							id: visible?.dataset.message, top: visible?.getBoundingClientRect().top,
+							focusedButton: document.activeElement?.dataset.historyAction === direction,
+						};
+						if (direction === 'latest') {
+							target.current = null;
+							anchor.current = null;
+							setHighlight(null);
+							const url = new URL(window.location.href);
+							if (url.searchParams.get('loop_channel') === root.dataset.channel) {
+								url.searchParams.delete('loop_message');
+								window.history.replaceState(window.history.state, '', url);
+							}
+						}
+						view.direction = null;
+						setPaging(null);
+					}
+					view.page = result.history;
 					if (parent) setThread(result.parent);
 					setData({
 						...result,
@@ -144,7 +178,11 @@ function Conversation({ root }) {
 			} catch (err) {
 				if (active) {
 					if (err.status === 403) refuse();
-					else setNotice(err.message);
+					else if (view === historyView.current && direction === view.direction) {
+						view.direction = null;
+						setPaging(null);
+						setNotice(err.message);
+					}
 				}
 			} finally {
 				fetching = false;
@@ -219,7 +257,22 @@ function Conversation({ root }) {
 		const marker = list.current.querySelector('[data-unread-marker]');
 		const markerId = marker?.dataset.unreadMarker;
 		const changedView = prev.key !== key;
-		if (!target.current && marker && (changedView || prev.marker !== markerId)) {
+		const move = pagePosition.current;
+		pagePosition.current = null;
+		if (move) {
+			const row = (id) => list.current.querySelector('[data-message="' + id + '"]');
+			if (move.direction === 'earlier') {
+				const reading = row(move.id);
+				if (reading) {
+					window.scrollBy(0, reading.getBoundingClientRect().top - move.top);
+					if (move.focusedButton) reading.focus({ preventScroll: true });
+				}
+			} else {
+				const destination = move.direction === 'latest' ? list.current.lastElementChild : row(move.oldLast)?.nextElementSibling;
+				destination?.scrollIntoView({ block: move.direction === 'latest' ? 'end' : 'nearest' });
+				if (move.focusedButton) destination?.focus({ preventScroll: true });
+			}
+		} else if (!target.current && marker && (changedView || prev.marker !== markerId)) {
 			const ownsNavigation = targetedChannel ? targetedChannel === root.dataset.channel :
 				document.querySelectorAll('.agend-conversation[data-channel]').length === 1;
 			if (prev.key || ownsNavigation) marker.scrollIntoView({ block: 'nearest' });
@@ -227,7 +280,7 @@ function Conversation({ root }) {
 			const offset = positions.current.get(key);
 			if (offset !== undefined) window.scrollBy(0, root.getBoundingClientRect().top - offset);
 			else root.querySelector('header')?.scrollIntoView({ block: 'nearest' });
-		} else if (!changedView && prev.last !== last && last && prev.last) {
+		} else if (!data.history?.hasNewer && !changedView && prev.last !== last && last && prev.last) {
 			const oldTail = list.current.querySelector('[data-message="' + prev.last + '"]');
 			const oldBottom = oldTail?.getBoundingClientRect().bottom;
 			const tail = list.current.lastElementChild;
@@ -298,7 +351,19 @@ function Conversation({ root }) {
 	function openMessage(message) {
 		select({ id: message.parent_id || message.id }, message, true);
 	}
+	function loadPage(direction) {
+		const view = historyView.current;
+		if (!view.page || view.direction) return;
+		view.direction = direction;
+		setNewItems(false);
+		setPaging(direction);
+		refresh.current();
+	}
 	function select(row, nextAnchor = null, exact = false) {
+		if (key === 'channel') channelPage.current = historyView.current.page;
+		historyView.current = { page: !row && !nextAnchor ? channelPage.current : null, direction: null };
+		pagePosition.current = null;
+		setPaging(null);
 		target.current = exact ? nextAnchor.id : null;
 		positionedTarget.current = null;
 		firstOpen.current = false;
@@ -346,7 +411,15 @@ function Conversation({ root }) {
 		return (
 			<p role="status">This conversation is available to committee members.</p>
 		);
-	const rows = data?.key === key ? data.rows : [];
+	const history = data?.key === key ? data.history : null;
+	const rows = history?.rows || [];
+	const itemName = thread ? 'replies' : 'posts';
+	function historyButton(direction, label) {
+		return <button type="button" className={direction === 'latest' ? 'jump loop-new-messages' : 'back'} data-history-action={direction}
+			aria-disabled={Boolean(paging)} onClick={() => loadPage(direction)}>
+			{paging === direction ? 'Loading…' : label}
+		</button>;
+	}
 	return (
 		<section aria-label="Committee conversation">
 			<header>
@@ -421,7 +494,10 @@ function Conversation({ root }) {
 						Go to next unread {data.first.parent_id ? 'reply' : 'post'}
 					</button>
 				)}
-			<div className="messages" ref={list}>
+			{history?.hasEarlier && <div className="loop-history-controls">
+				{historyButton('earlier', 'Load earlier ' + itemName)}
+			</div>}
+			<div className="messages" ref={list} aria-busy={Boolean(paging)}>
 				{rows.map((row, index) => {
 					const marker = !target.current && anchor.current?.id === row.id;
 					const prior = rows[index - 1];
@@ -465,7 +541,11 @@ function Conversation({ root }) {
 					<p>{thread ? 'Write the first reply.' : 'Start the conversation.'}</p>
 				)}
 			</div>
-			{newItems && (
+			{history?.hasNewer && <div className="loop-history-controls">
+				{historyButton('newer', 'Load newer ' + itemName)}
+			</div>}
+			{history?.hasNewer && historyButton('latest', 'Jump to latest')}
+			{newItems && !history?.hasNewer && (
 				<button
 					className="jump loop-new-messages"
 					onClick={() => {

@@ -36,7 +36,7 @@ The inbox uses content-free change notices to reconcile from the member gateway.
 
 ## Pilot coverage
 
-The screen shows up to 50 posts or replies at once, starting at the unread item when it predates the latest 50. Members can reply and toggle three emoji reactions. Returning to a tab or reconnecting reconciles with the saved conversation. A denied member session clears the conversation. Text drafts remain in this browser tab while it is open.
+The screen initially shows up to 50 posts or replies. An older unread item or linked reply opens at its place in the discussion. Members can load earlier or newer items in batches of 50, or jump to the latest. Loading earlier items preserves the reading position. Members can reply and toggle three emoji reactions. Returning to a tab or reconnecting reconciles with the saved conversation. A denied member session clears the conversation. Text drafts remain in this browser tab while it is open.
 
 Run `npm ci` and `npm run build` inside the plugin directory after changing the front-end source. The built JavaScript ships with the plugin.
 
