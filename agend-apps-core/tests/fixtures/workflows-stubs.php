@@ -47,7 +47,13 @@ function gform_delete_meta( $id, $key ) { unset( GFAPI::$meta[ $id ][ $key ] ); 
 function add_settings_error( $setting, $code, $message ) { $GLOBALS['workflows_settings_errors'][] = $code; }
 
 class Workflows_Test_Json extends RuntimeException {
-	public function __construct( public array $payload, public int $status = 200 ) { parent::__construct( 'JSON response' ); }
+	public $payload;
+	public $status;
+	public function __construct( array $payload, int $status = 200 ) {
+		$this->payload = $payload;
+		$this->status = $status;
+		parent::__construct( 'JSON response' );
+	}
 }
 function check_ajax_referer( $action, $arg ) {
 	$GLOBALS['workflows_checked_nonce'] = array( $action, $arg );
