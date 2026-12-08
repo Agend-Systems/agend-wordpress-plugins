@@ -380,6 +380,39 @@
     return wrap;
   }
 
+  var CAPTION_LINK = /\[([^\[\]\n]+)\]\(([^()\s]+)\)/g;
+
+  // Only https:// and single-slash site paths become links; every other
+  // target stays as the typed text so a caption can never carry a script URL.
+  function safeCaptionHref(url) {
+    if (/^\/(?![\/\\])/.test(url)) return url;
+    if (!/^https:\/\//i.test(url)) return null;
+    try {
+      return new URL(url).protocol === 'https:' ? url : null;
+    } catch (e) {
+      return null;
+    }
+  }
+
+  // Appends a checkbox caption to parent as text nodes and links, never HTML.
+  function appendCaption(parent, text) {
+    var last = 0;
+    var match;
+    CAPTION_LINK.lastIndex = 0;
+    while ((match = CAPTION_LINK.exec(text)) !== null) {
+      var href = safeCaptionHref(match[2]);
+      if (!href) continue;
+      if (match.index > last) parent.appendChild(document.createTextNode(text.slice(last, match.index)));
+      var link = el('a', 'agend-ev-reg__check-link', match[1]);
+      link.href = href;
+      link.target = '_blank';
+      link.rel = 'noopener noreferrer';
+      parent.appendChild(link);
+      last = match.index + match[0].length;
+    }
+    if (last < text.length) parent.appendChild(document.createTextNode(text.slice(last)));
+  }
+
   // Renders one attendee question bound to a seat's answers object. Field
   // types the widget has no control for fall back to a text input. Returns
   // the wrapper plus a setError(message) the submit check uses for the inline
@@ -400,6 +433,7 @@
     var describedBy = (help ? help.id + ' ' : '') + error.id;
     var control;
     var focusTarget;
+    var row;
 
     if ((type === 'select' || type === 'multi_select') && options.length) {
       control = el('select', 'agend-ev-reg__input');
@@ -458,6 +492,15 @@
         answers[key] = control.checked;
       });
       focusTarget = control;
+      var caption = typeof field.placeholder === 'string' ? field.placeholder.trim() : '';
+      if (caption) {
+        row = el('div', 'agend-ev-reg__check');
+        var captionLabel = el('label', 'agend-ev-reg__check-caption');
+        captionLabel.htmlFor = id;
+        appendCaption(captionLabel, caption);
+        row.appendChild(control);
+        row.appendChild(captionLabel);
+      }
     } else if (type === 'paragraph') {
       control = el('textarea', 'agend-ev-reg__input');
       control.id = id;
@@ -489,7 +532,7 @@
     }
     (control.tagName === 'DIV' ? control : focusTarget).setAttribute('aria-describedby', describedBy);
     wrap.appendChild(label);
-    wrap.appendChild(control);
+    wrap.appendChild(row || control);
     if (help) wrap.appendChild(help);
     wrap.appendChild(error);
 
