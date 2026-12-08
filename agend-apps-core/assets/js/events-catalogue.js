@@ -380,7 +380,7 @@
     return wrap;
   }
 
-  var CAPTION_LINK = /\[([^\[\]\n]+)\]\(([^()\s]+)\)/g;
+  var CAPTION_LINK = /\[([^\[\]\n]+)\]\(((?:[^()\s]|\([^()\s]*\))+)\)/g;
 
   // Only https:// and single-slash site paths become links; every other
   // target stays as the typed text so a caption can never carry a script URL.
@@ -492,8 +492,8 @@
         answers[key] = control.checked;
       });
       focusTarget = control;
-      var caption = typeof field.placeholder === 'string' ? field.placeholder.trim() : '';
-      if (caption) {
+      var caption = typeof field.placeholder === 'string' ? field.placeholder : '';
+      if (caption.trim()) {
         row = el('div', 'agend-ev-reg__check');
         var captionLabel = el('label', 'agend-ev-reg__check-caption');
         captionLabel.htmlFor = id;

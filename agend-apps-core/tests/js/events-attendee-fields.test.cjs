@@ -591,6 +591,26 @@ test('should link a site-relative path and every link in a caption', async (t) =
   assert.equal(label.textContent, 'Read the terms and the privacy policy.');
 });
 
+test('should link an https url containing balanced parentheses', async (t) => {
+  const { label } = await caption(t, 'See the [terms](https://example.org/terms_(2026)) first');
+  const link = label.querySelector('a');
+  assert.equal(link.textContent, 'terms');
+  assert.equal(link.getAttribute('href'), 'https://example.org/terms_(2026)');
+  assert.equal(label.textContent, 'See the terms first');
+});
+
+test('should show nothing beside the box when the placeholder is only whitespace', async (t) => {
+  const { label, question } = await caption(t, '   ');
+  assert.equal(label, null);
+  assert.equal(question.querySelector('.agend-ev-reg__check'), null);
+});
+
+test('should keep an unlinked caption exactly as typed, spaces included', async (t) => {
+  const { label } = await caption(t, '  [x](javascript:x)  ');
+  assert.equal(label.querySelector('a'), null);
+  assert.equal(label.textContent, '  [x](javascript:x)  ');
+});
+
 test('should keep any other link target as the typed text', async (t) => {
   for (const typed of [
     '[click](javascript:alert(1))',
