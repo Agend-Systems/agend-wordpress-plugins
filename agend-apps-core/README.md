@@ -6,6 +6,16 @@ per-endpoint REST wrappers.
 
 ## Changelog
 
+### 1.109.0
+
+- Added a write-only Agend Workflows connection key with server-side verification.
+- Added a per-form Workflows switch that publishes supported field definitions
+  and provisions one managed Gravity Forms Webhooks feed. Saving republishes;
+  switching off marks the form unavailable and removes the managed feed.
+- Active entries use signed JSON delivery with receipt and attempt metadata.
+  Transient failures retry after 1 minute, 5 minutes, 30 minutes, 2 hours and
+  12 hours. Retries preserve the original envelope and use a fresh signature.
+
 ### 1.108.0
 
 - Added ordered event category detail templates under Agend Widgets settings.
@@ -31,7 +41,44 @@ per-endpoint REST wrappers.
 - Gravity Forms confirmations refresh the event tickets panel and any open
   registration view through the existing tickets endpoint, without a reload.
 
-### Gravity Forms setup
+### Gravity Forms Workflows setup
+
+Save the connection key from the Workflows Connectors page in **Settings >
+Agend Apps > Agend Workflows connection key**. Saving verifies the connection
+on the server. **Test connection** verifies the saved key again; neither action
+returns the key to the browser. Blank saves preserve the key and the explicit
+clear checkbox disconnects it. The key option has autoload switched off.
+
+With Gravity Forms and its Webhooks add-on active, enable **Send entries to
+Agend Workflows** in the form settings. Save the form to publish its title and
+field descriptors. Settings and editor saves both reach the shared
+`gform_after_save_form` action in the inspected Gravity Forms 2.10.5 source.
+Layout, CAPTCHA, file and payment fields are excluded from both descriptors and entry answers. Compound fields publish their input IDs.
+Only entries with status `active` can be sent; saving a draft or failing form
+validation does not initiate a feed. Switching off stops local delivery and
+publishes `active:false`. If synchronisation fails, staff see an error and can
+save again after fixing the connection. Other Webhooks feeds are preserved.
+
+The managed feed replaces the request body with the version 1 entry envelope
+and signs its final JSON string. The Webhooks add-on source was unavailable
+locally, so body finality inside that add-on has not been proven against an
+installed version. Its documented request-arguments and post-request hooks are
+used, plus the feed pre-processing filter to exclude non-active entries. A
+real WordPress and Webhooks acceptance test remains necessary.
+
+Delivery uses the `agend_delivery_status`, `agend_delivery_receipt`,
+`agend_delivery_attempts` (JSON) and `agend_delivery_next_at` (Unix timestamp)
+entry metadata. The original body and connection ID are held in private entry
+metadata for replay. Cron calls `Agend_Apps_Workflows::send_entry( $entry_id )`,
+which is also available for a future staff retry action. A new key for the same
+connection re-signs with the new secret; a different connection cannot receive
+an earlier connection's saved envelope. A receipt clears pending retries.
+HTTP 401, 404, 409 and 422 fail without retry. Network errors and server errors
+retry up to five times, as do HTTP 429 rate-limit responses. A 200 without a
+valid receipt also retries because it has not acknowledged delivery. WordPress cron needs traffic or an external
+runner to execute the scheduled events.
+
+### Gravity Forms contact tag setup
 
 In the form's settings, open **Agend Contact Tags** and add a feed. Enter one
 contact tag exactly as configured on the ticket audience. Add an optional feed
