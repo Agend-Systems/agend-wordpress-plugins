@@ -1387,10 +1387,15 @@
     return { wrap: wrap, addOption: addOption };
   }
 
-  // The most pages of in-scope events read to build the City options. The
-  // gateway sets the page size, so this bounds the requests one catalogue
-  // makes; a city first seen beyond the last page read is not offered.
+  // The most pages of in-scope events read to build the City options, at the
+  // gateway's largest page size: the first 1000 events. This bounds the
+  // requests one catalogue makes; a city first seen beyond them is not offered.
   var MAX_CITY_SCOPE_PAGES = 10;
+  var CITY_SCOPE_PAGE_SIZE = 100;
+
+  // The Agend Filter registry's source for the event City filter
+  // (includes/records/filters.php).
+  var CITY_FILTER_SOURCE = '/events/venues';
 
   // The catalogue's fixed scope: its timeframe and the editor's exclusions,
   // without any visitor filter. reloadCatalogue() sends the same values.
@@ -1439,7 +1444,7 @@
   function loadScopeCities(cfg) {
     var scope = catalogueScope(cfg);
     var fetchPage = function (page) {
-      var query = { page: page, limit: 100 };
+      var query = { page: page, perPage: CITY_SCOPE_PAGE_SIZE };
       Object.keys(scope).forEach(function (key) {
         query[key] = scope[key];
       });
@@ -3055,10 +3060,24 @@
         if (!target.contains(serverFilters)) {
           target.appendChild(serverFilters);
         }
+        var scopeCities = null;
         window.agendFilters.build(serverFilters, {
           state: state,
           reload: reloadCatalogue,
           apiGet: apiGet,
+          // The City filter's registry source is the saved venues list; answer
+          // it with the cities of the events in this catalogue's scope.
+          sourceValues: function (path) {
+            if (path !== CITY_FILTER_SOURCE) {
+              return null;
+            }
+            scopeCities = scopeCities || loadScopeCities(cfg).then(function (options) {
+              return options.map(function (option) {
+                return { label: option.label, value: option.values.slice() };
+              });
+            });
+            return scopeCities;
+          },
         });
         return;
       }

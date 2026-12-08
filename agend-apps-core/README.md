@@ -8,11 +8,13 @@ per-endpoint REST wrappers.
 
 ### 1.110.3
 
-- The Events widget's City filter now lists the cities of the events the widget
-  can show, with its timeframe and exclusions applied, instead of the
-  organisation's saved venues. A city used only by past events no longer appears
-  in an upcoming catalogue, and an event's city appears even when its venue is
-  not a saved venue. Spellings that differ only in case or spacing are one option.
+- The Events widget's City filter, built in or from a filter template, now lists
+  the cities of the events the widget can show, with its timeframe and
+  exclusions applied, instead of the organisation's saved venues. A city used
+  only by past events no longer appears in an upcoming catalogue, and an event's
+  city appears even when its venue is not a saved venue. Spellings that differ
+  only in case or spacing are one option. The events list proxy now forwards the
+  gateway's `perPage`.
 
 ### 1.110.1
 

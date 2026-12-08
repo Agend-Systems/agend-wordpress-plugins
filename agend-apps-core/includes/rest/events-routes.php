@@ -76,6 +76,13 @@ class Agend_Apps_Events_REST_Controller extends Agend_Apps_REST_Controller {
 							'maximum'           => 100,
 							'sanitize_callback' => 'absint',
 						),
+						// The gateway's own page size parameter; it does not read `limit`.
+						'perPage'  => array(
+							'type'              => 'integer',
+							'minimum'           => 1,
+							'maximum'           => 100,
+							'sanitize_callback' => 'absint',
+						),
 						'search'   => array(
 							'type'              => 'string',
 							'sanitize_callback' => 'sanitize_text_field',
@@ -422,7 +429,7 @@ class Agend_Apps_Events_REST_Controller extends Agend_Apps_REST_Controller {
 	 * @return WP_REST_Response REST response.
 	 */
 	public function get_events( WP_REST_Request $request ): WP_REST_Response {
-		$allowed = array( 'page', 'limit', 'search', 'category', 'type', 'city', 'categories', 'types', 'cities', 'categoriesMatch', 'timeframe', 'startAfter', 'startBefore', 'sortBy', 'sortOrder', 'excludeCategories', 'excludeTags', 'excludeVenueTypes', 'excludeCities', 'excludeCategoriesMatch' );
+		$allowed = array( 'page', 'limit', 'perPage', 'search', 'category', 'type', 'city', 'categories', 'types', 'cities', 'categoriesMatch', 'timeframe', 'startAfter', 'startBefore', 'sortBy', 'sortOrder', 'excludeCategories', 'excludeTags', 'excludeVenueTypes', 'excludeCities', 'excludeCategoriesMatch' );
 		$query   = array_filter(
 			$request->get_params(),
 			function ( $key ) use ( $allowed ) {
