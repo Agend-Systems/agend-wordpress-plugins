@@ -22,3 +22,6 @@ require_once __DIR__ . '/class-agend-apps-workflows.php';
 add_action( 'admin_init', array( 'Agend_Apps_Workflows_Connection', 'register_settings' ) );
 add_action( 'wp_ajax_agend_apps_workflows_test', array( 'Agend_Apps_Workflows_Connection', 'test_connection' ) );
 Agend_Apps_Workflows::init();
+
+require_once __DIR__ . '/class-agend-apps-workflows-delivery-admin.php';
+Agend_Apps_Workflows_Delivery_Admin::init();
