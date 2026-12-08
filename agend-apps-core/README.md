@@ -6,6 +6,14 @@ per-endpoint REST wrappers.
 
 ## Changelog
 
+### 1.110.3
+
+- The Events widget's City filter now lists the cities of the events the widget
+  can show, with its timeframe and exclusions applied, instead of the
+  organisation's saved venues. A city used only by past events no longer appears
+  in an upcoming catalogue, and an event's city appears even when its venue is
+  not a saved venue. Spellings that differ only in case or spacing are one option.
+
 ### 1.110.1
 
 - Removed the "Most Popular" label from the membership catalogue. It was applied
