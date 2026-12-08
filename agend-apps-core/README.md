@@ -6,6 +6,11 @@ per-endpoint REST wrappers.
 
 ## Changelog
 
+### 1.110.1
+
+- Removed the "Most Popular" label from the membership catalogue. It was applied
+  to whichever tier sorted second on every site, whatever that site's tiers were.
+
 ### 1.110.0
 
 - Added delivery status to connected Gravity Forms entry lists and entry details,
