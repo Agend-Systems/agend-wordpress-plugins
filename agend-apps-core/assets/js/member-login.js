@@ -366,7 +366,7 @@
   // register route, which creates the Agend account and signs the member in.
   // A 409 (email already in use) is shown verbosely here and only here: the
   // sign-in form collapses that case into the generic credentials error.
-  function renderRegister(root, cfg, prefillEmail) {
+  function renderRegister(root, cfg, prefillEmail, details) {
     root.innerHTML = '';
     var wrap = el('div', 'agend-ml-card');
     if (cfg.messages.registerTitle) {
@@ -395,6 +395,8 @@
     lastName.input.name = 'last_name';
     var email = field(cfg.messages.email, 'email', 'email', 'email', true);
     email.input.value = prefillEmail || '';
+    firstName.input.value = details ? details.firstName : '';
+    lastName.input.value = details ? details.lastName : '';
     var password = field(cfg.messages.password, 'password', 'password', 'new-password', true);
 
     var emailError = el('p', 'agend-ml-form__error');
@@ -715,6 +717,15 @@
       renderForm(root, cfg);
     });
   }
+
+  // The shop embeds this existing registration flow in the cart. Its normal
+  // successful sign-in/registration reload then resumes that same cart.
+  document.addEventListener('agend:cart:register', function (event) {
+    var root = event.target;
+    if (!root.matches || !root.matches('.agend-member-login[data-agend-member-login-config]')) return;
+    var cfg = JSON.parse(root.getAttribute('data-agend-member-login-config'));
+    if (cfg.messages.register) renderRegister(root, cfg, event.detail.email, event.detail);
+  });
 
   function initAll() {
     var nodes = document.querySelectorAll('.agend-member-login[data-agend-member-login-config]');

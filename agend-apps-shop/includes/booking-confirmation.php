@@ -188,6 +188,12 @@ function agend_apps_shop_render_confirmed_booking( array $receipt, bool $is_free
 	if ( $events ) {
 		$html .= '<p>' . esc_html__( 'Check your confirmation email for joining instructions.', 'agend-apps-shop' ) . '</p>';
 	}
+	if ( $is_booking && ! empty( $receipt['manage_booking_url'] ) && is_string( $receipt['manage_booking_url'] ) ) {
+		$manage_url = esc_url( $receipt['manage_booking_url'], array( 'https' ) );
+		if ( '' !== $manage_url ) {
+			$html .= '<p><a href="' . $manage_url . '">' . esc_html__( 'Manage my booking', 'agend-apps-shop' ) . '</a></p>';
+		}
+	}
 	$html .= $support;
 	if ( '' !== esc_url( $events_url ) ) {
 		$html .= '<p><a href="' . esc_url( $events_url ) . '">' . esc_html__( 'See more events', 'agend-apps-shop' ) . '</a></p>';

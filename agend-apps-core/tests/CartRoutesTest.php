@@ -48,10 +48,45 @@ final class CartRoutesTest extends TestCase {
 	}
 
 	#[Test]
+	public function should_requote_a_configured_membership_before_adding_the_accepted_terms(): void {
+		$tier = 'aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa';
+		$terms = 'https://shop.test/membership-terms/';
+		update_option( 'agend_apps_shop_ticket_membership_tier', $tier );
+		update_option( 'agend_apps_shop_ticket_membership_terms', $terms );
+		$quote = array( 'data' => array( 'membership_offer' => array( 'tier_id' => $tier, 'fee_cents' => 10000 ) ) );
+		$request = $this->checkoutRequest();
+		$controller = new Agend_Apps_Cart_REST_Controller();
+		self::assertSame( 401, $controller->accept_membership_offer( $request )->get_status() );
+		Agend_Test_WP::set_filter( 'agend_apps_bearer_token', 'member-token' );
+		self::assertSame( 400, $controller->accept_membership_offer( $request )->get_status() );
+		$request->set_param( 'accepted_terms', true );
+		Agend_Test_WP::queue_response( 200, $quote );
+		$request->set_param( 'version', 'stale' );
+		self::assertSame( 409, $controller->accept_membership_offer( $request )->get_status() );
+		Agend_Test_WP::queue_response( 200, $quote );
+		$offers = $controller->membership_offer( $request )->get_data();
+		$request->set_param( 'version', $offers['data']['version'] );
+		Agend_Test_WP::queue_response( 200, $quote );
+		Agend_Test_WP::queue_response( 200, array( 'data' => array( 'id' => 'new-line' ) ) );
+		self::assertSame( 200, $controller->accept_membership_offer( $request )->get_status() );
+		$last = end( Agend_Test_WP::$requests );
+		self::assertSame( array( 'productType' => 'crm_membership_tiers', 'productId' => $tier, 'quantity' => 1,
+			'membershipOffer' => array( 'acceptedTerms' => true, 'termsUrl' => $terms ) ), json_decode( $last['body'], true ) );
+	}
+
+	#[Test]
 	public function should_forward_sanitised_guest_buyer_when_a_guest_checks_out(): void {
 		$request = $this->checkoutRequest();
 		$request->set_param( 'guest_buyer', array( 'name' => ' <b>Alex Example</b> ', 'email' => 'alex @example.test' ) );
 		self::assertSame( array( 'name' => 'Alex Example', 'email' => 'alex@example.test' ), $this->checkoutBody( $request )['guest_buyer'] );
+	}
+
+	#[Test]
+	public function should_preserve_compound_guest_names_for_the_crm(): void {
+		$request = $this->checkoutRequest();
+		$buyer = array( 'name' => 'Anne Marie de León', 'email' => 'buyer@example.test', 'first_name' => 'Anne Marie', 'last_name' => 'de León' );
+		$request->set_param( 'guest_buyer', $buyer );
+		self::assertSame( $buyer, $this->checkoutBody( $request )['guest_buyer'] );
 	}
 
 	#[Test]

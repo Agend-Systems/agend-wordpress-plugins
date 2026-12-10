@@ -239,14 +239,17 @@
     var rows = (line && line.attendeeRows) || [];
     var anyDetail = false;
     var attendees = rows.map(function (row) {
-      var name = ((row && row.name) || '').trim();
+      var first = ((row && row.firstName) || '').trim();
+      var last = ((row && row.lastName) || '').trim();
       var email = ((row && row.email) || '').trim();
       var attendee = { beneficiary_type: 'unnamed' };
-      if (name && email) {
+      if (first && last && email) {
         anyDetail = true;
         attendee = {
           beneficiary_type: 'named',
-          beneficiary_name: name,
+          beneficiary_name: first + ' ' + last,
+          beneficiary_first_name: first,
+          beneficiary_last_name: last,
           beneficiary_email: email,
         };
       }
@@ -2201,7 +2204,7 @@
     var submit = el('button', 'agend-ev-detail__cta agend-ev-reg__submit', cfg.cartEnabled ? 'Add to Cart' : 'Confirm Registration');
     form.appendChild(submit);
 
-    // ticketId -> { entry, qty, price, attendeeRows: [{name,email,answers}], questionControls }
+    // ticketId -> { entry, qty, price, attendeeRows: [{firstName,lastName,email,answers}], questionControls }
     var lines = {};
     var attendeeFields = [];
     var resume = checkoutSignInState(event.slug);
@@ -2239,22 +2242,24 @@
       submit.disabled = !any;
     }
 
+    function attendeeInput(key, type, label, value) {
+      var input = textInput(type, label);
+      input.value = value[key] || '';
+      input.setAttribute('data-attendee-field', key);
+      input.addEventListener('input', function () { value[key] = input.value; });
+      return input;
+    }
+
     function buildAttendeeRows(line, container) {
       container.innerHTML = '';
       line.questionControls = [];
       for (var i = 0; i < line.qty; i++) {
-        var name = textInput('text', 'Attendee name');
-        var email = textInput('email', cfg.cartEnabled ? 'name@example.com' : 'Attendee email (optional)');
-        line.attendeeRows[i] = line.attendeeRows[i] || {};
-        (function (slot, nameInput, emailInput) {
-          nameInput.value = slot.name || '';
-          emailInput.value = slot.email || '';
-          nameInput.addEventListener('input', function () { slot.name = nameInput.value; });
-          emailInput.addEventListener('input', function () { slot.email = emailInput.value; });
-        })(line.attendeeRows[i], name, email);
+        var slot = line.attendeeRows[i] = line.attendeeRows[i] || {};
         var rowWrap = el('div', 'agend-ev-reg__attendee');
         rowWrap.appendChild(el('span', 'agend-ev-reg__attendee-idx', 'Attendee ' + (i + 1)));
-        rowWrap.appendChild(labelledField('Attendee name', name));
+        rowWrap.appendChild(labelledField('First name', attendeeInput('firstName', 'text', 'First name', slot)));
+        rowWrap.appendChild(labelledField('Last name', attendeeInput('lastName', 'text', 'Last name', slot)));
+        var email = attendeeInput('email', 'email', 'name@example.com', slot);
         rowWrap.appendChild(labelledField(cfg.cartEnabled ? 'Attendee email' : 'Attendee email (optional)', email));
         if (attendeeFields.length) {
           var seatAnswersObj = line.attendeeRows[i].answers = line.attendeeRows[i].answers || {};
@@ -2565,15 +2570,15 @@
           return;
         }
         var incomplete = Array.prototype.find.call(form.querySelectorAll('.agend-ev-reg__attendee'), function (row) {
-          var name = row.querySelector('input[type="text"]');
-          var email = row.querySelector('input[type="email"]');
-          return (name.value.trim() || email.value.trim()) &&
-            (!name.value.trim() || !email.value.trim() || !email.validity.valid);
+          var fields = Array.from(row.querySelectorAll('[data-attendee-field]'));
+          return fields.some(function (field) { return field.value.trim(); }) &&
+            fields.some(function (field) { return !field.value.trim() || !field.validity.valid; });
         });
         if (incomplete) {
-          showError('Enter a name and valid email for each named attendee, or leave both fields blank to assign the ticket to the buyer.');
-          var missingName = incomplete.querySelector('input[type="text"]');
-          (missingName.value.trim() ? incomplete.querySelector('input[type="email"]') : missingName).focus();
+          showError('Enter a first name, last name and valid email for each named attendee, or leave all three fields blank to assign the ticket to the buyer.');
+          Array.from(incomplete.querySelectorAll('[data-attendee-field]')).find(function (field) {
+            return !field.value.trim() || !field.validity.valid;
+          }).focus();
           return;
         }
         var unansweredInCart = firstUnansweredQuestion(cartSelected);
@@ -2627,13 +2632,13 @@
       var missingName = false;
       selected.forEach(function (id) {
         lines[id].attendeeRows.forEach(function (a) {
-          if (!a || !(a.name || '').trim()) {
+          if (!a || !(a.firstName || '').trim() || !(a.lastName || '').trim()) {
             missingName = true;
           }
         });
       });
       if (missingName) {
-        showError('Enter a name for every attendee.');
+        showError('Enter a first and last name for every attendee.');
         return;
       }
       var unanswered = firstUnansweredQuestion(selected);
@@ -2668,7 +2673,9 @@
             beneficiaries: line.attendeeRows.map(function (a) {
               return {
                 beneficiary_type: 'named',
-                beneficiary_name: (a.name || '').trim(),
+                beneficiary_name: a.firstName.trim() + ' ' + a.lastName.trim(),
+                beneficiary_first_name: a.firstName.trim(),
+                beneficiary_last_name: a.lastName.trim(),
                 beneficiary_email: (a.email || '').trim() || undefined,
                 custom_fields: seatAnswers(attendeeFields, a.answers),
               };
