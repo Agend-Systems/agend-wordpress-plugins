@@ -448,13 +448,13 @@
         last_name: lastName.input.value,
         ticket_checkout: cfg.ticketCheckout || undefined,
       }).then(function (r) {
-        var data = unwrap(r.data);
+        var data = r.ok ? unwrap(r.data) : (r.data || {});
         if (r.ok && r.status === 200) {
           window.location.reload();
           return;
         }
         if (r.status === 202) {
-          done.textContent = cfg.messages.verificationSent || data.message || '';
+          done.textContent = data.cart_return === 'manual' ? data.message : (cfg.messages.verificationSent || data.message || '');
           done.style.display = '';
           Array.prototype.forEach.call(form.querySelectorAll('input'), function (i) {
             i.disabled = true;
@@ -468,7 +468,7 @@
           emailError.style.display = '';
           email.input.focus();
         } else {
-          error.textContent = data.message || cfg.messages.registerError;
+          error.textContent = data.code === 'rest_cookie_invalid_nonce' ? cfg.messages.registerExpired : (data.message || cfg.messages.registerError);
           error.style.display = '';
         }
         submit.disabled = false;

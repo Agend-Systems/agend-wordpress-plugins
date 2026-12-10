@@ -2223,9 +2223,38 @@ document.addEventListener( 'DOMContentLoaded', function () {
 						if ( cartLocked ) return;
 						var attendee = offerItem && Number( offerItem.quantity ) === 1 ? getItemAttendees( offerItem )[ 0 ] : null;
 						var widget = document.createElement( 'div' );
-						widget.className = 'agend-member-login';
+						widget.className = 'agend-member-login agend-shop-checkout-account';
+						config.messages.registerTitle = 'Create an account to check out';
+						config.messages.registerIntro = 'We’ll email you a verification link before checkout.';
+						config.messages.heading = 'Sign in to check out';
+						config.messages.intro = '';
+						config.messages.backToSignIn = 'Back to sign in';
 						widget.setAttribute( 'data-agend-member-login-config', JSON.stringify( config ) );
-						registerButton.replaceWith( widget );
+						var panel = registerButton.closest( '.agend-shop-cart-signin' );
+						// Reuse the site’s existing checkout action colours, including
+						// overrides from a theme or page builder.
+						var actionStyle = window.getComputedStyle( signInLink );
+						if ( actionStyle.backgroundColor && actionStyle.backgroundColor !== 'rgba(0, 0, 0, 0)' ) {
+							panel.style.setProperty( '--agend-checkout-action', actionStyle.backgroundColor );
+							panel.style.setProperty( '--agend-checkout-action-text', actionStyle.color );
+						}
+						panel.classList.add( 'agend-shop-cart-signin--open' );
+						panel.replaceChildren( widget );
+						// Core handles the account requests. Use the native field errors
+						// in this checkout presentation, including keyboard submission.
+						widget.addEventListener( 'submit', function ( event ) {
+							if ( ! event.target.reportValidity() ) {
+								event.preventDefault();
+								event.stopPropagation();
+							}
+						}, true );
+						// Moving between registration, recovery and sign-in replaces the
+						// active control. Keep keyboard focus in the newly opened form.
+						widget.addEventListener( 'click', function ( event ) {
+							if ( ! event.target.closest( '.agend-ml-card__link' ) ) return;
+							var current = widget.querySelector( 'input:not([disabled])' );
+							if ( current && ! event.target.isConnected ) current.focus();
+						} );
 						widget.dispatchEvent( new CustomEvent( 'agend:cart:register', { bubbles: true, detail: {
 							firstName: attendee && attendee.beneficiary_first_name || '',
 							lastName: attendee && attendee.beneficiary_last_name || '',
