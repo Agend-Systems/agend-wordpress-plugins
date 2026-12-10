@@ -154,6 +154,8 @@ document.addEventListener( 'DOMContentLoaded', function () {
 
 		var offerPanel       = wrapper.querySelector( '.agend-shop-membership-offer' );
 		var accountTemplate  = wrapper.querySelector( '.agend-shop-membership-account' );
+		var registerButton = wrapper.querySelector( '.agend-shop-cart-register' );
+		var registrationRequested = false;
 		var offerRequest = 0;
 		var offerItem = null;
 		var lastOffer = null;
@@ -404,6 +406,7 @@ document.addEventListener( 'DOMContentLoaded', function () {
 			var items = ( cart && cart.items ) || [];
 			var isLocked = 'locked' === cart.status;
 			cartLocked = isLocked;
+			if ( registerButton ) registerButton.disabled = isLocked;
 			offerItem = items.length === 1 && items[ 0 ].product_type === 'event_tickets' ? items[ 0 ] : null;
 			loadMembershipOffer();
 			// Invalidate options for the previous cart, including empty/terminal carts.
@@ -443,6 +446,7 @@ document.addEventListener( 'DOMContentLoaded', function () {
 			}
 
 			contentEl.removeAttribute( 'hidden' );
+			if ( ! cartLocked ) loadCheckoutRegistration();
 
 			if ( isLocked ) {
 				lockedNoticeEl.removeAttribute( 'hidden' );
@@ -2197,6 +2201,44 @@ document.addEventListener( 'DOMContentLoaded', function () {
 			confirmationEl.removeAttribute( 'hidden' );
 			confirmationEl.focus();
 			document.dispatchEvent( new CustomEvent( 'agend:cart:updated' ) );
+		}
+
+		// Use the configured login page's published registration settings so sites
+		// that hide account creation on that page retain their sign-in-only flow.
+		function loadCheckoutRegistration() {
+			if ( ! registerButton || registrationRequested || ! signInLink ) return;
+			registrationRequested = true;
+			var page = new URL( signInLink.href );
+			if ( page.origin !== window.location.origin ) return;
+			fetch( page.href, { mode: 'same-origin', credentials: 'same-origin' } )
+				.then( function ( response ) { return response.ok ? response.text() : ''; } )
+				.then( function ( html ) {
+					var pageDocument = new DOMParser().parseFromString( html, 'text/html' );
+					var root = pageDocument.querySelector( '.agend-member-login[data-agend-member-login-config]' );
+					if ( ! root ) return;
+					var config = JSON.parse( root.getAttribute( 'data-agend-member-login-config' ) );
+					if ( ! config.messages || ! config.messages.register ) return;
+					var resume = new URL( window.location.href ).searchParams.get( 'resume_membership' ) === '1';
+					function openForm() {
+						if ( cartLocked ) return;
+						var attendee = offerItem && Number( offerItem.quantity ) === 1 ? getItemAttendees( offerItem )[ 0 ] : null;
+						var widget = document.createElement( 'div' );
+						widget.className = 'agend-member-login';
+						widget.setAttribute( 'data-agend-member-login-config', JSON.stringify( config ) );
+						registerButton.replaceWith( widget );
+						widget.dispatchEvent( new CustomEvent( 'agend:cart:register', { bubbles: true, detail: {
+							firstName: attendee && attendee.beneficiary_first_name || '',
+							lastName: attendee && attendee.beneficiary_last_name || '',
+							email: attendee && attendee.beneficiary_email || '',
+							resume: resume,
+						} } ) );
+						var input = widget.querySelector( 'input' );
+						if ( input ) input.focus();
+					}
+					registerButton.hidden = false;
+					registerButton.addEventListener( 'click', openForm );
+					if ( resume ) openForm();
+				} ).catch( function () { /* The configured sign-in link remains available. */ } );
 		}
 
 		// Remember the way back to this cart for the member login page.

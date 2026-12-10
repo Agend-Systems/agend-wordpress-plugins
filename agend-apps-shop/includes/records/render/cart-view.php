@@ -87,6 +87,11 @@ function agend_apps_records_render_cart_view( array $settings ): string {
 				<div class="agend-shop-cart-signin">
 					<p><?php esc_html_e( 'Sign in to check out. Your cart will be kept.', 'agend-apps-shop' ); ?></p>
 					<a class="agend-shop-cart-signin-link elementor-button" href="<?php echo esc_url( $sign_in_url ); ?>"><?php esc_html_e( 'Sign in to check out', 'agend-apps-shop' ); ?></a>
+<?php if ( agend_apps_shop_cart_supports_registration( $sign_in_url ) ) : ?>
+						<?php wp_enqueue_script( 'agend-apps-records-member-login' ); ?>
+						<?php wp_enqueue_style( 'agend-apps-records-member-login' ); ?>
+						<button class="agend-shop-cart-register" type="button" hidden><?php esc_html_e( 'Create an account to check out', 'agend-apps-shop' ); ?></button>
+<?php endif; ?>
 				</div>
 			<?php elseif ( ! $is_member ) : ?>
 				<div class="agend-shop-cart-buyer">
