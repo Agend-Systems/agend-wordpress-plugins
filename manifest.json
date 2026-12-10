@@ -1,0 +1,157 @@
+{
+  "generated_at": "2026-12-10T03:57:21Z",
+  "repository": "https://github.com/Agend-Systems/agend-wordpress-plugins",
+  "plugins": {
+    "agend-apps-core": {
+      "slug": "agend-apps-core",
+      "name": "Agend Apps Core",
+      "version": "1.111.1",
+      "requires": "6.0",
+      "requires_php": "7.4",
+      "package": "https://agend-systems.github.io/agend-wordpress-plugins/packages/agend-apps-core.zip",
+      "url": "https://github.com/Agend-Systems/agend-wordpress-plugins/releases/tag/agend-apps-core-v1.111.1",
+      "last_updated": "2026-12-10T03:56:56Z",
+      "author": "Agend",
+      "author_url": "https://agend.com.au",
+      "sections": {
+        "description": "<p>Foundational plugin for the Agend Apps ecosystem. Provides the API client, REST proxy endpoints, and admin configuration for all Agend sibling plugins.</p>",
+        "changelog": "<ul><li>Record expired-session feedback in login render fixtures (88adc92)</li><li>Keep checkout registration available when a cart return is refused (32c2204)</li></ul><p>**Full changelog**: https://github.com/Agend-Systems/agend-wordpress-plugins/compare/agend-apps-core-v1.111.0...agend-apps-core-v1.111.1</p>"
+      },
+      "tested": "7.1"
+    },
+    "agend-apps-shop": {
+      "slug": "agend-apps-shop",
+      "name": "Agend Apps Shop",
+      "version": "1.9.2",
+      "requires": "6.0",
+      "requires_php": "7.4",
+      "package": "https://agend-systems.github.io/agend-wordpress-plugins/packages/agend-apps-shop.zip",
+      "url": "https://github.com/Agend-Systems/agend-wordpress-plugins/releases/tag/agend-apps-shop-v1.9.2",
+      "last_updated": "2026-12-10T03:57:05Z",
+      "author": "Agend",
+      "author_url": "https://agend.com.au",
+      "sections": {
+        "description": "<p>Extends Agend Apps Core with Elementor cart widgets for end-user checkout flows.</p>",
+        "changelog": "<ul><li>Give the checkout account form a responsive cart layout (6f5c3f4)</li></ul><p>**Full changelog**: https://github.com/Agend-Systems/agend-wordpress-plugins/compare/agend-apps-shop-v1.9.1...agend-apps-shop-v1.9.2</p>"
+      },
+      "tested": "7.1"
+    },
+    "agend-content-access": {
+      "slug": "agend-content-access",
+      "name": "Agend Content Access",
+      "version": "0.4.0",
+      "requires": "6.0",
+      "requires_php": "7.4",
+      "package": "https://agend-systems.github.io/agend-wordpress-plugins/packages/agend-content-access.zip",
+      "url": "https://github.com/Agend-Systems/agend-wordpress-plugins/releases/tag/agend-content-access-v0.4.0",
+      "last_updated": "2026-12-07T07:20:08Z",
+      "author": "Agend",
+      "author_url": "https://agend.com.au",
+      "sections": {
+        "description": "<p>Restricts WordPress content to Agend members and membership plans. Agend authorises every protected response; WordPress only declares the intended audience.</p>",
+        "changelog": "<ul><li>feat(agend-apps-core, agend-content-access): show event steps by ticket eligibility (b6e1832)</li></ul><p>**Full changelog**: https://github.com/Agend-Systems/agend-wordpress-plugins/compare/agend-content-access-v0.3.0...agend-content-access-v0.4.0</p>"
+      },
+      "tested": "7.1"
+    },
+    "agend-directory-sync": {
+      "slug": "agend-directory-sync",
+      "name": "Agend Directory Sync",
+      "version": "0.13.1",
+      "requires": "6.0",
+      "requires_php": "7.4",
+      "package": "https://agend-systems.github.io/agend-wordpress-plugins/packages/agend-directory-sync.zip",
+      "url": "https://github.com/Agend-Systems/agend-wordpress-plugins/releases/tag/agend-directory-sync-v0.13.1",
+      "last_updated": "2026-10-16T05:25:41Z",
+      "author": "Agend",
+      "author_url": "https://agend.com.au",
+      "sections": {
+        "description": "<p>Sync directory records from Upbeat, any JSON API, or Microsoft Dataverse to the Agend directory via the bulk-upsert API.</p>",
+        "changelog": "<ul><li>chore(agend-directory-sync): bump to 0.13.1 (4825d34)</li><li>fix(agend-directory-sync): send false custom field values instead of dropping them (307a85c)</li></ul><p>**Full changelog**: https://github.com/Agend-Systems/agend-wordpress-plugins/compare/agend-directory-sync-v0.13.0...agend-directory-sync-v0.13.1</p>"
+      },
+      "tested": "7.1"
+    },
+    "agend-elementor": {
+      "slug": "agend-elementor",
+      "name": "Agend Elementor Widgets",
+      "version": "0.55.0",
+      "requires": "6.0",
+      "requires_php": "7.4",
+      "package": "https://agend-systems.github.io/agend-wordpress-plugins/packages/agend-elementor.zip",
+      "url": "https://github.com/Agend-Systems/agend-wordpress-plugins/releases/tag/agend-elementor-v0.55.0",
+      "last_updated": "2026-12-07T00:47:19Z",
+      "author": "Agend",
+      "author_url": "https://agend.com.au",
+      "sections": {
+        "description": "<p>Elementor widgets that surface Agend Events, Learning, and Directory data natively inside WordPress pages, powered by the Agend gateway via Agend Apps Core.</p>",
+        "changelog": "<ul><li>Set plugin versions for Agend Form (05a5150)</li><li>Keep Agend Form markup dynamic in Elementor (0e6df2a)</li><li>Build Agend Form for WordPress sites (fdcb1d5)</li><li>feat(events): setting to hide or rename the About This Event heading on event detail (#217) (898e49c)</li></ul><p>**Full changelog**: https://github.com/Agend-Systems/agend-wordpress-plugins/compare/agend-elementor-v0.53.0...agend-elementor-v0.55.0</p>"
+      },
+      "tested": "7.1"
+    },
+    "agend-embed": {
+      "slug": "agend-embed",
+      "name": "Agend Embed",
+      "version": "1.0.0",
+      "requires": "6.0",
+      "requires_php": "7.4",
+      "package": "https://agend-systems.github.io/agend-wordpress-plugins/packages/agend-embed.zip",
+      "url": "https://github.com/Agend-Systems/agend-wordpress-plugins/releases/tag/agend-embed-v1.0.0",
+      "last_updated": "2026-09-07T23:59:56Z",
+      "author": "Agend",
+      "author_url": "https://agend.com.au",
+      "sections": {
+        "description": "<p>Embeds Agend app surfaces (LMS, Loop) in an iframe with host-assisted single sign-on. When the embed reports it has no session, this plugin navigates the iframe through the site&#x27;s own IdP-initiated SSO so a logged-in member is signed into the embed without re-entering credentials. Works with any WordPress SAML IdP via a driver filter.</p>",
+        "changelog": "<ul><li>feat: self-hosted plugin updates from per-plugin GitHub Releases (9d9b208)</li><li>feat: agend-embed plugin - host-assisted embed SSO, IdP-agnostic (0ca8391)</li></ul>"
+      }
+    },
+    "agend-entitlement-mirror": {
+      "slug": "agend-entitlement-mirror",
+      "name": "Agend Entitlement Mirror",
+      "version": "0.2.1",
+      "requires": "6.0",
+      "requires_php": "7.4",
+      "package": "https://agend-systems.github.io/agend-wordpress-plugins/packages/agend-entitlement-mirror.zip",
+      "url": "https://github.com/Agend-Systems/agend-wordpress-plugins/releases/tag/agend-entitlement-mirror-v0.2.1",
+      "last_updated": "2026-09-22T00:29:17Z",
+      "author": "Agend",
+      "author_url": "https://agend.com.au",
+      "sections": {
+        "description": "<p>Mirrors Upbeat entitlements into Agend CRM entitlement grants, so directory/content gating segments react to standing granted or revoked in Upbeat.</p>",
+        "changelog": "<ul><li>chore: bump agend-entitlement-mirror to 0.2.1 (01a582b)</li><li>fix(entitlement-mirror): run webhook listeners after the kiosk cache erase (2f76d92)</li></ul><p>**Full changelog**: https://github.com/Agend-Systems/agend-wordpress-plugins/compare/agend-entitlement-mirror-v0.2.0...agend-entitlement-mirror-v0.2.1</p>"
+      },
+      "tested": "7.1"
+    },
+    "agend-loop-sync": {
+      "slug": "agend-loop-sync",
+      "name": "Agend Loop Sync",
+      "version": "1.7.0",
+      "requires": "6.0",
+      "requires_php": "7.4",
+      "package": "https://agend-systems.github.io/agend-wordpress-plugins/packages/agend-loop-sync.zip",
+      "url": "https://github.com/Agend-Systems/agend-wordpress-plugins/releases/tag/agend-loop-sync-v1.7.0",
+      "last_updated": "2026-11-25T21:56:32Z",
+      "author": "Agend",
+      "author_url": "https://agend.com.au",
+      "sections": {
+        "description": "<p>Syncs WordPress members into Agend Loop via the Agend gateway, on sign-in, profile and role changes. Optionally keeps a private Loop channel for each Upbeat committee, and criteria-based community channels from membership rules, on a schedule or on demand.</p>",
+        "changelog": "<ul><li>fix(agend-loop-sync): send the rule channel flags by default (1.7.0) (91dace5)</li></ul><p>**Full changelog**: https://github.com/Agend-Systems/agend-wordpress-plugins/compare/agend-loop-sync-v1.6.1...agend-loop-sync-v1.7.0</p>"
+      },
+      "tested": "7.1"
+    },
+    "agend-woocommerce-bridge": {
+      "slug": "agend-woocommerce-bridge",
+      "name": "Agend WooCommerce Bridge",
+      "version": "0.2.0",
+      "requires": "6.0",
+      "requires_php": "7.4",
+      "package": "https://agend-systems.github.io/agend-wordpress-plugins/packages/agend-woocommerce-bridge.zip",
+      "url": "https://github.com/Agend-Systems/agend-wordpress-plugins/releases/tag/agend-woocommerce-bridge-v0.2.0",
+      "last_updated": "2026-12-07T03:48:24Z",
+      "author": "Agend",
+      "author_url": "https://agend.com.au",
+      "sections": {
+        "description": "<p>Pushes WooCommerce membership and subscription state to Agend.</p>",
+        "changelog": "<ul><li>fix(woocommerce-bridge): sort skip reasons as strings in the summary (f07b786)</li><li>fix(woocommerce-bridge): show seats updated in the reconcile summary (a472211)</li><li>fix(woocommerce-bridge): harden the reconcile run from review (2e403d1)</li><li>feat(woocommerce-bridge): send a daily reconcile snapshot to Agend (1582202)</li></ul><p>**Full changelog**: https://github.com/Agend-Systems/agend-wordpress-plugins/compare/agend-woocommerce-bridge-v0.1.0...agend-woocommerce-bridge-v0.2.0</p>"
+      }
+    }
+  }
+}
