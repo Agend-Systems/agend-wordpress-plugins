@@ -656,6 +656,16 @@
 	font-weight: 700;
 	text-decoration: none;
 }
+.agend-apps-shop-cart-view .agend-shop-cart-register:not([hidden]) {
+	background: transparent;
+	border: 0;
+	color: var( --agend-shop-heading );
+	cursor: pointer;
+	min-block-size: 44px;
+	padding: 0.5rem 1rem;
+	text-decoration: underline;
+}
+.agend-apps-shop-cart-view .agend-shop-cart-register[hidden] { display: none !important; }
 .agend-apps-shop-cart-view .agend-shop-payment-choice {
 	margin: 0;
 	padding: 0;
