@@ -157,6 +157,8 @@ class Agend_Apps_Cart_REST_Controller extends Agend_Apps_REST_Controller {
 							'type'       => 'object',
 							'properties' => array(
 								'name'  => array( 'type' => 'string' ),
+								'first_name' => array( 'type' => 'string' ),
+								'last_name' => array( 'type' => 'string' ),
 								'email' => array( 'type' => 'string' ),
 							),
 						),
@@ -182,6 +184,14 @@ class Agend_Apps_Cart_REST_Controller extends Agend_Apps_REST_Controller {
 			)
 		);
 
+		register_rest_route(
+			$this->namespace,
+			'/cart/membership-offer',
+			array(
+				array( 'methods' => WP_REST_Server::READABLE, 'callback' => array( $this, 'membership_offer' ), 'permission_callback' => array( $this, 'nonce_check' ) ),
+				array( 'methods' => WP_REST_Server::CREATABLE, 'callback' => array( $this, 'accept_membership_offer' ), 'permission_callback' => array( $this, 'nonce_check' ) ),
+			)
+		);
 		register_rest_route(
 			$this->namespace,
 			'/' . $this->rest_base . '/checkout/invoice',
@@ -411,6 +421,9 @@ class Agend_Apps_Cart_REST_Controller extends Agend_Apps_REST_Controller {
 	public function add_cart_item( WP_REST_Request $request ): WP_REST_Response {
 		$identity = $this->get_identity( $request );
 		$item     = $request->get_json_params();
+		if ( isset( $item['membershipOffer'] ) ) {
+			return new WP_REST_Response( array( 'message' => __( 'Review and accept the current membership offer first.', 'agend-apps-core' ) ), 400 );
+		}
 		$result   = agend_apps_cart_add_item( $item, $identity['cart_session'], $identity['bearer_token'] );
 
 		return $this->prepare_api_response( $result );
@@ -503,12 +516,20 @@ class Agend_Apps_Cart_REST_Controller extends Agend_Apps_REST_Controller {
 		if ( empty( $urls['cancelUrl'] ) ) {
 			$urls['cancelUrl'] = get_option( 'agend_apps_shop_checkout_cancel_url', '' ) ?: $cart_url;
 		}
+		$expected = $request->get_param( 'expected_total_cents' );
+		if ( is_int( $expected ) && $expected >= 0 ) {
+			$urls['expected_total_cents'] = $expected;
+		}
 		$buyer = $request->get_param( 'guest_buyer' );
 		if ( '' === $identity['bearer_token'] && is_array( $buyer ) ) {
 			$urls['guest_buyer'] = array(
 				'name'  => sanitize_text_field( $buyer['name'] ?? '' ),
 				'email' => sanitize_email( $buyer['email'] ?? '' ),
 			);
+			if ( isset( $buyer['first_name'], $buyer['last_name'] ) ) {
+				$urls['guest_buyer']['first_name'] = sanitize_text_field( $buyer['first_name'] );
+				$urls['guest_buyer']['last_name'] = sanitize_text_field( $buyer['last_name'] );
+			}
 		}
 		$result = agend_apps_cart_checkout( $urls, $identity['cart_session'], $identity['bearer_token'] );
 
@@ -594,6 +615,61 @@ class Agend_Apps_Cart_REST_Controller extends Agend_Apps_REST_Controller {
 		unset( $invoice );
 
 		return $this->prepare_api_response( $result );
+	}
+
+	/** Fetch a fresh organiser quote for this cart using only the configured tier. */
+	private function quoted_membership_offer( array $identity ) {
+		$tier = (string) get_option( 'agend_apps_shop_ticket_membership_tier', '' );
+		$terms = (string) get_option( 'agend_apps_shop_ticket_membership_terms', '' );
+		if ( ! wp_is_uuid( $tier ) || 'https' !== wp_parse_url( $terms, PHP_URL_SCHEME ) ) {
+			return null;
+		}
+		$reply = agend_apps_api()->request( 'GET', '/cart/checkout-options', array_merge( $identity, array(
+			'query' => array( 'membership_offer_tier_id' => $tier ),
+		) ) );
+		if ( is_wp_error( $reply ) ) {
+			return $reply;
+		}
+		$offer = $reply['data']['membership_offer'] ?? null;
+		if ( ! is_array( $offer ) || $tier !== ( $offer['tier_id'] ?? '' ) ) {
+			return null;
+		}
+		$offer['terms_url'] = $terms;
+		$offer['version'] = hash( 'sha256', wp_json_encode( $offer ) );
+		return $offer;
+	}
+
+	public function membership_offer( WP_REST_Request $request ): WP_REST_Response {
+		$identity = $this->get_identity( $request );
+		if ( '' === $identity['bearer_token'] && ! self::guest_checkout_allowed() ) {
+			return $this->checkout_sign_in_required();
+		}
+		$offer = $this->quoted_membership_offer( $identity );
+		return $this->prepare_api_response( is_wp_error( $offer ) ? $offer : array( 'data' => $offer ) );
+	}
+
+	public function accept_membership_offer( WP_REST_Request $request ): WP_REST_Response {
+		$identity = $this->get_identity( $request );
+		if ( '' === $identity['bearer_token'] ) {
+			return $this->checkout_sign_in_required();
+		}
+		if ( true !== $request->get_param( 'accepted_terms' ) ) {
+			return new WP_REST_Response( array( 'message' => __( 'Accept the membership terms to continue.', 'agend-apps-core' ) ), 400 );
+		}
+		$offer = $this->quoted_membership_offer( $identity );
+		if ( is_wp_error( $offer ) ) {
+			return $this->prepare_api_response( $offer );
+		}
+		if ( ! $offer || $offer['version'] !== $request->get_param( 'version' ) ) {
+			return new WP_REST_Response( array( 'message' => __( 'The membership offer changed. Review the current price and terms.', 'agend-apps-core' ) ), 409 );
+		}
+		$item = array(
+			'productType' => 'crm_membership_tiers',
+			'productId' => $offer['tier_id'],
+			'quantity' => 1,
+			'membershipOffer' => array( 'acceptedTerms' => true, 'termsUrl' => $offer['terms_url'] ),
+		);
+		return $this->prepare_api_response( agend_apps_cart_add_item( $item, $identity['cart_session'], $identity['bearer_token'] ) );
 	}
 
 	/**

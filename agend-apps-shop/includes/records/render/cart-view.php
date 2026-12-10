@@ -43,7 +43,7 @@ function agend_apps_records_render_cart_view( array $settings ): string {
 	$is_member     = '' !== agend_apps_get_bearer_token();
 	$guest_allowed = function_exists( 'agend_apps_shop_guest_checkout_allowed' ) && agend_apps_shop_guest_checkout_allowed();
 	$sign_in_url   = '';
-	if ( ! $is_member && ! $guest_allowed ) {
+	if ( ! $is_member ) {
 		// phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- passed to home_url(), which builds and escapes the return path.
 		$return_url  = home_url( isset( $_SERVER['REQUEST_URI'] ) ? (string) wp_unslash( $_SERVER['REQUEST_URI'] ) : '/' );
 		$sign_in_url = function_exists( 'agend_apps_shop_cart_sign_in_url' ) ? agend_apps_shop_cart_sign_in_url( $return_url ) : wp_login_url( $return_url );
@@ -83,15 +83,20 @@ function agend_apps_records_render_cart_view( array $settings ): string {
 				</tfoot>
 			</table>
 
-			<?php if ( '' !== $sign_in_url ) : ?>
+			<?php if ( ! $guest_allowed && '' !== $sign_in_url ) : ?>
 				<div class="agend-shop-cart-signin">
 					<p><?php esc_html_e( 'Sign in to check out. Your cart will be kept.', 'agend-apps-shop' ); ?></p>
 					<a class="agend-shop-cart-signin-link elementor-button" href="<?php echo esc_url( $sign_in_url ); ?>"><?php esc_html_e( 'Sign in to check out', 'agend-apps-shop' ); ?></a>
 				</div>
 			<?php elseif ( ! $is_member ) : ?>
 				<div class="agend-shop-cart-buyer">
-					<label><?php esc_html_e( 'Your name', 'agend-apps-shop' ); ?>
-						<input class="agend-shop-buyer-name" type="text" autocomplete="name" maxlength="200" required>
+					<p><?php esc_html_e( 'Who should receive the receipt?', 'agend-apps-shop' ); ?></p>
+					<a class="agend-shop-pricing-signin-link" href="<?php echo esc_url( $sign_in_url ); ?>"><?php esc_html_e( 'Sign in for member pricing', 'agend-apps-shop' ); ?></a>
+					<label><?php esc_html_e( 'First name', 'agend-apps-shop' ); ?>
+						<input class="agend-shop-buyer-first-name" type="text" autocomplete="given-name" maxlength="100" required>
+					</label>
+					<label><?php esc_html_e( 'Last name', 'agend-apps-shop' ); ?>
+						<input class="agend-shop-buyer-last-name" type="text" autocomplete="family-name" maxlength="100" required>
 					</label>
 					<label><?php esc_html_e( 'Your email', 'agend-apps-shop' ); ?>
 						<input class="agend-shop-buyer-email" type="email" autocomplete="email" required>
@@ -99,13 +104,21 @@ function agend_apps_records_render_cart_view( array $settings ): string {
 				</div>
 			<?php else : ?>
 				<div class="agend-shop-cart-payment" hidden></div>
+			<?php
+			endif;
+			if ( ( $guest_allowed || $is_member ) && get_option( 'agend_apps_shop_ticket_membership_tier', '' ) && get_option( 'agend_apps_shop_ticket_membership_terms', '' ) ) : ?>
+				<?php if ( ! $is_member && function_exists( 'agend_apps_records_render_member_login' ) && class_exists( 'Agend_Apps_Settings' ) && Agend_Apps_Settings::credential_login_enabled() ) : ?>
+					<?php wp_enqueue_script( 'agend-apps-records-member-login' ); wp_enqueue_style( 'agend-apps-records-member-login' ); ?>
+					<template class="agend-shop-membership-account"><?php echo agend_apps_records_render_member_login( array( 'register_label' => __( 'Create account', 'agend-apps-shop' ) ) ); ?></template>
+				<?php endif; ?>
+				<section class="agend-shop-membership-offer" aria-live="polite" hidden></section>
 			<?php endif; ?>
 
 			<div class="agend-shop-cart-actions">
 				<a class="agend-shop-keep-browsing" href="<?php echo esc_url( home_url( '/' ) ); ?>"><?php esc_html_e( 'Keep browsing', 'agend-apps-shop' ); ?></a>
 				<button class="agend-shop-btn-clear-cart"><?php esc_html_e( 'Clear Cart', 'agend-apps-shop' ); ?></button>
 				<div class="agend-shop-cart-primary-actions">
-					<?php if ( '' === $sign_in_url ) : ?>
+					<?php if ( $guest_allowed || '' === $sign_in_url ) : ?>
 						<button class="agend-shop-btn-proceed-checkout elementor-button"><?php esc_html_e( 'Proceed to Checkout', 'agend-apps-shop' ); ?></button>
 					<?php endif; ?>
 					<button class="agend-shop-btn-cancel-checkout" hidden disabled><?php esc_html_e( 'Cancel checkout and edit cart', 'agend-apps-shop' ); ?></button>

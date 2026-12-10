@@ -15,6 +15,7 @@ final class BookingConfirmationTest extends TestCase {
 		$html = agend_apps_shop_render_confirmed_booking(
 			array(
 				'order_number' => 'CRM-2026-00026',
+				'manage_booking_url' => 'https://portal.example.test/booking/123',
 				'total_cents' => 46200,
 				'currency' => 'AUD',
 				'events' => array(
@@ -32,6 +33,7 @@ final class BookingConfirmationTest extends TestCase {
 		);
 		self::assertStringContainsString( 'Booking confirmed', $html );
 		self::assertStringContainsString( 'CRM-2026-00026', $html );
+		self::assertStringContainsString( 'href="https://portal.example.test/booking/123">Manage my booking', $html );
 		self::assertStringContainsString( 'AUD 462.00', $html );
 		self::assertStringContainsString( 'Meeting Room', $html );
 		self::assertStringContainsString( 'Taylor Example', $html );

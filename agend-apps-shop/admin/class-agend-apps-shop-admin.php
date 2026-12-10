@@ -176,6 +176,24 @@ class Agend_Apps_Shop_Admin {
 			'agend_apps_shop_checkout_section'
 		);
 
+		foreach ( array(
+			'agend_apps_shop_ticket_membership_tier' => __( 'Ticket checkout membership tier ID', 'agend-apps-shop' ),
+			'agend_apps_shop_ticket_membership_terms' => __( 'Ticket checkout membership terms URL', 'agend-apps-shop' ),
+		) as $option => $label ) {
+			$is_tier = 'agend_apps_shop_ticket_membership_tier' === $option;
+			register_setting( self::OPTION_GROUP, $option, array(
+				'type' => 'string',
+				'default' => '',
+				'sanitize_callback' => $is_tier ? 'sanitize_text_field' : 'esc_url_raw',
+			) );
+			add_settings_field( $option, $label, static function () use ( $option, $is_tier ): void {
+				printf( '<input type="%s" class="regular-text" name="%s" value="%s">', $is_tier ? 'text' : 'url', esc_attr( $option ), esc_attr( (string) get_option( $option, '' ) ) );
+				echo '<p class="description">' . esc_html( $is_tier
+					? __( 'Use an individual tier that activates immediately and needs no separate application. Leave blank to disable the offer.', 'agend-apps-shop' )
+					: __( 'Provide the HTTPS address of the terms buyers accept when adding this membership.', 'agend-apps-shop' ) ) . '</p>';
+			}, self::PAGE_SLUG, 'agend_apps_shop_checkout_section' );
+		}
+
 		register_setting(
 			self::OPTION_GROUP,
 			'agend_apps_shop_pay_on_invoice',

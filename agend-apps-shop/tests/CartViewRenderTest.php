@@ -72,7 +72,7 @@ final class CartViewRenderTest extends TestCase {
 		self::assertStringContainsString( 'data-member-signed-in="false"', $html );
 		self::assertStringContainsString( 'Sign in to check out. Your cart will be kept.', $html );
 		self::assertStringContainsString( 'class="agend-shop-cart-signin-link elementor-button" href="' . esc_url( wp_login_url( home_url( '/cart/?continue=%2Fevents%2F' ) ) ) . '"', $html );
-		self::assertStringNotContainsString( 'agend-shop-buyer-name', $html );
+		self::assertStringNotContainsString( 'agend-shop-buyer-first-name', $html );
 		self::assertStringNotContainsString( 'agend-shop-btn-proceed-checkout', $html );
 		self::assertStringNotContainsString( 'agend-shop-cart-payment', $html );
 	}
@@ -96,9 +96,9 @@ final class CartViewRenderTest extends TestCase {
 		self::assertStringContainsString( 'agend-shop-btn-proceed-checkout', $html );
 		self::assertStringNotContainsString( 'agend-shop-cart-signin', $html );
 		self::assertStringContainsString( 'data-member-signed-in="false"', $html );
-		self::assertStringContainsString( 'Your name', $html );
+		self::assertStringContainsString( 'First name', $html );
 		self::assertStringContainsString( 'Your email', $html );
-		self::assertStringContainsString( 'maxlength="200" required', $html );
+		self::assertStringContainsString( 'maxlength="100" required', $html );
 		self::assertStringContainsString( 'type="email" autocomplete="email" required', $html );
 	}
 
@@ -107,7 +107,7 @@ final class CartViewRenderTest extends TestCase {
 		\Agend_Test_WP::set_filter( 'agend_apps_bearer_token', 'member-token' );
 		$html = agend_apps_records_render_cart_view( array() );
 		self::assertStringContainsString( 'data-member-signed-in="true"', $html );
-		self::assertStringNotContainsString( 'agend-shop-buyer-name', $html );
+		self::assertStringNotContainsString( 'agend-shop-buyer-first-name', $html );
 		self::assertStringNotContainsString( 'agend-shop-buyer-email', $html );
 		self::assertStringNotContainsString( 'agend-shop-cart-signin', $html );
 		self::assertStringContainsString( '<div class="agend-shop-cart-payment" hidden></div>', $html );

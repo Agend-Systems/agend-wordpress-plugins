@@ -639,7 +639,7 @@ class Agend_Apps_Auth_REST_Controller extends Agend_Apps_REST_Controller {
 			);
 		}
 
-		$response = agend_apps_auth_resend_verification( $email );
+		$response = agend_apps_auth_resend_verification( $email, $this->checkout_verification_return( $request ) );
 
 		// A gateway 429 is still reported as the generic 202: the resend
 		// route never surfaces gateway-side rate-limit detail to the browser.
@@ -648,6 +648,15 @@ class Agend_Apps_Auth_REST_Controller extends Agend_Apps_REST_Controller {
 		}
 
 		return $confirmation;
+	}
+
+	/** Only an explicitly requested, configured local cart can receive the verification return. */
+	private function checkout_verification_return( WP_REST_Request $request ): string {
+		if ( true !== $request->get_param( 'ticket_checkout' ) || ! function_exists( 'agend_apps_shop_is_local_booking_url' ) ) {
+			return '';
+		}
+		$cart = (string) get_option( 'agend_apps_shop_cart_page_url', '' );
+		return agend_apps_shop_is_local_booking_url( $cart ) ? add_query_arg( 'resume_membership', '1', $cart ) : '';
 	}
 
 	/**
@@ -690,9 +699,12 @@ class Agend_Apps_Auth_REST_Controller extends Agend_Apps_REST_Controller {
 			);
 		}
 
-		$response = agend_apps_auth_register(
-			agend_apps_provision_register_payload( $email, $password, $first_name, $last_name )
-		);
+		$payload = agend_apps_provision_register_payload( $email, $password, $first_name, $last_name );
+		$return_to = $this->checkout_verification_return( $request );
+		if ( '' !== $return_to ) {
+			$payload['redirect_to'] = $return_to;
+		}
+		$response = agend_apps_auth_register( $payload );
 
 		if ( is_wp_error( $response ) ) {
 			if ( agend_apps_auth_error_is_email_conflict( $response ) ) {

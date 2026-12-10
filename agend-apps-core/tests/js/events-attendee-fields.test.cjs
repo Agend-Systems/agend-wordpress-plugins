@@ -160,7 +160,8 @@ function fillGuestAndAttendee(window, document, seat = 0) {
   type(buyer[0], 'Alex');
   type(buyer[2], 'alex@example.test');
   const attendee = document.querySelectorAll('.agend-ev-reg__attendee')[seat];
-  type(attendee.querySelector('input[type="text"]'), 'Sam Lee');
+  type(attendee.querySelector('[data-attendee-field="firstName"]'), 'Sam');
+  type(attendee.querySelector('[data-attendee-field="lastName"]'), 'Lee');
 }
 
 function choose(window, select, value) {
@@ -249,7 +250,7 @@ test('should send each seat\'s answers in the registration request', async (t) =
   const register = calls.find((call) => call.path === '/events/summit/register');
   assert.deepEqual(register.body.beneficiaries, [{
     beneficiary_type: 'named',
-    beneficiary_name: 'Sam Lee',
+    beneficiary_name: 'Sam Lee', beneficiary_first_name: 'Sam', beneficiary_last_name: 'Lee',
     custom_fields: { dietary: 'none', sessions: ['am'] },
   }]);
 });
@@ -287,7 +288,7 @@ test('should book exactly as before when the event has no attendee fields', asyn
   assert.deepEqual(register.body, {
     ticket_id: 'ticket-free',
     price_group: 'non_member',
-    beneficiaries: [{ beneficiary_type: 'named', beneficiary_name: 'Sam Lee' }],
+    beneficiaries: [{ beneficiary_type: 'named', beneficiary_name: 'Sam Lee', beneficiary_first_name: 'Sam', beneficiary_last_name: 'Lee' }],
     buyer: { email: 'alex@example.test', first_name: 'Alex' },
   });
 });
