@@ -9,12 +9,12 @@ const tick = () => new Promise((resolve) => setImmediate(resolve));
 
 async function setup(t, {
   member = false, query = '', amount = 2000, attendees = [], browseUrl = 'https://shop.example/events/',
-  signIn = false, payOnInvoice = '1', invoice = null, invoiceReply = null, portalHomeUrl = '',
+  signIn = false, registerLabel = '', payOnInvoice = '1', invoice = null, invoiceReply = null, portalHomeUrl = '',
   quantity = 1, productType = 'event_tickets', mutationStatus = 200, offer = null,
 } = {}) {
   let buyer = member ? '<div class="agend-shop-cart-payment" hidden></div>' : '<input class="agend-shop-buyer-first-name"><input class="agend-shop-buyer-last-name"><input class="agend-shop-buyer-email">';
   if (signIn) {
-    buyer = '<div class="agend-shop-cart-signin"><a class="agend-shop-cart-signin-link" href="https://shop.example/login/?agend_cart_signin=1">Sign in to check out</a></div>';
+    buyer = '<div class="agend-shop-cart-signin"><a class="agend-shop-cart-signin-link" href="https://shop.example/login/?agend_cart_signin=1">Sign in to check out</a><button class="agend-shop-cart-register" hidden>Create an account to check out</button></div>';
   }
   const checkoutButton = signIn ? '' : '<button class="agend-shop-btn-proceed-checkout">Proceed to Checkout</button>';
   const confirmation = member ? '<div class="agend-shop-invoice-confirmation" tabindex="-1" hidden></div>' : '';
@@ -59,6 +59,10 @@ async function setup(t, {
   window.fetch = async (url, options = {}) => {
     calls.push({ url, options });
     let payload = { data: { items: [item], total_amount: amount, currency: 'AUD' } };
+    if (url.includes('/login/?agend_cart_signin')) {
+      const config = JSON.stringify({ messages: { register: registerLabel } });
+      return { ok: true, text: async () => `<div class="agend-member-login" data-agend-member-login-config='${config}'></div>` };
+    }
     if (url.endsWith('/cart/membership-offer')) return { ok: true, status: 200, json: async () => ({ data: offer }) };
     if (url.endsWith('/cart/checkout-options')) {
       const option = typeof invoice === 'function' ? await invoice() : invoice;
@@ -624,4 +628,22 @@ test('only an accepted membership quote is added to the authenticated cart', asy
   await tick();
   const post = calls.find(entry => entry.url.endsWith('/cart/membership-offer') && entry.options.method === 'POST');
   assert.deepEqual(JSON.parse(post.options.body), { accepted_terms: true, version: membershipOffer.version });
+});
+
+test('required sign-in cart opens the configured account form with the single attendee', async (t) => {
+  const attendee = { ...namedAttendee, beneficiary_first_name: 'Sam', beneficiary_last_name: 'Ng' };
+  const { dom } = await setup(t, { signIn: true, registerLabel: 'Create an account', attendees: [attendee] });
+  let details;
+  dom.addEventListener('agend:cart:register', (event) => { details = event.detail; });
+  const create = dom.querySelector('.agend-shop-cart-register');
+  assert.equal(create.hidden, false);
+  create.click();
+  assert.deepEqual({ ...details }, { firstName: 'Sam', lastName: 'Ng', email: attendee.beneficiary_email, resume: false });
+});
+
+test('required sign-in cart respects disabled registration and resumes verification on the cart', async (t) => {
+  const disabled = await setup(t, { signIn: true });
+  assert.equal(disabled.dom.querySelector('.agend-shop-cart-register').hidden, true);
+  const verified = await setup(t, { signIn: true, query: '?resume_membership=1', registerLabel: 'Create an account' });
+  assert.ok(verified.dom.querySelector('.agend-shop-cart-signin .agend-member-login'));
 });
