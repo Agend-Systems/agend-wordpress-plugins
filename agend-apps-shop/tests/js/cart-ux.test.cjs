@@ -640,6 +640,9 @@ test('required sign-in cart opens the configured account form with the single at
   const create = dom.querySelector('.agend-shop-cart-register');
   assert.equal(create.hidden, false);
   create.click();
+  assert.equal(dom.querySelector('.agend-shop-cart-signin-link'), null);
+  const widget = dom.querySelector('.agend-shop-checkout-account');
+  assert.equal(JSON.parse(widget.dataset.agendMemberLoginConfig).messages.registerTitle, 'Create an account to check out');
   assert.deepEqual({ ...details }, { firstName: 'Sam', lastName: 'Ng', email: attendee.beneficiary_email, resume: false });
 });
 
