@@ -406,6 +406,7 @@ document.addEventListener( 'DOMContentLoaded', function () {
 			var items = ( cart && cart.items ) || [];
 			var isLocked = 'locked' === cart.status;
 			cartLocked = isLocked;
+			if ( registerButton ) registerButton.disabled = isLocked;
 			offerItem = items.length === 1 && items[ 0 ].product_type === 'event_tickets' ? items[ 0 ] : null;
 			loadMembershipOffer();
 			// Invalidate options for the previous cart, including empty/terminal carts.

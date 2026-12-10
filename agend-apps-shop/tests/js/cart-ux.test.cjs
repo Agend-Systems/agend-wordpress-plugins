@@ -43,6 +43,8 @@ async function setup(t, {
   t.after(() => window.close());
 
   let saved;
+  let registration;
+  window.document.addEventListener('agend:cart:register', (event) => { registration = event.detail; });
   const calls = [];
   const item = {
     id: '1',
@@ -98,7 +100,7 @@ async function setup(t, {
     window.document.dispatchEvent(new window.Event('DOMContentLoaded'));
   }
   await tick();
-  return { window, dom: window.document, getSaved: () => saved, calls };
+  return { window, dom: window.document, getSaved: () => saved, getRegistration: () => registration, calls };
 }
 
 const namedAttendee = {
@@ -646,4 +648,5 @@ test('required sign-in cart respects disabled registration and resumes verificat
   assert.equal(disabled.dom.querySelector('.agend-shop-cart-register').hidden, true);
   const verified = await setup(t, { signIn: true, query: '?resume_membership=1', registerLabel: 'Create an account' });
   assert.ok(verified.dom.querySelector('.agend-shop-cart-signin .agend-member-login'));
+  assert.equal(verified.getRegistration().resume, true);
 });

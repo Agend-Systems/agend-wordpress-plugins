@@ -78,8 +78,11 @@ function agend_apps_shop_cart_sign_in_url( string $return_url ): string {
 
 /** Whether this login destination supports the Core checkout registration flow. */
 function agend_apps_shop_cart_supports_registration( string $sign_in_url ): bool {
-	if ( ! defined( 'AGEND_APPS_CORE_VERSION' ) || version_compare( AGEND_APPS_CORE_VERSION, '1.111.0', '<' ) || false === strpos( $sign_in_url, 'agend_cart_signin=1' ) ) {
+	if ( ! defined( 'AGEND_APPS_CORE_VERSION' ) || version_compare( AGEND_APPS_CORE_VERSION, '1.111.0', '<' ) ) {
 		return false;
 	}
-	return class_exists( 'Agend_Apps_Key_Scopes' ) && ( ! Agend_Apps_Key_Scopes::known() || Agend_Apps_Key_Scopes::satisfies( Agend_Apps_Key_Scopes::stored_scopes(), 'auth.users.register' ) );
+	if ( false === strpos( $sign_in_url, 'agend_cart_signin=1' ) || ! class_exists( 'Agend_Apps_Key_Scopes' ) ) {
+		return false;
+	}
+	return ! Agend_Apps_Key_Scopes::known() || Agend_Apps_Key_Scopes::satisfies( Agend_Apps_Key_Scopes::stored_scopes(), 'auth.users.register' );
 }
