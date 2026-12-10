@@ -104,9 +104,9 @@ function agend_apps_records_render_cart_view( array $settings ): string {
 				</div>
 			<?php else : ?>
 				<div class="agend-shop-cart-payment" hidden></div>
-			<?php endif; ?>
-
-			<?php if ( ( $guest_allowed || $is_member ) && get_option( 'agend_apps_shop_ticket_membership_tier', '' ) && get_option( 'agend_apps_shop_ticket_membership_terms', '' ) ) : ?>
+			<?php
+			endif;
+			if ( ( $guest_allowed || $is_member ) && get_option( 'agend_apps_shop_ticket_membership_tier', '' ) && get_option( 'agend_apps_shop_ticket_membership_terms', '' ) ) : ?>
 				<?php if ( ! $is_member && function_exists( 'agend_apps_records_render_member_login' ) && class_exists( 'Agend_Apps_Settings' ) && Agend_Apps_Settings::credential_login_enabled() ) : ?>
 					<?php wp_enqueue_script( 'agend-apps-records-member-login' ); wp_enqueue_style( 'agend-apps-records-member-login' ); ?>
 					<template class="agend-shop-membership-account"><?php echo agend_apps_records_render_member_login( array( 'register_label' => __( 'Create account', 'agend-apps-shop' ) ) ); ?></template>

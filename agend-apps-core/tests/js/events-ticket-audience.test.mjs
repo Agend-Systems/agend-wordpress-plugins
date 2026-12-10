@@ -283,8 +283,11 @@ test('should name the ticket when registration is refused as AUDIENCE_RESTRICTED
   try {
     const reg = await openRegistration(window, root);
     ticketRow(reg, 'Course Place').querySelectorAll('.agend-ev-reg__step')[1].click();
-    reg.querySelector('.agend-ev-reg__attendee input[type="text"]').value = 'Alex Placeholder';
-    reg.querySelector('.agend-ev-reg__attendee input[type="text"]').dispatchEvent(new window.Event('input'));
+    for (const [field, value] of [['firstName', 'Alex'], ['lastName', 'Placeholder']]) {
+      const input = reg.querySelector('[data-attendee-field="' + field + '"]');
+      input.value = value;
+      input.dispatchEvent(new window.Event('input'));
+    }
     reg.querySelector('.agend-ev-reg__submit').click();
     await settle(window);
     assert.deepEqual(sent, ['/wp-json/agend-apps/v1/events/' + SLUG + '/register']);

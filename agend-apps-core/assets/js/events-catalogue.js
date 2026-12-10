@@ -2259,7 +2259,7 @@
         rowWrap.appendChild(el('span', 'agend-ev-reg__attendee-idx', 'Attendee ' + (i + 1)));
         rowWrap.appendChild(labelledField('First name', attendeeInput('firstName', 'text', 'First name', slot)));
         rowWrap.appendChild(labelledField('Last name', attendeeInput('lastName', 'text', 'Last name', slot)));
-        var email = attendeeInput('email', 'email', 'name@example.com', slot);
+        var email = attendeeInput('email', 'email', cfg.cartEnabled ? 'name@example.com' : 'Attendee email (optional)', slot);
         rowWrap.appendChild(labelledField(cfg.cartEnabled ? 'Attendee email' : 'Attendee email (optional)', email));
         if (attendeeFields.length) {
           var seatAnswersObj = line.attendeeRows[i].answers = line.attendeeRows[i].answers || {};
