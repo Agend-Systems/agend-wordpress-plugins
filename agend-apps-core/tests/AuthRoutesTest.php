@@ -16,7 +16,9 @@ use WP_REST_Request;
 use WP_User;
 
 require_once AGEND_TESTS_ROOT . '/agend-apps-core/includes/member-provisioning.php';
+require_once AGEND_TESTS_ROOT . '/agend-apps-core/includes/member-membership-sync.php';
 require_once AGEND_TESTS_ROOT . '/agend-apps-core/includes/api/auth.php';
+require_once AGEND_TESTS_ROOT . '/agend-apps-core/includes/class-agend-apps-secret-store.php';
 require_once AGEND_TESTS_ROOT . '/agend-apps-core/includes/class-agend-apps-member-session.php';
 require_once AGEND_TESTS_ROOT . '/agend-apps-core/includes/class-agend-apps-token-worker.php';
 require_once AGEND_TESTS_ROOT . '/agend-apps-core/includes/wp-login-bridge.php';
@@ -238,6 +240,53 @@ final class AuthRoutesTest extends TestCase {
 		foreach ( Agend_Test_WP::$requests as $call ) {
 			$this->assertSame( home_url( '/cart/?resume_membership=1' ), json_decode( $call['body'], true )['redirect_to'] );
 		}
+	}
+
+	#[Test]
+	public function should_fall_back_to_portal_confirmation_only_when_the_gateway_refuses_the_configured_cart_return(): void {
+		require_once AGEND_TESTS_ROOT . '/agend-apps-shop/includes/booking-confirmation.php';
+		update_option( 'agend_apps_shop_cart_page_url', home_url( '/cart/' ) );
+		$request = $this->loginRequest( 'checkout@example.test', 'new-account-password' );
+		$request->set_param( 'ticket_checkout', true );
+		foreach ( array( 'register', 'resend_verification' ) as $method ) {
+			Agend_Test_WP::$requests = array();
+			Agend_Test_WP::queue_response( 400, array( 'error' => array( 'code' => 'BAD_REQUEST', 'message' => 'redirect_to is not in the API key allowlist' ) ) );
+			Agend_Test_WP::queue_response( 201, array( 'data' => array( 'pending_email_confirmation' => true ) ) );
+			$result = $this->controller()->$method( $request );
+			$this->assertSame( 202, $result->get_status() );
+			$this->assertStringContainsString( 'return to this cart and sign in', $result->get_data()['message'] );
+			if ( 'register' === $method ) {
+				$this->assertSame( 'manual', $result->get_data()['cart_return'] );
+			}
+			$this->assertCount( 2, Agend_Test_WP::$requests );
+			$original = json_decode( Agend_Test_WP::$requests[0]['body'], true );
+			$this->assertSame( home_url( '/cart/?resume_membership=1' ), $original['redirect_to'] );
+			unset( $original['redirect_to'] );
+			$this->assertSame( $original, json_decode( Agend_Test_WP::$requests[1]['body'], true ) );
+		}
+	}
+
+	#[Test]
+	public function should_preserve_a_resend_failure_after_falling_back_to_portal_confirmation(): void {
+		require_once AGEND_TESTS_ROOT . '/agend-apps-shop/includes/booking-confirmation.php';
+		update_option( 'agend_apps_shop_cart_page_url', home_url( '/cart/' ) );
+		$request = $this->loginRequest( 'recover@example.test', 'some-password' );
+		$request->set_param( 'ticket_checkout', true );
+		Agend_Test_WP::queue_response( 400, array( 'error' => array( 'code' => 'BAD_REQUEST', 'message' => 'redirect_to is not in the API key allowlist' ) ) );
+		Agend_Test_WP::queue_response( 403, array( 'error' => array( 'code' => 'FORBIDDEN', 'message' => 'Request refused.' ) ) );
+		$this->assertSame( 403, $this->controller()->resend_verification( $request )->get_status() );
+		$this->assertCount( 2, Agend_Test_WP::$requests );
+	}
+
+	#[Test]
+	public function should_never_replay_an_unrelated_registration_failure(): void {
+		require_once AGEND_TESTS_ROOT . '/agend-apps-shop/includes/booking-confirmation.php';
+		update_option( 'agend_apps_shop_cart_page_url', home_url( '/cart/' ) );
+		$request = $this->loginRequest( 'validation@example.test', 'some-password' );
+		$request->set_param( 'ticket_checkout', true );
+		Agend_Test_WP::queue_response( 400, array( 'error' => array( 'code' => 'BAD_REQUEST', 'message' => 'Password did not meet the requirements.' ) ) );
+		$this->assertSame( 400, $this->controller()->register( $request )->get_status() );
+		$this->assertCount( 1, Agend_Test_WP::$requests );
 	}
 
 	#[Test]

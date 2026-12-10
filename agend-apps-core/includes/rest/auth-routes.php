@@ -639,7 +639,15 @@ class Agend_Apps_Auth_REST_Controller extends Agend_Apps_REST_Controller {
 			);
 		}
 
-		$response = agend_apps_auth_resend_verification( $email, $this->checkout_verification_return( $request ) );
+		$return_to = $this->checkout_verification_return( $request );
+		$response = agend_apps_auth_resend_verification( $email, $return_to );
+		if ( $this->checkout_return_refused( $return_to, $response ) ) {
+			$response = agend_apps_auth_resend_verification( $email );
+			$confirmation->set_data( array(
+				'code'    => 'verification_sent',
+				'message' => __( 'If verification is pending, check your email. Then return to this cart and sign in to finish your purchase.', 'agend-apps-core' ),
+			) );
+		}
 
 		// A gateway 429 is still reported as the generic 202: the resend
 		// route never surfaces gateway-side rate-limit detail to the browser.
@@ -648,6 +656,14 @@ class Agend_Apps_Auth_REST_Controller extends Agend_Apps_REST_Controller {
 		}
 
 		return $confirmation;
+	}
+
+	/** The gateway checks this optional return before creating an identity or sending mail. */
+	private function checkout_return_refused( string $return_to, $response ): bool {
+		return '' !== $return_to && is_wp_error( $response )
+			&& 400 === agend_apps_auth_error_status( $response )
+			&& 'BAD_REQUEST' === agend_apps_auth_error_code( $response )
+			&& 'redirect_to is not in the API key allowlist' === $response->get_error_message();
 	}
 
 	/** Only an explicitly requested, configured local cart can receive the verification return. */
@@ -705,6 +721,11 @@ class Agend_Apps_Auth_REST_Controller extends Agend_Apps_REST_Controller {
 			$payload['redirect_to'] = $return_to;
 		}
 		$response = agend_apps_auth_register( $payload );
+		$manual_return = $this->checkout_return_refused( $return_to, $response );
+		if ( $manual_return ) {
+			unset( $payload['redirect_to'] );
+			$response = agend_apps_auth_register( $payload );
+		}
 
 		if ( is_wp_error( $response ) ) {
 			if ( agend_apps_auth_error_is_email_conflict( $response ) ) {
@@ -725,6 +746,13 @@ class Agend_Apps_Auth_REST_Controller extends Agend_Apps_REST_Controller {
 		$session = $parsed['session'];
 
 		if ( empty( $session ) ) {
+			if ( $manual_return ) {
+				return new WP_REST_Response( array(
+					'code'         => 'verification_required',
+					'cart_return'  => 'manual',
+					'message'      => __( 'Check your email to verify your account. Then return to this cart and sign in to finish your purchase.', 'agend-apps-core' ),
+				), 202 );
+			}
 			return new WP_REST_Response(
 				array(
 					'code'    => 'verification_required',

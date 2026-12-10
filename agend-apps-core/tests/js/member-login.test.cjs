@@ -11,7 +11,7 @@ const { JSDOM } = require('jsdom');
 const source = readFileSync(join(__dirname, '../../assets/js/member-login.js'), 'utf8');
 const settle = () => new Promise((resolve) => setImmediate(resolve));
 
-async function fixture(t, verificationSent, response) {
+async function fixture(t, verificationSent, response, authStatus = 202) {
   const dom = new JSDOM('<!doctype html><div class="agend-member-login"></div>');
   t.after(() => dom.window.close());
   const document = dom.window.document;
@@ -36,8 +36,8 @@ async function fixture(t, verificationSent, response) {
       ? { status: 200, data: { signed_in: false } }
       : url.endsWith('/auth/mfa/verify')
         ? { status: 200, data: {} }
-        : { status: 202, data: response };
-    return { ok: true, status: reply.status, json: async () => reply.data };
+        : { status: authStatus, data: response };
+    return { ok: reply.status < 400, status: reply.status, json: async () => reply.data };
   };
   Object.defineProperty(document, 'readyState', { value: 'complete' });
   new Function('window', 'document', 'fetch', source)(window, document, fetch);
@@ -134,4 +134,19 @@ test('the verified cart return opens sign-in with the original buyer email', asy
   }));
   assert.equal(view.root.querySelector('[name=email]').value, 'buyer@example.test');
   assert.equal(view.root.querySelector('[name=password]').autocomplete, 'current-password');
+});
+
+test('checkout fallback explains the manual cart return even with custom confirmation copy', async (t) => {
+  const message = 'Check your email and return to this cart to sign in.';
+  const view = await fixture(t, 'You will return automatically.', {code:'verification_required',cart_return:'manual',message});
+  await submitCredentials(view, 'register');
+  assert.equal(view.root.querySelector('.agend-ml-form__notice').textContent, message);
+  assert.ok(view.root.querySelector('.agend-ml-form__resend, .agend-ml-resend-notice'));
+});
+
+test('registration displays the WordPress error message when error data contains HTTP metadata', async (t) => {
+  const message = 'Please wait a few minutes before trying again.';
+  const view = await fixture(t, '', {code:'too_many_attempts',message,data:{status:429}},429);
+  await submitCredentials(view, 'register');
+  assert.ok([...view.root.querySelectorAll('[role="alert"]')].some(alert => alert.textContent === message && alert.style.display !== 'none'));
 });
