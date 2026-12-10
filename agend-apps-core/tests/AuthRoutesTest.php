@@ -226,6 +226,21 @@ final class AuthRoutesTest extends TestCase {
 	}
 
 	#[Test]
+	public function should_return_inline_registration_and_resend_to_the_configured_cart(): void {
+		require_once AGEND_TESTS_ROOT . '/agend-apps-shop/includes/booking-confirmation.php';
+		update_option( 'agend_apps_shop_cart_page_url', home_url( '/cart/' ) );
+		$request = $this->loginRequest( 'resumecart@example.test', 'new-account-password' );
+		$request->set_param( 'ticket_checkout', true );
+		$request->set_param( 'redirect_to', 'https://other.example/cart/' );
+		Agend_Test_WP::queue_response( 201, array( 'data' => array( 'pending_email_confirmation' => true ) ) );
+		$this->assertSame( 202, $this->controller()->register( $request )->get_status() );
+		$this->assertSame( 202, $this->controller()->resend_verification( $request )->get_status() );
+		foreach ( Agend_Test_WP::$requests as $call ) {
+			$this->assertSame( home_url( '/cart/?resume_membership=1' ), json_decode( $call['body'], true )['redirect_to'] );
+		}
+	}
+
+	#[Test]
 	public function should_return_202_verification_sent_even_when_the_gateway_rate_limits_it(): void {
 		Agend_Test_WP::queue_response(
 			429,

@@ -1851,16 +1851,21 @@ document.addEventListener( 'DOMContentLoaded', function () {
 			if ( ! signedIn ) {
 				var create = textEl( 'button', 'agend-shop-offer-register', 'Create an account to add membership' );
 				create.type = 'button';
-				create.addEventListener( 'click', function () {
+				var resume = new URL( window.location.href ).searchParams.get( 'resume_membership' ) === '1';
+				function showAccount() {
 					var root = accountTemplate.content.querySelector( '[data-agend-member-login-config]' );
 					if ( ! root ) return;
 					var widget = root.cloneNode( true );
 					create.replaceWith( widget );
 					widget.dispatchEvent( new CustomEvent( 'agend:cart:register', { bubbles: true, detail: {
-						firstName: buyerFirst.value, lastName: buyerLast.value, email: buyerEmail.value,
+						firstName: buyerFirst.value, lastName: buyerLast.value, email: buyerEmail.value, resume: resume,
 					} } ) );
-				} );
-				if ( accountTemplate.content.querySelector( '[data-agend-member-login-config]' ) ) offerPanel.appendChild( create );
+				}
+				create.addEventListener( 'click', showAccount );
+				if ( accountTemplate.content.querySelector( '[data-agend-member-login-config]' ) ) {
+					offerPanel.appendChild( create );
+					if ( resume ) showAccount();
+				}
 				return;
 			}
 			var terms = textEl( 'a', '', 'Read the membership terms' );

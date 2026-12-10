@@ -108,7 +108,7 @@
         return;
       }
       btn.disabled = true;
-      request('POST', '/auth/resend-verification', { email: email }).then(function (r) {
+      request('POST', '/auth/resend-verification', { email: email, ticket_checkout: cfg.ticketCheckout || undefined }).then(function (r) {
         var data = unwrap(r.data);
         notice.textContent = data.message || cfg.messages.error || '';
         notice.style.display = '';
@@ -200,6 +200,7 @@
     var email = el('input', 'agend-ml-form__input');
     email.type = 'email';
     email.name = 'email';
+    email.value = cfg.cartBuyerEmail || '';
     email.autocomplete = 'email';
     email.required = true;
     emailLabel.appendChild(email);
@@ -445,6 +446,7 @@
         password: password.input.value,
         first_name: firstName.input.value,
         last_name: lastName.input.value,
+        ticket_checkout: cfg.ticketCheckout || undefined,
       }).then(function (r) {
         var data = unwrap(r.data);
         if (r.ok && r.status === 200) {
@@ -724,7 +726,10 @@
     var root = event.target;
     if (!root.matches || !root.matches('.agend-member-login[data-agend-member-login-config]')) return;
     var cfg = JSON.parse(root.getAttribute('data-agend-member-login-config'));
-    if (cfg.messages.register) renderRegister(root, cfg, event.detail.email, event.detail);
+    cfg.ticketCheckout = true;
+    cfg.cartBuyerEmail = event.detail.email;
+    if (event.detail.resume) renderForm(root, cfg);
+    else if (cfg.messages.register) renderRegister(root, cfg, event.detail.email, event.detail);
   });
 
   function initAll() {

@@ -126,3 +126,12 @@ test('cart registration opens the account form with the chosen receipt details',
   assert.equal(view.root.querySelector('[name="last_name"]').value, 'de León');
   assert.equal(view.root.querySelector('[name="email"]').value, 'buyer@example.test');
 });
+
+test('the verified cart return opens sign-in with the original buyer email', async t => {
+  const view = await fixture(t, '', {});
+  view.root.dispatchEvent(new view.window.CustomEvent('agend:cart:register', {
+    bubbles: true, detail: { resume: true, email: 'buyer@example.test' },
+  }));
+  assert.equal(view.root.querySelector('[name=email]').value, 'buyer@example.test');
+  assert.equal(view.root.querySelector('[name=password]').autocomplete, 'current-password');
+});

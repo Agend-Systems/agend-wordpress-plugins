@@ -60,6 +60,8 @@ final class CartRoutesTest extends TestCase {
 		Agend_Test_WP::set_filter( 'agend_apps_bearer_token', 'member-token' );
 		self::assertSame( 400, $controller->accept_membership_offer( $request )->get_status() );
 		$request->set_param( 'accepted_terms', true );
+		$request->set_param( 'terms_url', 'https://untrusted.example/terms/' );
+		$request->set_param( 'tier_id', 'bbbbbbbb-bbbb-4bbb-bbbb-bbbbbbbbbbbb' );
 		Agend_Test_WP::queue_response( 200, $quote );
 		$request->set_param( 'version', 'stale' );
 		self::assertSame( 409, $controller->accept_membership_offer( $request )->get_status() );

@@ -556,7 +556,11 @@ function agend_apps_auth_change_password( array $payload ) {
  * @param string $email Email address to resend the ownership link to.
  * @return array|WP_Error Decoded confirmation response on success, or WP_Error on failure.
  */
-function agend_apps_auth_resend_verification( string $email ) {
+function agend_apps_auth_resend_verification( string $email, string $return_to = '' ) {
+	$body = array( 'email' => $email );
+	if ( '' !== $return_to ) {
+		$body['redirect_to'] = $return_to;
+	}
 	/**
 	 * Filters the resend-verification request args before the request is sent.
 	 *
@@ -566,9 +570,7 @@ function agend_apps_auth_resend_verification( string $email ) {
 	$args = (array) apply_filters(
 		'agend_apps_auth_resend_verification_args',
 		array(
-			'body' => array(
-				'email' => $email,
-			),
+			'body' => $body,
 		),
 		$email
 	);
