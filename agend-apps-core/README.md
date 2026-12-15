@@ -6,6 +6,15 @@ per-endpoint REST wrappers.
 
 ## Changelog
 
+### 1.113.0
+
+- The Agend Directory Search now shows the "Place search © OpenStreetMap
+  contributors" credit that the place search needs, in small text under the
+  search bar, on the right of the "Use my location" link or on its own line when
+  that link is off. It appears only while the place box is on and goes away if
+  the box is hidden. A search with the place box turned off is unchanged. The
+  Location filter keeps its own credit.
+
 ### 1.112.0
 
 - The Agend Map has a new Show setting. Set to "This listing", the map pins only

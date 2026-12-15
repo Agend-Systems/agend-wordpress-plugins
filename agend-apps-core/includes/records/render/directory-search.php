@@ -25,6 +25,8 @@ require_once __DIR__ . '/../format.php';
 // Filter Shortcuts grid does. That file requires this one back; require_once
 // makes the pair safe whichever loads first.
 require_once __DIR__ . '/filter-shortcuts.php';
+// The place search credit is the Location filter's, drawn under this box's class.
+require_once __DIR__ . '/filter.php';
 
 /**
  * Where a search from this box goes when the page has no catalogue: the
@@ -320,6 +322,14 @@ function agend_apps_records_render_directory_search( array $settings, array $opt
 		$locate = '<button type="button" class="agend-ds__locate" data-agend-ds-js>'
 			. ( $icons ? '<span class="agend-ds__icon" aria-hidden="true">' . agend_apps_records_directory_search_icon( 'locate' ) . '</span>' : '' )
 			. '<span>' . esc_html( $text( 'locate_text', __( 'Use my location', 'agend-apps-core' ) ) ) . '</span></button>';
+	}
+
+	// Place search answers from OpenStreetMap, whose licence asks for a credit
+	// wherever its results are used, so the credit follows the place box. It
+	// shares the box's script-only marker and sits on the locate link's line.
+	if ( 'yes' === ( $settings['show_location'] ?? 'yes' ) ) {
+		$credit = agend_apps_records_render_filter_place_search_credit( 'agend-ds__credit', 'data-agend-ds-js' );
+		$locate = '<div class="agend-ds__extras">' . $locate . $credit . '</div>';
 	}
 
 	$classes = 'agend-ds' . ( $icons ? ' agend-ds--icons' : '' ) . ( empty( $opts['preview'] ) ? '' : ' agend-ds--js' );
