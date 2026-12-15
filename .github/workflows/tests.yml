@@ -80,6 +80,8 @@ jobs:
       - run: node --test agend-apps-core/tests/js/search-link.test.mjs
       # The helpers the directory search, filter shortcuts and count widgets share.
       - run: node --test agend-apps-core/tests/js/directory-bridge.test.mjs
+      # The Directory Count following the catalogue's filtered total, including a first page announced before it started.
+      - run: node --test agend-apps-core/tests/js/directory-count.test.mjs
       # The jobs board's Region added to a typed place before the geocode lookup.
       - run: node --test agend-apps-core/tests/js/jobs-place-query.test.mjs
       # The Courses detail enrol button for a member signed in to WordPress.
