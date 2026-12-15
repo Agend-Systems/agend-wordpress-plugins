@@ -756,6 +756,37 @@ final class DirectoryMapTest extends TestCase {
 	}
 
 	#[Test]
+	public function should_not_count_an_office_off_the_globe_as_located(): void {
+		$this->assertSame(
+			'',
+			$this->render_this_listing( array( array( 'latitude' => 95, 'longitude' => 151 ), array( 'latitude' => 10, 'longitude' => '181' ) ) ),
+			'the script would drop both, leaving an empty map'
+		);
+
+		$config = $this->config_of(
+			$this->render_this_listing(
+				array(
+					array( 'latitude' => 95, 'longitude' => 151 ),
+					array( 'latitude' => 0, 'longitude' => '0' ),
+				)
+			)
+		);
+		$this->assertCount( 1, $config['thisListing']['pins'], 'zero is a valid coordinate' );
+	}
+
+	#[Test]
+	public function should_not_let_this_listing_mode_move_a_catalogue(): void {
+		Agend_Apps_Records_Record_Context::push( 'listing', array( 'locations' => array( array( 'latitude' => 1, 'longitude' => 2 ) ) ), array( 'is_detail' => true ) );
+		try {
+			$html = agend_apps_records_render_directory_map( array( 'show' => 'listing', 'update_on_move' => 'yes' ) );
+		} finally {
+			Agend_Apps_Records_Record_Context::pop();
+		}
+
+		$this->assertFalse( $this->config_of( $html )['updateOnMove'] );
+	}
+
+	#[Test]
 	public function should_render_nothing_in_this_listing_mode_outside_a_listing_detail(): void {
 		$located = array( array( 'latitude' => -33.5, 'longitude' => 151.25 ) );
 
@@ -789,7 +820,7 @@ final class DirectoryMapTest extends TestCase {
 	}
 
 	private function render_catalogue_in_card(): string {
-		Agend_Apps_Records_Record_Context::push( 'listing', array( 'locations' => array( array( 'latitude' => 1, 'longitude' => 2 ) ) ), array( 'is_detail' => true ) );
+		Agend_Apps_Records_Record_Context::push( 'listing', array( 'locations' => array( array( 'latitude' => 1, 'longitude' => 2 ) ) ), array( 'is_detail' => false ) );
 		try {
 			return agend_apps_records_render_directory_map( array() );
 		} finally {

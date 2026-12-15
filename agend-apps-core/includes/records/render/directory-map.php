@@ -289,9 +289,16 @@ function agend_apps_records_directory_map_listing_locations( array $record ): ar
 		if ( ! is_array( $location ) || ! is_numeric( $location['latitude'] ?? null ) || ! is_numeric( $location['longitude'] ?? null ) ) {
 			continue;
 		}
+		$latitude  = (float) $location['latitude'];
+		$longitude = (float) $location['longitude'];
+		// The script drops a point off the globe, so a map drawn for one
+		// would be left with nothing to show.
+		if ( abs( $latitude ) > 90 || abs( $longitude ) > 180 ) {
+			continue;
+		}
 		$pin = array(
-			'latitude'  => (float) $location['latitude'],
-			'longitude' => (float) $location['longitude'],
+			'latitude'  => $latitude,
+			'longitude' => $longitude,
 		);
 		foreach ( array( 'name', 'address_line_1', 'address_line_2', 'city', 'state', 'postcode' ) as $key ) {
 			$pin[ $key ] = isset( $location[ $key ] ) && is_scalar( $location[ $key ] ) ? (string) $location[ $key ] : '';
@@ -341,10 +348,12 @@ function agend_apps_records_render_directory_map_listing( array $settings, array
 		return '';
 	}
 
-	$config                = agend_apps_records_directory_map_build_config( $settings );
-	$config['followView']  = false;
-	$config['cluster']     = false;
-	$config['thisListing'] = array(
+	$config                 = agend_apps_records_directory_map_build_config( $settings );
+	$config['followView']   = false;
+	$config['cluster']      = false;
+	// A stored "update results as the map moves" must not reach a catalogue.
+	$config['updateOnMove'] = false;
+	$config['thisListing']  = array(
 		'name' => (string) ( $ctx['record']['name'] ?? '' ),
 		'pins' => $pins,
 	);

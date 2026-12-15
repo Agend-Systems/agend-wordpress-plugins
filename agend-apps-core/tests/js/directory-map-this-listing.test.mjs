@@ -31,9 +31,24 @@ function cutFunction(source, name) {
 const zoom = script.match(/^  var THIS_LISTING_ZOOM = [^;]+;$/m);
 assert.ok(zoom, 'THIS_LISTING_ZOOM not found in directory-map.js');
 
-const thisListingView = new Function(
-  `${zoom[0]}\n${cutFunction(script, 'validPoint')}\n${cutFunction(script, 'thisListingView')}\nreturn thisListingView;`,
+const { thisListingView, followsCatalogue } = new Function(
+  `${zoom[0]}\n${cutFunction(script, 'validPoint')}\n${cutFunction(script, 'thisListingView')}\n${cutFunction(script, 'followsCatalogue')}\nreturn { thisListingView, followsCatalogue };`,
 )();
+
+test('only a catalogue map follows or drives a catalogue', () => {
+  assert.equal(followsCatalogue({}), true);
+  assert.equal(followsCatalogue({ thisListing: { name: 'A', pins: [] } }), false);
+});
+
+test('the init path gates catalogue listeners on followsCatalogue', () => {
+  const results = script.indexOf("addEventListener('agend:directory-results'");
+  const view = script.indexOf("addEventListener('agend:directory-view'");
+  const move = script.indexOf("map.on('moveend'");
+  for (const at of [results, view, move]) {
+    assert.notEqual(at, -1);
+    assert.ok(script.slice(at, at + 400).includes('followsCatalogue(cfg)'), 'listener not gated');
+  }
+});
 
 test('one located office is centred at street level', () => {
   const view = thisListingView([{ latitude: -33.5, longitude: 151.25 }]);

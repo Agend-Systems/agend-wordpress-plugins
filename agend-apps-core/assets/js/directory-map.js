@@ -615,6 +615,12 @@
   // coordinates count; null when there are none.
   var THIS_LISTING_ZOOM = 15;
 
+  // A "This listing" map pins its own listing; it neither follows nor drives
+  // a catalogue on the page.
+  function followsCatalogue(cfg) {
+    return !(cfg && cfg.thisListing);
+  }
+
   function thisListingView(pins) {
     // Number(null) is 0, which would pin the Gulf of Guinea.
     var located = (Array.isArray(pins) ? pins : []).filter(function (pin) {
@@ -1207,12 +1213,20 @@
     }
 
     document.addEventListener('agend:directory-results', function (e) {
+      // A "This listing" map keeps its own pins whatever a catalogue on the
+      // page is showing.
+      if (!followsCatalogue(cfg)) {
+        return;
+      }
       var detail = e.detail || {};
       adopt(detail.catalogue);
       follow(detail.params);
     });
 
     document.addEventListener('agend:directory-view', function (e) {
+      if (!followsCatalogue(cfg)) {
+        return;
+      }
       adopt((e.detail || {}).catalogue);
       showForView((e.detail || {}).view);
     });
@@ -1226,7 +1240,7 @@
       if (popupMoved()) {
         return;
       }
-      if (!cfg.updateOnMove || programmatic || !catalogue || !catalogue.state) {
+      if (!followsCatalogue(cfg) || !cfg.updateOnMove || programmatic || !catalogue || !catalogue.state) {
         return;
       }
       var origin = moveOrigin;
