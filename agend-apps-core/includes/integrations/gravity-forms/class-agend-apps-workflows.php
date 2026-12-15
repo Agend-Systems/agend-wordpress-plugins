@@ -188,6 +188,11 @@ class Agend_Apps_Workflows {
 	}
 
 	public static function filter_feeds( $feeds, $entry, $form ) {
+		// This filter runs for every feed add-on. Single-submission add-ons (for example
+		// payment add-ons) pass false rather than an array when no feed matches the entry.
+		if ( ! is_array( $feeds ) ) {
+			return $feeds;
+		}
 		foreach ( $feeds as $key => $feed ) {
 			if ( ! self::is_managed( $feed ) ) {
 				continue;
