@@ -21,6 +21,7 @@ require_once AGEND_TESTS_ROOT . '/agend-apps-core/includes/rest/class-agend-apps
 require_once AGEND_TESTS_ROOT . '/agend-apps-core/includes/rest/directory-routes.php';
 require_once AGEND_TESTS_ROOT . '/agend-apps-core/includes/records/palette.php';
 require_once AGEND_TESTS_ROOT . '/agend-apps-core/includes/records/record-context.php';
+require_once AGEND_TESTS_ROOT . '/agend-apps-core/includes/records/preview-records.php';
 require_once AGEND_TESTS_ROOT . '/agend-apps-core/includes/records/format.php';
 require_once AGEND_TESTS_ROOT . '/agend-apps-core/includes/records/fields.php';
 require_once AGEND_TESTS_ROOT . '/agend-apps-core/includes/records/filters.php';
@@ -688,6 +689,126 @@ final class DirectoryMapTest extends TestCase {
 		} finally {
 			Agend_Apps_Records_Record_Context::pop();
 		}
+	}
+
+	// -- "This listing" mode ------------------------------------------------
+
+	/**
+	 * Renders a this-listing map with a listing pushed as a detail page's record.
+	 *
+	 * @param array $locations The record's locations.
+	 * @param array $extra     Frame extras (is_detail defaults true).
+	 * @return string
+	 */
+	private function render_this_listing( array $locations, array $extra = array( 'is_detail' => true ) ): string {
+		Agend_Apps_Records_Record_Context::push( 'listing', array( 'name' => 'Acme', 'locations' => $locations ), $extra );
+		try {
+			return agend_apps_records_render_directory_map( array( 'show' => 'listing' ) );
+		} finally {
+			Agend_Apps_Records_Record_Context::pop();
+		}
+	}
+
+	private function config_of( string $html ): array {
+		$this->assertSame( 1, preg_match( '/data-agend-map-config="([^"]*)"/', $html, $m ) );
+		return json_decode( html_entity_decode( $m[1] ), true );
+	}
+
+	#[Test]
+	public function should_pin_one_located_office_in_this_listing_mode(): void {
+		$html   = $this->render_this_listing(
+			array(
+				array( 'address_line_1' => '1 Main St', 'city' => 'Leeds', 'latitude' => -33.5, 'longitude' => 151.25, 'is_primary' => true ),
+				array( 'address_line_1' => '2 Side St', 'latitude' => null, 'longitude' => null ),
+			)
+		);
+		$config = $this->config_of( $html );
+
+		$this->assertStringContainsString( 'agend-directory-map', $html );
+		$this->assertStringNotContainsString( 'awaiting-view', $html );
+		$this->assertSame( 'Acme', $config['thisListing']['name'] );
+		$this->assertCount( 1, $config['thisListing']['pins'], 'an office with no coordinates is not pinned' );
+		$this->assertSame( -33.5, $config['thisListing']['pins'][0]['latitude'] );
+		$this->assertSame( '1 Main St', $config['thisListing']['pins'][0]['address_line_1'] );
+		$this->assertFalse( $config['cluster'] );
+		$this->assertFalse( $config['followView'] );
+	}
+
+	#[Test]
+	public function should_pin_every_located_office_in_this_listing_mode(): void {
+		$config = $this->config_of(
+			$this->render_this_listing(
+				array(
+					array( 'latitude' => '-33.5', 'longitude' => '151.2' ),
+					array( 'latitude' => -37.8, 'longitude' => 144.9 ),
+				)
+			)
+		);
+
+		$this->assertCount( 2, $config['thisListing']['pins'] );
+		$this->assertSame( -37.8, $config['thisListing']['pins'][1]['latitude'] );
+	}
+
+	#[Test]
+	public function should_render_nothing_for_a_listing_with_no_located_office(): void {
+		$this->assertSame( '', $this->render_this_listing( array( array( 'address_line_1' => '1 Main St', 'latitude' => null, 'longitude' => null ) ) ) );
+		$this->assertSame( '', $this->render_this_listing( array() ) );
+	}
+
+	#[Test]
+	public function should_render_nothing_in_this_listing_mode_outside_a_listing_detail(): void {
+		$located = array( array( 'latitude' => -33.5, 'longitude' => 151.25 ) );
+
+		$this->assertSame( '', agend_apps_records_render_directory_map( array( 'show' => 'listing' ) ), 'no record on the page' );
+		$this->assertSame( '', $this->render_this_listing( $located, array( 'is_detail' => false ) ), 'a card template' );
+
+		Agend_Apps_Records_Record_Context::push( 'event', array( 'locations' => $located ), array( 'is_detail' => true ) );
+		try {
+			$this->assertSame( '', agend_apps_records_render_directory_map( array( 'show' => 'listing' ) ) );
+		} finally {
+			Agend_Apps_Records_Record_Context::pop();
+		}
+	}
+
+	#[Test]
+	public function should_preview_this_listing_mode_in_the_editor_even_with_nothing_located(): void {
+		$html = agend_apps_records_render_directory_map( array( 'show' => 'listing' ), array( 'preview' => true ) );
+
+		$this->assertStringContainsString( 'data-agend-map-config=', $html );
+		$this->assertSame( array(), $this->config_of( $html )['thisListing']['pins'] );
+	}
+
+	#[Test]
+	public function should_leave_the_default_mode_unchanged(): void {
+		$default = agend_apps_records_render_directory_map( array() );
+		$named   = agend_apps_records_render_directory_map( array( 'show' => 'catalogue' ) );
+
+		$this->assertSame( $default, $named );
+		$this->assertArrayNotHasKey( 'thisListing', $this->config_of( $default ) );
+		$this->assertSame( '', $this->render_catalogue_in_card(), 'still nothing inside a card' );
+	}
+
+	private function render_catalogue_in_card(): string {
+		Agend_Apps_Records_Record_Context::push( 'listing', array( 'locations' => array( array( 'latitude' => 1, 'longitude' => 2 ) ) ), array( 'is_detail' => true ) );
+		try {
+			return agend_apps_records_render_directory_map( array() );
+		} finally {
+			Agend_Apps_Records_Record_Context::pop();
+		}
+	}
+
+	#[Test]
+	public function should_offer_the_show_setting_defaulting_to_the_catalogue(): void {
+		$fields = array();
+		foreach ( agend_apps_records_surface_schema( 'directory-map' )['sections'] as $section ) {
+			foreach ( $section['fields'] as $field ) {
+				$fields[ $field['name'] ?? '' ] = $field;
+			}
+		}
+
+		$this->assertSame( 'catalogue', $fields['show']['default'] );
+		$this->assertSame( array( 'catalogue', 'listing' ), array_keys( agend_apps_records_directory_map_show_options() ) );
+		$this->assertSame( array( 'show' => 'catalogue' ), $fields['update_on_move']['condition'] );
 	}
 
 	#[Test]

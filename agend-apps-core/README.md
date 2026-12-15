@@ -6,6 +6,18 @@ per-endpoint REST wrappers.
 
 ## Changelog
 
+### 1.112.0
+
+- The Agend Map has a new Show setting. Set to "This listing", the map pins only
+  the offices of the listing the page is about, so a listing's own page can show
+  a small map of where it is. Placed in a listing detail template it centres on
+  a single office, or fits several, and its pin shows the address and the
+  directions link without a link back to the listing the visitor is already on.
+  A listing with no office that has a map location shows no map at all, so the
+  template can place it above the address and fall back cleanly. The default,
+  "Matching the catalogue", is unchanged: maps already on a page behave exactly
+  as before.
+
 ### 1.111.2
 
 - The Agend Directory Count, set to follow the catalogue's filtered total, now

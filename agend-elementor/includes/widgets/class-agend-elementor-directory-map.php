@@ -16,7 +16,10 @@ if ( ! defined( 'ABSPATH' ) ) {
  * offers exactly the same ones, and the markup from
  * agend_apps_records_render_directory_map().
  *
- * Placed anywhere on the page, not in a template: beside the catalogue in a
+ * With Show set to "This listing" it sits in a listing detail template and
+ * maps that one listing's offices instead.
+ *
+ * Otherwise placed anywhere on the page, not in a template: beside the catalogue in a
  * column for a split view, or just below it with "Show only in Map view" on
  * for a List / Map switch.
  */

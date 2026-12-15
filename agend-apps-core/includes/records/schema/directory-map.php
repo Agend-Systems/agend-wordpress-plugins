@@ -16,7 +16,7 @@ if ( ! defined( 'ABSPATH' ) ) {
  */
 function agend_apps_records_directory_map_height_options(): array {
 	$options = array();
-	foreach ( array( 280, 320, 360, 420, 480, 560, 640, 720, 800 ) as $height ) {
+	foreach ( array( 220, 280, 320, 360, 420, 480, 560, 640, 720, 800 ) as $height ) {
 		$options[ (string) $height ] = $height . 'px';
 	}
 	return $options;
@@ -39,6 +39,18 @@ function agend_apps_records_directory_map_preload_options(): array {
 }
 
 /**
+ * Which listings a map pins. Keyed by the values stored as `show`.
+ *
+ * @return array<string, string>
+ */
+function agend_apps_records_directory_map_show_options(): array {
+	return array(
+		'catalogue' => __( 'Matching the catalogue', 'agend-apps-core' ),
+		'listing'   => __( 'This listing', 'agend-apps-core' ),
+	);
+}
+
+/**
  * The Agend Map widget's content-settings schema.
  *
  * @return array
@@ -56,6 +68,14 @@ function agend_apps_records_schema_directory_map(): array {
 						'content' => __( 'Pins every listing the Directory Catalogue on this page is showing, and follows its filters. With no catalogue on the page it pins every listing that has a map location.', 'agend-apps-core' ),
 					),
 					array(
+						'name'        => 'show',
+						'label'       => __( 'Show', 'agend-apps-core' ),
+						'type'        => 'select',
+						'default'     => 'catalogue',
+						'options'     => 'agend_apps_records_directory_map_show_options',
+						'description' => __( 'This listing is for a listing detail template: it pins only the offices of the listing the page is about, and shows nothing when none of them has a map location. Place it above the address.', 'agend-apps-core' ),
+					),
+					array(
 						'name'    => 'height',
 						'label'   => __( 'Height', 'agend-apps-core' ),
 						'type'    => 'select',
@@ -71,6 +91,7 @@ function agend_apps_records_schema_directory_map(): array {
 					),
 					array(
 						'name'        => 'follow_view',
+						'condition' => array( 'show' => 'catalogue' ),
 						'label'       => __( 'Show only in Map view', 'agend-apps-core' ),
 						'type'        => 'toggle',
 						'default'     => false,
@@ -78,6 +99,7 @@ function agend_apps_records_schema_directory_map(): array {
 					),
 					array(
 						'name'        => 'cluster',
+						'condition' => array( 'show' => 'catalogue' ),
 						'label'       => __( 'Group nearby pins', 'agend-apps-core' ),
 						'type'        => 'toggle',
 						'default'     => true,
@@ -85,6 +107,7 @@ function agend_apps_records_schema_directory_map(): array {
 					),
 					array(
 						'name'        => 'update_on_move',
+						'condition' => array( 'show' => 'catalogue' ),
 						'label'       => __( 'Update results as the map moves', 'agend-apps-core' ),
 						'type'        => 'toggle',
 						'default'     => false,
@@ -99,6 +122,7 @@ function agend_apps_records_schema_directory_map(): array {
 					),
 					array(
 						'name'    => 'show_radius',
+						'condition' => array( 'show' => 'catalogue' ),
 						'label'   => __( 'Show the search radius', 'agend-apps-core' ),
 						'type'    => 'toggle',
 						'default' => true,
@@ -118,6 +142,7 @@ function agend_apps_records_schema_directory_map(): array {
 					),
 					array(
 						'name'        => 'marker_limit',
+						'condition' => array( 'show' => 'catalogue' ),
 						'label'       => __( 'Preload pin details for up to', 'agend-apps-core' ),
 						'type'        => 'select',
 						'default'     => '500',
@@ -126,6 +151,7 @@ function agend_apps_records_schema_directory_map(): array {
 					),
 					array(
 						'name'        => 'empty_text',
+						'condition' => array( 'show' => 'catalogue' ),
 						'label'       => __( 'No results text', 'agend-apps-core' ),
 						'type'        => 'text',
 						'default'     => '',
@@ -139,12 +165,14 @@ function agend_apps_records_schema_directory_map(): array {
 				'fields' => array(
 					array(
 						'name'    => 'popup_logo',
+						'condition' => array( 'show' => 'catalogue' ),
 						'label'   => __( 'Show logo', 'agend-apps-core' ),
 						'type'    => 'toggle',
 						'default' => true,
 					),
 					array(
 						'name'    => 'popup_category',
+						'condition' => array( 'show' => 'catalogue' ),
 						'label'   => __( 'Show category', 'agend-apps-core' ),
 						'type'    => 'toggle',
 						'default' => true,
@@ -164,18 +192,21 @@ function agend_apps_records_schema_directory_map(): array {
 					),
 					array(
 						'name'    => 'popup_distance',
+						'condition' => array( 'show' => 'catalogue' ),
 						'label'   => __( 'Show distance', 'agend-apps-core' ),
 						'type'    => 'toggle',
 						'default' => true,
 					),
 					array(
 						'name'    => 'popup_rating',
+						'condition' => array( 'show' => 'catalogue' ),
 						'label'   => __( 'Show rating', 'agend-apps-core' ),
 						'type'    => 'toggle',
 						'default' => false,
 					),
 					array(
 						'name'        => 'popup_link_text',
+						'condition' => array( 'show' => 'catalogue' ),
 						'label'       => __( 'Link text', 'agend-apps-core' ),
 						'type'        => 'text',
 						'default'     => '',
