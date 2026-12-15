@@ -1,0 +1,29 @@
+# Agend Loop Conversations
+
+Requires Agend Apps Core 1.106.0 or later for private gateway requests.
+
+Places a live private committee channel on a WordPress page. The block offers the editor's private channels by name. The reader must independently belong to the selected channel. Posts and replies go through the Agend gateway. The live view uses a short-lived member session and Loop's data permissions.
+
+## Install
+
+Activate Agend Apps Core and connect it to the organisation. Enable member login. The site key needs channel browse, thread browse and manage, and message create scopes. A WordPress-first installation also needs the organisation's approved identity connection and an already linked member.
+
+Activate Loop Conversations and enter the matching Supabase project URL and publishable key under **Settings → Loop Conversations**. A deployment can supply both values as `AGEND_LOOP_SUPABASE_URL` and `AGEND_LOOP_PUBLISHABLE_KEY` in wp-config.php. Signed-in pages must bypass shared page caching, as for the site's other member pages.
+
+Insert **Loop Conversation** in the block editor and select a private channel. For an Elementor or classic page, use a Shortcode widget containing `[agend_loop_conversation channel="CHANNEL-UUID"]`.
+
+## My Committees and thread links
+
+Publish the conversation pages first. On a separate page titled **My Committees**, add a Shortcode block containing `[agend_loop_committees pages="96,104"]`. Replace the example IDs with your published conversation page IDs. Each listed page can contain the Loop Conversation block or the conversation shortcode in its WordPress content. Add **My Committees** to the site navigation as a page link. The directory lists committees the signed-in member can access. The menu shows the combined unread count. When one committee has unread activity, its menu link opens that committee directly.
+
+The count includes other members' posts and replies since the member's shared Loop channel read position. Opening the committee reveals the first unread item. Viewing it advances the shared position. **Go to next unread** opens the next discussion when needed. Loop desktop uses the same position and its own sidebar count covers top-level posts.
+
+In a thread, **Copy thread link** gives the member a WordPress URL. The site returns a signed-out visitor to that thread after login and checks access again.
+
+## Pilot coverage
+
+The screen shows up to 50 posts or replies at once, starting at the unread item when it predates the latest 50. Members can reply and toggle three emoji reactions. Returning to a tab or reconnecting reconciles with the saved conversation. A denied member session clears the conversation. Text drafts remain in this browser tab while it is open.
+
+Run `npm ci` and `npm run build` inside the plugin directory after changing the front-end source. The built JavaScript ships with the plugin.
+
+The browser regression test posts one reply from a second member. Run it against a test site with Chrome installed. First open the channel in Loop as the WordPress reader to clear existing activity. In the plugin directory, run `npm run test:browser` with `DIRECTORY_URL`, `LOOP_URL`, `THREAD_TEXT`, `WP_SESSION` and `LOOP_SESSION`. The session settings are paths to local Playwright storage-state files for different test members. Set `COMMITTEE_NAME` when testing a committee other than Education Committee.
