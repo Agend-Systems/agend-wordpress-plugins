@@ -6,6 +6,16 @@ per-endpoint REST wrappers.
 
 ## Changelog
 
+### 1.111.2
+
+- The Agend Directory Count, set to follow the catalogue's filtered total, now
+  shows the right number when the page opens with filters already applied, for
+  example from a search link, a bookmark or a reload. It used to show the whole
+  directory's total until the visitor changed a filter, because the catalogue
+  announced its first page before the count was listening. Placed in a filter
+  template beside the List / Map switch, it gives a result count that sits in an
+  ordinary row and needs no layout workaround.
+
 ### 1.110.3
 
 - The Events widget's City filter, built in or from a filter template, now lists

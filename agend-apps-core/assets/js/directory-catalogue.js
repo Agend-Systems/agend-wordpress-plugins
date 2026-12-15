@@ -1867,6 +1867,10 @@
       root: root,
       view: 'list',
       lastParams: null,
+      // The pagination of the last results announced, so a widget that starts
+      // after the first agend:directory-results event (an Agend Directory
+      // Count following the filtered total) can still show the right number.
+      lastPagination: null,
       params: function () { return queryParams(); },
       reload: function () { state.page = 1; state.append = false; reloadCatalogue(); },
       hrefFor: function (slug) { return deepLinkUrl(slug); },
@@ -2351,6 +2355,7 @@
     function announce(pagination, asked) {
       var params = asked || queryParams();
       published.lastParams = params;
+      published.lastPagination = pagination || null;
       document.dispatchEvent(new CustomEvent('agend:directory-results', {
         detail: { params: params, pagination: pagination || null, catalogue: published },
       }));
