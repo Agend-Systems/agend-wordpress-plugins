@@ -6,6 +6,14 @@ per-endpoint REST wrappers.
 
 ## Changelog
 
+### 1.111.3
+
+- Submitting a Gravity Forms form that has no feeds no longer logs a PHP warning
+  ("foreach() argument must be of type array|object, false given") from the
+  Agend Workflows integration. Gravity Forms hands over false instead of an
+  empty list when a form has no feeds, and the Workflows check now leaves that
+  alone. Forms that do have feeds behave exactly as before.
+
 ### 1.111.2
 
 - The Agend Directory Count, set to follow the catalogue's filtered total, now

@@ -188,6 +188,10 @@ class Agend_Apps_Workflows {
 	}
 
 	public static function filter_feeds( $feeds, $entry, $form ) {
+		// Gravity Forms passes false rather than an array when a form has no feeds.
+		if ( ! is_array( $feeds ) ) {
+			return $feeds;
+		}
 		foreach ( $feeds as $key => $feed ) {
 			if ( ! self::is_managed( $feed ) ) {
 				continue;

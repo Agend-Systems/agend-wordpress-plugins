@@ -166,6 +166,16 @@ final class GravityFormsWorkflowsTest extends TestCase {
 	}
 
 	#[Test]
+	public function feed_filter_returns_non_array_values_unchanged_when_a_form_has_no_feeds(): void {
+		// Gravity Forms passes false (not an empty array) when a form has no feeds.
+		self::assertFalse( Workflows::filter_feeds( false, $this->entry, $this->form ) );
+		self::assertNull( Workflows::filter_feeds( null, $this->entry, $this->form ) );
+		self::assertSame( array(), Workflows::filter_feeds( array(), $this->entry, $this->form ) );
+		// The normal array path still passes a managed feed through for an active, connected entry.
+		self::assertSame( array( $this->feed ), Workflows::filter_feeds( array( $this->feed ), $this->entry, $this->form ) );
+	}
+
+	#[Test]
 	public function refuses_non_active_entries_before_transport_even_when_directly_processing_a_feed(): void {
 		foreach ( array( 'spam', 'trash', 'draft', 'invalid', '' ) as $status ) {
 			$this->entry['status'] = $status;
