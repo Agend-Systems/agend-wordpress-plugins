@@ -260,16 +260,21 @@ function agend_apps_records_render_filter_location_control( array $config, bool 
  * the credit wherever its results are used. Drawn only with the place box,
  * and hidden by buildLocation() in assets/js/filters.js whenever it hides
  * the box. The link opens in a new tab so the visitor keeps their search.
+ * Other surfaces with a place box (the Directory Search) draw the same line
+ * under their own class, so the wording and its translations stay shared.
  *
+ * @param string $class The paragraph's class.
+ * @param string $extra Extra attributes for the paragraph, already escaped
+ *                      (for example `data-agend-ds-js`).
  * @return string
  */
-function agend_apps_records_render_filter_place_search_credit(): string {
+function agend_apps_records_render_filter_place_search_credit( string $class = 'agend-filter__location-credit', string $extra = '' ): string {
 	$link = '<a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">'
 		. esc_html__( 'OpenStreetMap contributors', 'agend-apps-core' )
 		. '</a>';
 
 	/* translators: %s: the linked words "OpenStreetMap contributors". */
-	return '<p class="agend-filter__location-credit">' . sprintf( esc_html__( 'Place search © %s', 'agend-apps-core' ), $link ) . '</p>';
+	return '<p class="' . esc_attr( $class ) . '"' . ( '' === $extra ? '' : ' ' . $extra ) . '>' . sprintf( esc_html__( 'Place search © %s', 'agend-apps-core' ), $link ) . '</p>';
 }
 
 /**

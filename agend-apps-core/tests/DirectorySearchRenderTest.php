@@ -111,8 +111,39 @@ final class DirectorySearchRenderTest extends TestCase {
 	public function should_keep_script_only_parts_hidden_from_a_page_without_script_by_marking_them(): void {
 		$html = agend_apps_records_render_directory_search( array() );
 
-		self::assertSame( 2, substr_count( $html, 'data-agend-ds-js' ) );
+		// The place field, the locate link and the place search credit.
+		self::assertSame( 3, substr_count( $html, 'data-agend-ds-js' ) );
 		self::assertStringNotContainsString( 'agend-ds--js', $html );
+	}
+
+	#[Test]
+	public function should_credit_openstreetmap_on_the_locate_line_when_place_search_is_on(): void {
+		$html = agend_apps_records_render_directory_search( array() );
+
+		$credit = '<p class="agend-ds__credit" data-agend-ds-js>Place search © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">OpenStreetMap contributors</a></p>';
+		self::assertStringContainsString( $credit, $html );
+		self::assertSame( 1, substr_count( $html, '<p class="agend-ds__credit"' ) );
+		self::assertStringContainsString( '<div class="agend-ds__extras"><button type="button" class="agend-ds__locate"', $html );
+		self::assertGreaterThan( strpos( $html, 'agend-ds__locate' ), strpos( $html, 'agend-ds__credit' ) );
+		self::assertGreaterThan( strpos( $html, '</form>' ), strpos( $html, 'agend-ds__credit' ) );
+	}
+
+	#[Test]
+	public function should_credit_openstreetmap_on_its_own_line_when_the_locate_link_is_off(): void {
+		$html = agend_apps_records_render_directory_search( array( 'show_locate' => '' ) );
+
+		self::assertStringContainsString( '<div class="agend-ds__extras"><p class="agend-ds__credit"', $html );
+		self::assertStringNotContainsString( 'agend-ds__locate', $html );
+	}
+
+	#[Test]
+	public function should_draw_no_credit_and_leave_the_markup_alone_when_place_search_is_off(): void {
+		$html = agend_apps_records_render_directory_search( array( 'show_location' => '' ) );
+
+		self::assertStringNotContainsString( 'agend-ds__credit', $html );
+		self::assertStringNotContainsString( 'agend-ds__extras', $html );
+		self::assertStringNotContainsString( 'OpenStreetMap', $html );
+		self::assertStringContainsString( '</form><button type="button" class="agend-ds__locate" data-agend-ds-js>', $html );
 	}
 
 	#[Test]

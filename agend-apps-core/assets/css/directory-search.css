@@ -203,6 +203,40 @@
 	background: none !important;
 }
 
+/* The locate link and the place search credit share a line under the bar; the
+   credit takes the right edge, or its own line when the link is off or the
+   space is short. */
+.agend-ds__extras {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	justify-content: space-between;
+	column-gap: 16px;
+}
+
+/* A footnote: small, at reduced opacity. It takes the colour of the locate
+   link beside it when the widget sets one (so a light link on a dark band
+   brings the credit with it), else the surrounding text colour. */
+.agend-ds .agend-ds__credit {
+	margin: 8px 0 0 auto;
+	padding: 0;
+	color: var(--agend-ds-credit, var(--agend-ds-locate, inherit));
+	font-size: 12px;
+	line-height: 1.4;
+	text-align: right;
+	opacity: 0.75;
+}
+
+.agend-ds .agend-ds__credit a {
+	color: inherit !important;
+	text-decoration: underline;
+	text-decoration-color: currentColor;
+}
+
+.agend-ds .agend-ds__credit[hidden] {
+	display: none;
+}
+
 .agend-ds__status {
 	margin: 8px 0 0;
 	font-size: 14px;

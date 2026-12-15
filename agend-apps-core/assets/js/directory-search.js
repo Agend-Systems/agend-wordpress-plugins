@@ -31,6 +31,17 @@
     var place = box.querySelector('.agend-ds__field--location input');
     var placeField = box.querySelector('.agend-ds__field--location');
     var locateButton = box.querySelector('.agend-ds__locate');
+    var credit = box.querySelector('.agend-ds__credit');
+
+    // The OpenStreetMap credit belongs to the place box, so it goes with it.
+    function hidePlace() {
+      if (placeField) {
+        placeField.hidden = true;
+      }
+      if (credit) {
+        credit.hidden = true;
+      }
+    }
     var status = box.querySelector('.agend-ds__status');
     var submit = box.querySelector('.agend-ds__button');
     var text = cfg.text || {};
@@ -230,9 +241,7 @@
       }
       if (error === 'disabled') {
         // The account has no place search; the box would fail on every submit.
-        if (placeField) {
-          placeField.hidden = true;
-        }
+        hidePlace();
         say('');
         return;
       }
@@ -326,7 +335,7 @@
     if (placeField) {
       bridge.mapSettings().then(function (settings) {
         if (settings && settings.geocoding_available === false) {
-          placeField.hidden = true;
+          hidePlace();
         }
       });
     }
