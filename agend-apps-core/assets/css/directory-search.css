@@ -218,12 +218,13 @@
    link beside it when the widget sets one (so a light link on a dark band
    brings the credit with it), else the surrounding text colour. */
 .agend-ds .agend-ds__credit {
-	margin: 8px 0 0 auto;
+	margin: 8px 0 0;
+	margin-inline-start: auto;
 	padding: 0;
 	color: var(--agend-ds-credit, var(--agend-ds-locate, inherit));
 	font-size: 12px;
 	line-height: 1.4;
-	text-align: right;
+	text-align: end;
 	opacity: 0.75;
 }
 
