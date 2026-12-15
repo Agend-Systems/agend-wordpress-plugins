@@ -188,7 +188,8 @@ class Agend_Apps_Workflows {
 	}
 
 	public static function filter_feeds( $feeds, $entry, $form ) {
-		// Gravity Forms passes false rather than an array when a form has no feeds.
+		// This filter runs for every feed add-on. Single-submission add-ons (for example
+		// payment add-ons) pass false rather than an array when no feed matches the entry.
 		if ( ! is_array( $feeds ) ) {
 			return $feeds;
 		}
