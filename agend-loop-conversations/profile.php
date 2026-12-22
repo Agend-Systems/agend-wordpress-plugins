@@ -111,10 +111,16 @@ function agend_loop_conversation_profile( $request ) {
 	$body = $request->get_json_params();
 	$message = $body['message'] ?? '';
 	$session = is_string( $message ) && wp_is_uuid( $message ) ? agend_loop_conversation_session( $request ) : null;
-	return $session && ! is_wp_error( $session ) ? agend_loop_profile_enrichment( $session, $message ) : array( 'badges' => array(), 'directoryUrl' => null );
+	if ( ! $session || is_wp_error( $session ) ) {
+		return array( 'badges' => array(), 'directoryUrl' => null );
+	}
+	return agend_loop_profile_enrichment( $session, $message, static function () use ( $message ) {
+		$eligibility = agend_loop_dm_request( 'eligibility', array( 'message' => $message ) );
+		return ! is_wp_error( $eligibility ) && true === ( $eligibility['can_start'] ?? null );
+	} );
 }
 
-function agend_loop_profile_enrichment( $session, $message ): array {
+function agend_loop_profile_enrichment( $session, $message, $can_message = null ): array {
 	$result = array( 'badges' => array(), 'directoryUrl' => null );
 	$account = agend_loop_conversation_claims( $session['token'] )['mobile_account_id'] ?? '';
 	if ( ! wp_is_uuid( $account ) ) {
@@ -146,6 +152,10 @@ function agend_loop_profile_enrichment( $session, $message ): array {
 	), $session['token'] );
 	if ( $author !== ( $memberships[0]['user_id'] ?? null ) ) {
 		return $result;
+	}
+
+	if ( $can_message && $author !== ( $session['member'] ?? null ) && $can_message() ) {
+		$result['canMessage'] = true;
 	}
 
 	// The scoped public view already checks approval, publication, expiry and deletion.
