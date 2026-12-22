@@ -1,3 +1,12 @@
+import { ActionIcon } from './action-icon';
+import { SaveActions } from './saved-items';
+import { MessageAttachments } from './attachments';
+import { ReportLoopMessage } from './loop-safety';
+import { MessageAuthor } from './member-profile';
+import { MessageCorrections } from './message-corrections';
+import { MessageContent } from './message-content';
+import { displayName } from './profile-data.mjs';
+
 const React = window.wp.element;
 const quickReactions = ['👍', '❤️', '🎉'];
 const time = new Intl.DateTimeFormat(undefined, {
@@ -7,18 +16,15 @@ const time = new Intl.DateTimeFormat(undefined, {
 	minute: '2-digit',
 });
 
-export function displayName(author) {
-	const name = author?.display_name?.trim();
-	if (!name) return 'Member';
-	if (!/^[\p{L}]+(?:[._][\p{L}]+)+$/u.test(name)) return name;
-	return name
-		.split(/[._]/)
-		.map((part) => part[0].toLocaleUpperCase() + part.slice(1))
-		.join(' ');
-}
-
 export function Message({
 	row,
+	root,
+	decisionAction,
+	onCorrect,
+	canEdit,
+	removePrompt,
+	resolveFile,
+	highlight,
 	grouped,
 	thread,
 	member,
@@ -26,9 +32,11 @@ export function Message({
 	pending,
 	react,
 	select,
+	loadProfile,
+	snapshot,
 }) {
 	const [picker, setPicker] = React.useState(false);
-	const name = displayName(row.author);
+	const name = displayName(row.author) || 'Member';
 	const trigger = React.useRef(null);
 	function toggle(emoji, enabled) {
 		react(row, emoji, enabled);
@@ -40,30 +48,26 @@ export function Message({
 	];
 	return (
 		<article
+			tabIndex={-1}
+			data-highlighted={highlight || undefined}
 			data-message={row.id}
 			className={grouped ? 'loop-continuation' : ''}
 			aria-label={name}
 		>
 			<div className="byline">
 				{!grouped && (
-					<>
-						<span className="initial" aria-hidden="true">
-							{name
-								.split(/\s+/)
-								.slice(0, 2)
-								.map((p) => p[0])
-								.join('')
-								.toLocaleUpperCase()}
-						</span>
-						<strong>{name}</strong>
-					</>
+					<MessageAuthor row={row} loadProfile={loadProfile} snapshot={snapshot} />
 				)}
 				<time dateTime={row.created_at}>
 					{time.format(new Date(row.created_at))}
 				</time>
+				{row.is_edited && <small>Edited</small>}
 			</div>
-			<p>{row.content}</p>
+			<MessageContent root={root} content={row.content} />
+			<MessageAttachments attachments={row.attachments || []} resolve={resolveFile} />
 			<div className="loop-actions">
+				{decisionAction}
+				{snapshot?.channel?.channel_type === 'committee' && <SaveActions root={root} kind="committee" row={row} />}
 				{emojis.map((emoji) => {
 					const matches = row.reactions.filter((r) => r.emoji === emoji),
 						mine = matches.some((r) => r.user_id === member);
@@ -88,12 +92,15 @@ export function Message({
 					<button
 						ref={trigger}
 						type="button"
-						aria-label="Add reaction"
+						className="loop-quiet-action" aria-label="Add reaction"
 						aria-expanded={picker}
 						onClick={() => setPicker(!picker)}
 					>
-						☺︎ +
+						<ActionIcon name="react" />React
 					</button>
+				)}
+				{snapshot?.channel?.channel_type === 'committee' && row.author_id !== member && (
+					<ReportLoopMessage root={root} kind="committee" location={root.dataset.channel} row={row} />
 				)}
 				{picker && !locked && (
 					<span
@@ -136,6 +143,7 @@ export function Message({
 					</button>
 				)}
 			</div>
+			{onCorrect && <MessageCorrections row={row} onCorrect={onCorrect} canEdit={canEdit} removePrompt={removePrompt} />}
 		</article>
 	);
 }

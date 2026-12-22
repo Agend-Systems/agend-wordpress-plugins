@@ -1991,6 +1991,12 @@ if ( ! class_exists( 'WP_REST_Server' ) ) {
 	}
 }
 
+if ( ! function_exists( 'wp_get_session_token' ) ) {
+	function wp_get_session_token(): string {
+		return (string) ( $GLOBALS['agend_test_session_token'] ?? '' );
+	}
+}
+
 if ( ! function_exists( 'wp_is_uuid' ) ) {
 	function wp_is_uuid( $uuid ): bool {
 		return is_string( $uuid ) && 1 === preg_match( '/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/iD', $uuid );

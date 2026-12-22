@@ -1,8 +1,19 @@
+import { enableLocalDrafts } from './local-drafts.mjs';
+import { committeeHistory } from './committee-history.mjs';
+import { correctMessage } from './message-corrections.mjs';
+import { committeeFindDecide } from './committee-find-decide.mjs';
 import { PostgrestClient } from '@supabase/postgrest-js';
 import { RealtimeClient } from '@supabase/realtime-js';
+import { postWordPress } from './wp-rest.mjs';
+import {
+	hideEmailDisplayNames,
+	readProfileEnrichment,
+	readProfilePhoto,
+} from './profile-data.mjs';
 
-const columns =
-	'id,author_id,content,created_at,parent_id,reply_count,thread_status,author:users!messages_author_id_fkey(display_name),reactions:message_reactions(id,emoji,user_id)';
+const authorColumns = 'author:users!messages_author_id_fkey(display_name)';
+const attachmentColumns = 'attachments:message_attachments(id,file_name,file_size,mime_type)';
+const columns = `id,author_id,content,created_at,parent_id,reply_count,thread_status,is_edited,system_event,${authorColumns},${attachmentColumns},reactions:message_reactions(id,emoji,user_id)`;
 const denied = () =>
 	Object.assign(
 		new Error('This conversation is available to committee members.'),
@@ -18,6 +29,7 @@ export function connect(root, notify, status, onDenied) {
 	const endpoints = {
 		session: root.dataset.sessionUrl,
 		post: root.dataset.postUrl,
+		profile: root.dataset.profileUrl,
 	};
 	let session,
 		expires = 0,
@@ -25,53 +37,15 @@ export function connect(root, notify, status, onDenied) {
 		socket,
 		db,
 		closed = false;
-	let visibleMessages = new Set(),
-		visibleReactions = new Set();
-	async function request(path, body, retryNonce = true) {
-		const res = await fetch(endpoints[path], {
-			method: 'POST',
-			credentials: 'same-origin',
-			cache: 'no-store',
-			headers: {
-				'Content-Type': 'application/json',
-				'X-WP-Nonce': root.dataset.nonce,
-			},
-			body: JSON.stringify(body || {}),
-		});
-		if (
-			res.status === 403 &&
-			(
-				await res
-					.clone()
-					.json()
-					.catch(() => ({}))
-			).code === 'rest_cookie_invalid_nonce'
-		) {
-			if (!retryNonce)
-				throw new Error(
-					'Your session could not be refreshed. Please try again.'
-				);
-			const renewed = await fetch(root.dataset.nonceUrl, {
-				credentials: 'same-origin',
-				cache: 'no-store',
-			});
-			const nonce = (await renewed.text()).trim();
-			if (renewed.ok && /^[a-z0-9]{10}$/i.test(nonce)) {
-				root.dataset.nonce = nonce;
-				return request(path, body, false);
-			}
-			if (nonce !== '0' && nonce !== '-1')
-				throw new Error(
-					'Your session could not be refreshed. Please try again.'
-				);
-		}
-		if ([401, 403].includes(res.status)) {
-			onDenied();
+	let visibleMessages = new Set();
+	async function request(path, body, signal) {
+		try {
+			return await postWordPress(root, endpoints[path], body, signal);
+		} catch (error) {
+			if (![401, 403].includes(error.status)) throw error;
+			if (path !== 'profile') onDenied();
 			throw denied();
 		}
-		if (!res.ok)
-			throw new Error('Loop could not complete the request. Please try again.');
-		return res.json();
 	}
 	async function token() {
 		if (closed) throw denied();
@@ -80,6 +54,7 @@ export function connect(root, notify, status, onDenied) {
 			.then((data) => {
 				if (closed) throw denied();
 				session = data;
+				enableLocalDrafts(root, data.draft);
 				expires = Date.now() + Math.max(0, data.expires_in - 60) * 1000;
 				return data.token;
 			})
@@ -106,27 +81,39 @@ export function connect(root, notify, status, onDenied) {
 		for (const table of directory
 			? ['messages', 'channels', 'channel_memberships']
 			: ['messages', 'channels', 'message_reactions', 'channel_memberships']) {
-			const change = { schema: 'public', table, event: '*' };
+			const change = { schema: 'public', table };
 			if (table === 'messages') change.filter = 'channel_id=eq.' + id;
 			if (table === 'channels') change.filter = 'id=eq.' + id;
 			if (table === 'channel_memberships')
 				change.filter = 'user_id=eq.' + session.member;
-			live.on('postgres_changes', change, (event) => {
-				if (
-					table === 'message_reactions' &&
-					!visibleMessages.has(event.new?.message_id) &&
-					!visibleMessages.has(event.old?.message_id) &&
-					!visibleReactions.has(event.old?.id)
-				)
-					return;
-				notify();
-			});
+			for (const event of ['INSERT', 'UPDATE']) {
+				live.on('postgres_changes', { ...change, event }, ({ new: row }) => {
+					if (table === 'message_reactions' && !visibleMessages.has(row?.message_id)) return;
+					if (table === 'messages' || table === 'channel_memberships') document.dispatchEvent(new Event('loop-attention-change'));
+					notify();
+				});
+			}
 		}
 		live.subscribe((state) => {
 			if (closed) return;
 			status(state === 'SUBSCRIBED' ? 'Live' : 'Reconnecting…');
 			if (state === 'SUBSCRIBED') notify();
 		});
+		const invalidations = {
+			schema: 'public',
+			table: 'loop_committee_invalidations',
+			filter: 'channel_id=eq.' + id,
+		};
+		const reconcile = () => {
+			if (!closed) notify();
+		};
+		socket
+			.channel('wp-conversation-invalidations:' + id)
+			.on('postgres_changes', { ...invalidations, event: 'INSERT' }, reconcile)
+			.on('postgres_changes', { ...invalidations, event: 'UPDATE' }, reconcile)
+			.subscribe((state) => {
+				if (state === 'SUBSCRIBED') reconcile();
+			});
 		socket
 			.channel('user:' + session.member, { config: { private: true } })
 			.on('broadcast', { event: 'membership:revoked' }, ({ payload }) => {
@@ -139,7 +126,7 @@ export function connect(root, notify, status, onDenied) {
 		const member = unwrap(
 			await db
 				.from('channel_memberships')
-				.select('channel_id,last_read_at')
+				.select('channel_id,last_read_at,role')
 				.eq('channel_id', id)
 				.eq('user_id', session.member)
 				.maybeSingle()
@@ -148,7 +135,7 @@ export function connect(root, notify, status, onDenied) {
 		const channel = unwrap(
 			await db
 				.from('channels')
-				.select('name,is_locked,is_archived')
+				.select('name,is_locked,is_archived,channel_type')
 				.eq('id', id)
 				.maybeSingle()
 		);
@@ -157,7 +144,7 @@ export function connect(root, notify, status, onDenied) {
 			.from('messages')
 			.select('id,parent_id,created_at', { count: 'exact' })
 			.eq('channel_id', id)
-			.eq('is_deleted', false)
+			.eq('is_deleted', false).is('deleted_at', null)
 			.is('system_event', null)
 			.neq('author_id', session.member);
 		if (member.last_read_at)
@@ -165,70 +152,58 @@ export function connect(root, notify, status, onDenied) {
 		const result = await unread.order('created_at').order('id').limit(1);
 		return {
 			channel,
+			canEditOlderMessages: ['owner', 'admin', 'moderator'].includes(member.role),
 			first: unwrap(result)[0] || null,
 			count: result.count || 0,
 		};
 	}
-	async function snapshot(parent, anchor, summary) {
-		const { channel } = summary;
+	async function snapshot(parent, anchor, summary, current, direction) {
+		const { channel, canEditOlderMessages } = summary;
 		const rootMessage = parent
 			? unwrap(
-					await db
+					await hideEmailDisplayNames(db
 						.from('messages')
-						.select('id,content,thread_status')
+						.select(`id,author_id,content,created_at,thread_status,is_edited,system_event,${authorColumns},${attachmentColumns}`))
 						.eq('channel_id', id)
 						.eq('id', parent)
 						.is('parent_id', null)
-						.eq('is_deleted', false)
+						.eq('is_deleted', false).is('deleted_at', null)
 						.maybeSingle()
 				)
 			: null;
 		if (parent && !rootMessage)
 			return { channel, parent: null, rows: [], member: session.member };
-		let query = db
-			.from('messages')
-			.select(columns)
-			.eq('channel_id', id)
-			.eq('is_deleted', false);
-		query = parent
-			? query.eq('parent_id', parent)
-			: query.is('parent_id', null);
-		let rows = unwrap(
-			await query
-				.order('created_at', { ascending: false })
-				.order('id', { ascending: false })
-				.limit(50)
-		).reverse();
-		if (
-			anchor &&
-			anchor.parent_id === parent &&
-			rows.length === 50 &&
-			anchor.created_at <= rows[0].created_at &&
-			!rows.some((row) => row.id === anchor.id)
-		) {
-			let windowQuery = db
-				.from('messages')
-				.select(columns)
-				.eq('channel_id', id)
-				.eq('is_deleted', false)
-				.gte('created_at', anchor.created_at);
-			windowQuery = parent
-				? windowQuery.eq('parent_id', parent)
-				: windowQuery.is('parent_id', null);
-			rows = unwrap(
-				await windowQuery.order('created_at').order('id').limit(50)
-			);
+		async function fetchRows(mode, cursor, limit, idsOnly = false) {
+			let query = db.from('messages').select(idsOnly ? 'id' : columns)
+				.eq('channel_id', id).eq('is_deleted', false).is('deleted_at', null);
+			if (!idsOnly) query = hideEmailDisplayNames(query);
+			query = parent ? query.eq('parent_id', parent) : query.is('parent_id', null);
+			const ascending = mode === 'from' || mode === 'after';
+			if (cursor) {
+				const op = ascending ? 'gt' : 'lt';
+				const tie = mode === 'from' ? 'gte' : op;
+				query = query.or(`created_at.${op}.${cursor.created_at},and(created_at.eq.${cursor.created_at},id.${tie}.${cursor.id})`);
+			}
+			return unwrap(await query.order('created_at', { ascending }).order('id', { ascending }).limit(limit));
 		}
-		visibleMessages = new Set(rows.map((row) => row.id));
-		visibleReactions = new Set(
-			rows.flatMap((row) => row.reactions.map((reaction) => reaction.id))
-		);
-		return {
-			channel,
-			parent: rootMessage,
-			rows,
-			member: session.member,
-		};
+		const history = await committeeHistory(fetchRows, anchor?.parent_id === parent ? anchor : null, current, direction);
+		visibleMessages = new Set(history.rows.map((row) => row.id));
+		return { channel, parent: rootMessage, member: session.member, canEditOlderMessages, history, rows: history.rows };
+	}
+
+	async function profileRole(authorId, signal) {
+		try {
+			const { data, error } = await db
+				.from('channel_memberships')
+				.select('role')
+				.eq('channel_id', id)
+				.eq('user_id', authorId)
+				.abortSignal(signal)
+				.maybeSingle();
+			return error ? null : data?.role;
+		} catch {
+			return null;
+		}
 	}
 	async function react(row, emoji, enabled) {
 		const table = db.from('message_reactions');
@@ -240,9 +215,28 @@ export function connect(root, notify, status, onDenied) {
 			throw new Error('Your reaction could not be saved.');
 	}
 	return {
+		search: (query, signal) => committeeFindDecide(db, id).search(query, signal),
+		threadDecision: (threadId) => committeeFindDecide(db, id).threadDecision(threadId),
+		saveDecision: (...args) => committeeFindDecide(db, id).saveDecision(...args),
+		async messageAnchor(messageId) {
+			return unwrap(await db.from('messages').select('id,parent_id,created_at')
+				.eq('channel_id', id).eq('id', messageId).eq('is_deleted', false).is('deleted_at', null).is('system_event', null).maybeSingle());
+		},
 		open,
 		snapshot,
 		overview,
+		profile(authorId, messageId, signal) {
+			return {
+				role: profileRole(authorId, signal),
+				photo: readProfilePhoto(db, session?.url, id, authorId, messageId, signal),
+				enrichment: readProfileEnrichment(
+					(body, requestSignal) =>
+						endpoints.profile && request('profile', body, requestSignal),
+					messageId,
+					signal
+				),
+			};
+		},
 		async read(item) {
 			unwrap(
 				await db
@@ -254,7 +248,8 @@ export function connect(root, notify, status, onDenied) {
 			);
 		},
 		react,
-		post: (content, parent) => request('post', { content, parent }),
+		correct: (row, change) => correctMessage(db, 'loop_wp_correct_committee_message', { p_channel_id: id }, row.id, change),
+		post: (content, parent, attachments, requestId) => request('post', { content, parent, attachments, request_id: requestId }),
 		close() {
 			closed = true;
 			if (socket) {
