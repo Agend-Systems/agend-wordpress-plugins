@@ -65,7 +65,7 @@ Your first catch-up shows the previous seven days. A visit uses the same snapsho
 
 ### Save a message or file
 
-Open **Save for later** on a committee message or private message and choose the message or an attached file. Return to **My Committees → Saved for later** to open the message, download a file or remove it from your list. Saved items are private to you. WordPress checks your access to the source again when you return. If an older saved message has become unavailable, you can still read the rest of the conversation while you have access.
+Select **Save** on a committee message or private message. To save an attachment separately, open **Save files** and choose the file. Return to **My Committees → Saved for later** to open the message, download a file or remove it from your list. Saved items are private to you. WordPress checks your access to the source again when you return. If an older saved message has become unavailable, you can still read the rest of the conversation while you have access.
 
 ### Correct a message you sent
 

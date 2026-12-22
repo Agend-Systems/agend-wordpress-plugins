@@ -1,3 +1,4 @@
+import { ActionIcon } from './action-icon';
 import { postWordPress } from './wp-rest.mjs';
 
 const React = window.wp.element;
@@ -144,8 +145,8 @@ export function useAttachments(upload, scope, disabled, store) {
 
 export function AttachmentPicker({ draft, disabled }) {
 	return <div className="loop-attachment-picker">
-		<label className="loop-attachment-input">
-			<span>Attach</span>
+		<label className="loop-attachment-input" title="Attach files">
+			<span><ActionIcon name="attach" /></span>
 			<input type="file" aria-label="Attach files" multiple accept={acceptedTypes.join(',')} disabled={disabled || draft.uploading || draft.count >= maximumFiles}
 				onChange={(event) => {
 					draft.add(event.target.files);

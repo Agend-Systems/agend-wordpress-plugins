@@ -106,7 +106,7 @@ export function MentionPicker({ root, composer, value, onChange, disabled = fals
 				className="back"
 				disabled={disabled}
 				aria-expanded={!disabled && request !== null}
-				aria-label="Mention member"
+				aria-label="Mention member" title="Mention member"
 				aria-controls={request ? chooser : undefined}
 				onClick={() => {
 					if (request) {
@@ -128,7 +128,7 @@ export function MentionPicker({ root, composer, value, onChange, disabled = fals
 					setRequest({ start: index + prefix.length - 1, end: index + prefix.length, text: '' });
 				}}
 			>
-				@ Mention
+				@
 			</button>
 			{request && !disabled && (
 				<div id={chooser} className="loop-mention-options" aria-label="Committee members"

@@ -1,3 +1,4 @@
+import { ActionIcon } from './action-icon';
 import { displayName } from './profile-data.mjs';
 import { postWordPress } from './wp-rest.mjs';
 
@@ -109,13 +110,13 @@ export function ReportLoopMessage({ root, kind, location, row, author }) {
 	if (!root.dataset.safetyUrl || typeof row.content !== 'string') return null;
 
 	return <>
-		<button type="button" ref={trigger} className="loop-safety-trigger" onClick={() => {
+		<button type="button" ref={trigger} aria-label="Report message" className="loop-safety-trigger loop-quiet-action" onClick={() => {
 			setSent(false);
 			setMessage({
 				id: row.id, content: row.content, sentAt: row.created_at,
 				author: author ?? displayName(row.author) ?? 'Member',
 			});
-		}}>Report message</button>
+		}}><ActionIcon name="report" />Report</button>
 		{sent && <span role="status">Report sent for moderation.</span>}
 		{message && <ReportDialog root={root} kind={kind} location={location} message={message} submit={() => setSent(true)} onClose={() => {
 			setMessage(null);

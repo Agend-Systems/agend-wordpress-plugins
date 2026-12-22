@@ -1,3 +1,4 @@
+import { ActionIcon } from './action-icon';
 import { postWordPress } from './wp-rest.mjs';
 import { resolveLoopAttachment } from './attachments';
 import { attentionMessageUrl } from './attention-data.mjs';
@@ -32,17 +33,19 @@ function SaveButton({ root, kind, message, file }) {
 		<>
 			<button
 				type="button"
+				className="loop-quiet-action"
 				disabled={state === 'busy'}
 				onClick={save}
 				aria-label={state === 'saved' ? noun + ' saved for later' : 'Save ' + noun + ' for later'}
 			>
+				{!file && <ActionIcon name={state === 'saved' ? 'saved' : 'save'} />}
 				{state === 'saved'
 					? 'Saved'
 					: state === 'busy'
 						? 'Saving…'
 						: file
 							? 'Save ' + noun
-							: 'Save message'}
+							: 'Save'}
 			</button>
 			<span role="status" className="loop-sr-announcement">
 				{state === 'saved' ? noun + ' saved for later.' : ''}
@@ -55,13 +58,17 @@ function SaveButton({ root, kind, message, file }) {
 export function SaveActions({ root, kind, row }) {
 	if (!root.dataset.savedUrl) return null;
 	return (
-		<details className="loop-save-actions">
-			<summary>Save for later</summary>
+		<>
 			<SaveButton root={root} kind={kind} message={row.id} />
-			{row.attachments?.map((file) => (
-				<SaveButton key={file.id} root={root} kind={kind} message={row.id} file={file} />
-			))}
-		</details>
+			{row.attachments?.length > 0 && (
+				<details className="loop-save-actions">
+					<summary>Save files</summary>
+					{row.attachments.map((file) => (
+						<SaveButton key={file.id} root={root} kind={kind} message={row.id} file={file} />
+					))}
+				</details>
+			)}
+		</>
 	);
 }
 

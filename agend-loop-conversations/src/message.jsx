@@ -1,3 +1,4 @@
+import { ActionIcon } from './action-icon';
 import { SaveActions } from './saved-items';
 import { MessageAttachments } from './attachments';
 import { ReportLoopMessage } from './loop-safety';
@@ -67,9 +68,6 @@ export function Message({
 			<div className="loop-actions">
 				{decisionAction}
 				{snapshot?.channel?.channel_type === 'committee' && <SaveActions root={root} kind="committee" row={row} />}
-				{snapshot?.channel?.channel_type === 'committee' && row.author_id !== member && (
-					<ReportLoopMessage root={root} kind="committee" location={root.dataset.channel} row={row} />
-				)}
 				{emojis.map((emoji) => {
 					const matches = row.reactions.filter((r) => r.emoji === emoji),
 						mine = matches.some((r) => r.user_id === member);
@@ -94,12 +92,15 @@ export function Message({
 					<button
 						ref={trigger}
 						type="button"
-						aria-label="Add reaction"
+						className="loop-quiet-action" aria-label="Add reaction"
 						aria-expanded={picker}
 						onClick={() => setPicker(!picker)}
 					>
-						☺︎ +
+						<ActionIcon name="react" />React
 					</button>
+				)}
+				{snapshot?.channel?.channel_type === 'committee' && row.author_id !== member && (
+					<ReportLoopMessage root={root} kind="committee" location={root.dataset.channel} row={row} />
 				)}
 				{picker && !locked && (
 					<span

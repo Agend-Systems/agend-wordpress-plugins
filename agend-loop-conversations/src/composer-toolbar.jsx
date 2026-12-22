@@ -1,3 +1,4 @@
+import { ActionIcon } from './action-icon';
 import { changeSelection } from './composer-format.mjs';
 import { webUrl } from './message-content.mjs';
 
@@ -51,8 +52,8 @@ export function ComposerToolbar({ field, value, onChange, onFormat, disabled, ch
 	return <>
 		<div className="loop-compose-tools" role="group" aria-label="Message tools">
 			<button type="button" disabled={disabled} aria-label="Bold" title="Bold" onClick={() => update('bold')}><strong>B</strong></button>
-			<button type="button" disabled={disabled} aria-label="Bulleted list" title="Bulleted list" onClick={() => update('list')}>☷ List</button>
-			<button type="button" disabled={disabled} aria-expanded={!!link} onClick={link ? closeLink : openLink}>Link</button>
+			<button type="button" disabled={disabled} aria-label="Bulleted list" title="Bulleted list" onClick={() => update('list')}><ActionIcon name="list" /></button>
+			<button type="button" disabled={disabled} aria-expanded={!!link} onClick={link ? closeLink : openLink} aria-label="Link" title="Link"><ActionIcon name="link" /></button>
 			{children}
 		</div>
 		{link && <div className="loop-link-fields" role="group" aria-label="Insert link" onKeyDown={(e) => {

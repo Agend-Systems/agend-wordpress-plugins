@@ -606,3 +606,93 @@
 .loop-save-actions summary { font-size: .85em; }
 .loop-save-actions button, .agend-conversation-saved li > * { margin: .3rem .5rem .3rem 0; }
 .agend-conversation-saved { margin-block: 1rem; }
+
+.agend-conversation .loop-actions button.loop-quiet-action,
+.agend-conversation button.loop-quiet-action,
+.loop-dm-transcript button.loop-quiet-action,
+.loop-compose .loop-compose-tools :is(button, .loop-attachment-input) {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	gap: 0.35rem;
+	box-sizing: border-box;
+	color: inherit;
+	background: transparent;
+	border: 0;
+	border-radius: 0.45rem;
+	font: inherit;
+	font-size: 0.85rem;
+	font-weight: 500;
+	padding: 0.3rem 0.45rem;
+	min-height: 2.15rem;
+	margin: 0;
+	line-height: 1.3;
+}
+.loop-quiet-action svg,
+.loop-compose-tools svg {
+	flex: none;
+	vertical-align: middle;
+}
+.agend-conversation .loop-actions {
+	gap: 0.2rem;
+	margin-top: 0.25rem;
+	align-items: flex-start;
+}
+.agend-conversation .loop-actions button.loop-quiet-action {
+	color: color-mix(in srgb, currentColor 80%, transparent);
+}
+.loop-compose .loop-compose-tools {
+	gap: 0.125rem;
+}
+.loop-compose .loop-compose-tools :is(button, .loop-attachment-input) {
+	width: 2.25rem;
+	height: 2.25rem;
+	font-size: 1rem;
+	cursor: pointer;
+}
+.loop-compose-tools .loop-attachment-picker {
+	margin-inline-start: 0.25rem;
+	border-inline-start: 1px solid var(--line);
+	padding-inline-start: 0.4rem;
+}
+.loop-compose-tools .loop-attachment-input span {
+	display: flex;
+}
+.agend-conversation button.loop-quiet-action:is(:hover, [aria-expanded='true']),
+.loop-dm-transcript button.loop-quiet-action:hover,
+.loop-compose
+	.loop-compose-tools
+	:is(button, .loop-attachment-input):is(:hover, [aria-expanded='true']) {
+	background: color-mix(in srgb, currentColor 8%, transparent);
+}
+.loop-quiet-action:focus-visible,
+.loop-compose-tools button:focus-visible,
+.loop-attachment-input:focus-within {
+	outline: 2px solid currentColor;
+	outline-offset: 1px;
+}
+.loop-save-actions {
+	max-width: 100%;
+	overflow-wrap: anywhere;
+}
+.loop-save-actions button {
+	white-space: normal;
+	overflow-wrap: anywhere;
+	max-width: 100%;
+}
+.loop-actions [aria-label='Choose a reaction'] {
+	flex-basis: 100%;
+	display: flex;
+	flex-wrap: wrap;
+	gap: 0.25rem;
+}
+@media (max-width: 600px) {
+	.agend-conversation .loop-actions button.loop-quiet-action {
+		min-height: 44px;
+		padding-inline: 0.3rem;
+	}
+	.loop-compose .loop-compose-tools :is(button, .loop-attachment-input) {
+		min-height: 44px;
+		width: 2.5rem;
+	}
+}

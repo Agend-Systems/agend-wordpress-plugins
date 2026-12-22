@@ -31,6 +31,7 @@ const reads = [];
 let messages = [];
 const corrections = [];
 const reports = [];
+const saves = [];
 let blockedByViewer = false;
 let blockedByPeer = false;
 let unread = false;
@@ -95,6 +96,10 @@ const server = createServer(async (request, response) => {
 		if (path === '/committee/session' || path === '/dms/session') return send(response, sessions);
 		if (path === '/committee/profile') return send(response, { badges: [], canMessage: body.message === source });
 		if (!allowed) return send(response, { code: 'private_conversation_unavailable' }, 403);
+		if (path === '/committee/save') {
+			saves.push(body);
+			return send(response, { ok: true });
+		}
 		if (path === '/dms/inbox' && pagedInbox.length) {
 			if (body.beforeConversationId && denyNextInboxPage) {
 				return send(response, { code: 'private_conversation_unavailable' }, 403);
@@ -125,7 +130,7 @@ const server = createServer(async (request, response) => {
 	}
 	if (path !== '/') return response.writeHead(404).end();
 	const inInbox = url.searchParams.has('loop_inbox');
-	const committee = `<div class="agend-conversation" data-channel="${channel}" data-permalink="${origin}/" data-session-url="${origin}/committee/session" data-profile-url="${origin}/committee/profile" data-safety-url="${origin}/safety" data-nonce="fixture"></div>`;
+	const committee = `<div class="agend-conversation" data-channel="${channel}" data-permalink="${origin}/" data-session-url="${origin}/committee/session" data-saved-url="${origin}/committee/save" data-profile-url="${origin}/committee/profile" data-safety-url="${origin}/safety" data-nonce="fixture"></div>`;
 	response.writeHead(200, { 'Content-Type': 'text/html' }).end(`<!doctype html><meta name="viewport" content="width=device-width, initial-scale=1">
 		<link rel="stylesheet" href="/conversation.css"><script src="/react.js"></script><script src="/react-dom.js"></script>
 		<main ${inInbox ? 'class="agend-loop-dm-page"' : ''}>
@@ -155,6 +160,14 @@ const server = createServer(async (request, response) => {
 		const discussion = committee.getByRole('textbox', { name: 'Write a message' });
 		await discussion.fill('Keep my committee draft');
 		await committee.getByText('Live', { exact: true }).waitFor();
+		const actions = committee.locator('[data-message="' + source + '"] .loop-actions');
+		const saveMessage = actions.getByRole('button', { name: 'Save message for later' });
+		await saveMessage.waitFor();
+		assert.deepEqual(await actions.locator('.loop-quiet-action').allTextContents(), ['Save', 'React', 'Report']);
+		assert.equal(await actions.locator('summary').count(), 0);
+		await saveMessage.click();
+		await actions.getByText('Saved', { exact: true }).waitFor();
+		assert.deepEqual(saves, [{ operation: 'save', kind: 'committee', message_id: source }]);
 		const committeeTopic = `realtime:wp-conversation:${channel}`;
 		const expected = {
 			messages: `channel_id=eq.${channel}`,
