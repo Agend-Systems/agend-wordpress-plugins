@@ -15,8 +15,52 @@
 	min-width: 0;
 	overflow-wrap: anywhere;
 }
-.loop-attachment-drafts button {
-	margin-inline-start: .5rem;
+.loop-compose .loop-attachment-drafts,
+.loop-compose .loop-attachment-notice {
+	grid-column: 1 / -1;
+	min-width: 0;
+	margin: 0;
+	font-size: .875rem;
+}
+.loop-compose .loop-attachment-drafts {
+	display: flex;
+	flex-wrap: wrap;
+	padding: 0;
+}
+.loop-compose .loop-attachment-drafts li {
+	display: grid;
+	grid-template-columns: auto minmax(0, 1fr) auto;
+	align-items: center;
+	gap: .5rem;
+	box-sizing: border-box;
+	max-width: 100%;
+	margin: 0;
+	padding-inline: .65rem .2rem;
+	background: color-mix(in srgb, currentColor 5%, transparent);
+	border: 1px solid color-mix(in srgb, currentColor 16%, transparent);
+	border-radius: .6rem;
+}
+.loop-attachment-drafts li span {
+	overflow-wrap: anywhere;
+	padding-block: .35rem;
+}
+.loop-compose .loop-attachment-drafts button {
+	width: auto;
+	min-height: 2.25rem;
+	padding: .35rem .5rem;
+	font: inherit;
+	white-space: nowrap;
+	color: inherit;
+	background: transparent;
+	border: 0;
+	border-radius: .4rem;
+	cursor: pointer;
+}
+.loop-compose .loop-attachment-drafts button:is(:hover, :focus-visible) {
+	background: color-mix(in srgb, currentColor 9%, transparent);
+}
+@media (max-width: 600px) {
+	.loop-compose .loop-attachment-drafts button { min-height: 44px; }
 }
 .loop-compose .loop-attachment-input {
 	position: relative;

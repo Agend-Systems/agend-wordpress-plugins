@@ -153,14 +153,20 @@ export function AttachmentPicker({ draft, disabled }) {
 					event.target.value = '';
 				}} />
 		</label>
-		{draft.count > 0 && <ul className="loop-attachment-drafts">
+	</div>;
+}
+
+export function AttachmentDrafts({ draft, disabled }) {
+	return <>
+		{draft.count > 0 && <ul className="loop-attachment-drafts" aria-label="Selected files">
 			{draft.files.map(({ file, key }) => <li key={key}>
-				<span>{file.name}</span>
+				<ActionIcon name="attach" />
+				<span dir="auto">{file.name}</span>
 				<button type="button" disabled={disabled || draft.uploading} aria-label={`Remove ${file.name}`} onClick={() => draft.remove(key)}>Remove</button>
 			</li>)}
 		</ul>}
-		{draft.notice && <p role="status">{draft.notice}</p>}
-	</div>;
+		{draft.notice && <p className="loop-attachment-notice" role="status">{draft.notice}</p>}
+	</>;
 }
 
 function MessageAttachment({ attachment, resolve }) {

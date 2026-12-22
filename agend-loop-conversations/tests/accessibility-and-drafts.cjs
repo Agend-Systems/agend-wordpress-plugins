@@ -9,7 +9,7 @@ const root = dirname(__dirname);
 const reactRoot = process.env.WP_TEST_REACT_ROOT || join(root, '../node_modules');
 const react = readFileSync(join(reactRoot, 'react/umd/react.production.min.js'));
 const reactDom = readFileSync(join(reactRoot, 'react-dom/umd/react-dom.production.min.js'));
-const css = readFileSync(join(root, 'conversation.css'));
+const css = ['attachments.css', 'conversation.css'].map((name) => readFileSync(join(root, name), 'utf8')).join('\n');
 const { outputFiles: [fixture] } = buildSync({
 	stdin: {
 		resolveDir: root,
@@ -162,6 +162,39 @@ async function checkDrafts(context, origin, first) {
 	assert.equal(await draftInput(first).inputValue(), '');
 }
 
+async function checkAttachmentLayout(page) {
+	const tools = page.getByRole('group', { name: 'Message tools' });
+	const picker = page.getByLabel('Attach files');
+	const names = ['ai-agents-setup.jpeg', 'committee-' + 'a'.repeat(140) + '.jpeg'];
+	await tools.getByRole('button', { name: 'Link', exact: true }).click();
+	await page.getByLabel('Web address').fill('https://example.org/');
+	for (const width of [960, 390, 320]) {
+		await page.setViewportSize({ width, height: 840 });
+		const initialHeight = (await tools.boundingBox()).height;
+		await picker.setInputFiles(names.map((name) => ({
+			name, mimeType: 'image/jpeg', buffer: Buffer.from('fixture'),
+		})));
+		const files = page.locator('.loop-attachment-drafts');
+		await files.waitFor();
+		assert.equal((await tools.boundingBox()).height, initialHeight);
+		assert.ok(await files.evaluate((list) => list.scrollWidth <= list.clientWidth));
+		for (const name of names) {
+			const remove = page.getByRole('button', { name: 'Remove ' + name });
+			assert.ok(await remove.evaluate((button) => {
+				const range = document.createRange();
+				range.selectNodeContents(button);
+				const rect = button.getBoundingClientRect();
+				return range.getClientRects().length === 1 && rect.right <= window.innerWidth;
+			}));
+			await remove.click();
+		}
+		assert.equal(await files.count(), 0);
+		assert.equal(await page.getByLabel('Web address').inputValue(), 'https://example.org/');
+	}
+	await page.getByRole('button', { name: 'Cancel', exact: true }).click();
+	await page.setViewportSize({ width: 390, height: 840 });
+}
+
 (async () => {
 	await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
 	const origin = `http://127.0.0.1:${server.address().port}`;
@@ -170,6 +203,10 @@ async function checkDrafts(context, origin, first) {
 		const context = await browser.newContext({ viewport: { width: 390, height: 840 } });
 		const page = await context.newPage();
 		await page.goto(origin);
+		await draftInput(page).waitFor();
+		await checkAttachmentLayout(page);
+		console.log('Attachment layout and removal passed with link fields open at 960, 390 and 320 px.');
+		await page.reload();
 		await draftInput(page).waitFor();
 		await checkAccessibility(page);
 		console.log('Keyboard entry and browser accessibility tree passed. Only a new reply announced.');

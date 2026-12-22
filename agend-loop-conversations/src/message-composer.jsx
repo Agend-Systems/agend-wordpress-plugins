@@ -1,4 +1,4 @@
-import { AttachmentPicker, uploadLoopAttachment, useAttachments } from './attachments';
+import { AttachmentDrafts, AttachmentPicker, uploadLoopAttachment, useAttachments } from './attachments';
 import { ComposerToolbar } from './composer-toolbar';
 import { MentionPicker, encodeMentions, clearMentionDraft } from './attention';
 import { readDraft, writeDraft } from './local-drafts.mjs';
@@ -76,6 +76,7 @@ export function MessageComposer({ root, targetKind, targetId, draftKey, field, v
 			<AttachmentPicker draft={files} disabled={busy} />
 			{mentions && <MentionPicker draftKey={draftKey} root={root} composer={field} value={value} onChange={change} disabled={busy} />}
 		</ComposerToolbar>
+		<AttachmentDrafts draft={files} disabled={busy} />
 		<textarea aria-label={label} placeholder={label + '…'} ref={field} maxLength={10000} rows={privateMessage ? 3 : 2} readOnly={busy}
 			value={value} onChange={(e) => change(e.target.value)} onPaste={files.paste} />
 		{error && <p role="alert">{error}</p>}
