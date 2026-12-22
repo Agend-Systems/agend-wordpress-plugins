@@ -15,7 +15,7 @@ const reactRoot = process.env.WP_TEST_REACT_ROOT || join(__dirname, '../../node_
 const react = readFileSync(join(reactRoot, 'react/umd/react.production.min.js'));
 const reactDom = readFileSync(join(reactRoot, 'react-dom/umd/react-dom.production.min.js'));
 const bundle = readFileSync(process.env.WP_TEST_CONVERSATION_BUNDLE || join(__dirname, '../conversation.js'));
-const css = readFileSync(join(__dirname, '../conversation.css'));
+const css = ['conversation.css', 'attachments.css'].map((file) => readFileSync(join(__dirname, '..', file), 'utf8')).join('\n');
 
 const rows = Array.from({ length: 53 }, (_, index) => ({
 	id: 'a0000000-0000-4000-8000-' + String(index + 1).padStart(12, '0'),
@@ -107,8 +107,8 @@ const server = createServer(async (request, response) => {
 		case '/': {
 			const shared = `data-saved-url="${origin}/saved-items" data-attachments-url="${origin}/attachments" data-inbox-url="${origin}/?loop_inbox=1" data-nonce="fixture"`;
 			const placement = url.searchParams.has('loop_inbox')
-				? `<div data-loop-dm="inbox" data-endpoint="${origin}/dms/" ${shared}></div>`
-				: `<div data-loop-saved ${shared}></div>`;
+				? `<div class="agend-loop-dm" data-loop-dm="inbox" data-endpoint="${origin}/dms/" ${shared}></div>`
+				: `<div class="agend-conversation-saved" data-loop-saved ${shared}></div>`;
 			return response.writeHead(200, { 'Content-Type': 'text/html' }).end(`<!doctype html>
 				<html lang="en"><meta charset="utf-8"><title>Saved items fixture</title>
 				<link rel="stylesheet" href="/conversation.css"><script src="/react.js"></script><script src="/react-dom.js"></script>

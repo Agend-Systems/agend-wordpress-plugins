@@ -24,7 +24,7 @@ const reactScripts = ['react', 'react-dom'].map((name) => {
 	const base = process.env.WP_TEST_REACT_ROOT || join(__dirname, '../../node_modules');
 	return readFileSync(join(base, name, 'umd', `${name}.production.min.js`));
 });
-const css = readFileSync(join(__dirname, '../conversation.css'));
+const css = ['conversation.css', 'attachments.css'].map((file) => readFileSync(join(__dirname, '..', file), 'utf8')).join('\n');
 const script = readFileSync(process.env.WP_TEST_CONVERSATION_BUNDLE || join(__dirname, '../conversation.js'));
 const attempts = [];
 const reads = [];
@@ -40,7 +40,7 @@ let pagedInbox = [];
 let denyNextInboxPage = false;
 let committeeRows = [
 	{ id: source, author_id: recipient, author: { display_name: 'Alex River' }, reactions: [{ id: firstId, emoji: '👍', user_id: recipient }], content: 'Hello committee', created_at: sent.created_at },
-	{ id: otherSource, author_id: channel, author: { display_name: 'Taylor Rowe' }, reactions: [], content: 'Other committee post', created_at: reply.created_at },
+	{ id: otherSource, author_id: channel, author: { display_name: 'Taylor Rowe' }, reactions: [], content: '## Other committee post\n\n- First\n- Second', created_at: reply.created_at },
 ];
 let origin;
 
@@ -57,6 +57,7 @@ const server = createServer(async (request, response) => {
 	if (path === '/conversation.js') return response.writeHead(200, { 'Content-Type': 'text/javascript' }).end(script);
 	if (path === '/conversation.css') return response.writeHead(200, { 'Content-Type': 'text/css' }).end(css);
 	if (path === '/rest/v1/channel_memberships') return send(response, [{ channel_id: channel, last_read_at: '2026-12-07T10:00:00Z', role: 'member' }]);
+	if (path === '/rest/v1/rpc/wordpress_loop_committee_people') return send(response, [{ id: recipient, display_name: 'Alex River' }]);
 	if (path === '/rest/v1/channels') return send(response, [{ name: 'Test Committee', is_locked: false, is_archived: false, channel_type: 'committee' }]);
 	if (path === '/rest/v1/rpc/loop_wp_correct_dm') {
 		let raw = '';
@@ -158,11 +159,23 @@ const server = createServer(async (request, response) => {
 		await page.goto(origin);
 		const committee = page.getByRole('region', { name: 'Committee conversation' });
 		const discussion = committee.getByRole('textbox', { name: 'Write a message' });
+		await committee.getByRole('button', { name: 'Mention member' }).click();
+		const suggestion = committee.locator('[data-loop-mention-result]').first();
+		await suggestion.waitFor({ timeout: 5000 });
+		assert.ok((await suggestion.boundingBox()).width > 150);
+		await suggestion.click();
+		assert.equal((await discussion.inputValue()).trim(), '@Alex River');
 		await discussion.fill('Keep my committee draft');
 		await committee.getByText('Live', { exact: true }).waitFor();
 		const actions = committee.locator('[data-message="' + source + '"] .loop-actions');
 		const saveMessage = actions.getByRole('button', { name: 'Save message for later' });
 		await saveMessage.waitFor();
+		await committee.locator('.loop-message-heading').first().waitFor();
+		assert.equal(await committee.locator('.loop-message-heading').first().textContent(), 'Other committee post');
+		assert.equal(await committee.locator('article li').count(), 2);
+		const searchField = await committee.getByRole('searchbox').boundingBox();
+		const searchButton = await committee.getByRole('button', { name: 'Search', exact: true }).boundingBox();
+		assert.ok(Math.abs(searchField.y - searchButton.y) < 4);
 		assert.deepEqual(await actions.locator('.loop-quiet-action').allTextContents(), ['Save', 'React', 'Report']);
 		assert.equal(await actions.locator('summary').count(), 0);
 		await saveMessage.click();

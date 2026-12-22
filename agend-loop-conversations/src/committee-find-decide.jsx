@@ -47,7 +47,7 @@ export function CommitteeSearch({ search, onOpen }) {
 		<div className="loop-committee-search">
 			<form role="search" aria-label="Search this committee" onSubmit={submit}>
 				<label>
-					Search this committee
+					<span>Search this committee</span>
 					<input
 						type="search"
 						value={query}

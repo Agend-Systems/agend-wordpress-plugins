@@ -417,6 +417,7 @@ function Conversation({ root }) {
 		return (
 			<p role="status">This conversation is available to committee members.</p>
 		);
+	const loading = data?.key !== key && !notice;
 	const history = data?.key === key ? data.history : null;
 	const rows = history?.rows || [];
 	const itemName = thread ? 'replies' : 'posts';
@@ -470,32 +471,34 @@ function Conversation({ root }) {
 					</blockquote>
 					{mayCorrect(thread) && <MessageCorrections key={thread.id} row={thread} onCorrect={correct} canEdit={mayEdit(thread)}
 						removePrompt="Remove this post? The thread will no longer be visible in the committee." />}
-					{data.channel.channel_type === 'committee' && <SaveActions root={root} kind="committee" row={thread} />}
-					<button
-						type="button"
-						className="back copy-link"
-						onClick={async () => {
-							const url = conversationUrl(
-								root.dataset.permalink,
-								root.dataset.channel,
-								thread.id
-							);
-							try {
-								await navigator.clipboard.writeText(url);
-								setLinkStatus('Thread link copied.');
-							} catch {
-								setLinkStatus(url);
-							}
-						}}
-					>
-						Copy thread link
-					</button>
-					{data.channel.channel_type === 'committee' && (
-						<div key={thread.id} className="loop-thread-preferences">
-							<ThreadFollow root={root} threadId={thread.id} />
-							<ThreadMute root={root} threadId={thread.id} />
-						</div>
-					)}
+					<div className="loop-thread-tools">
+						{data.channel.channel_type === 'committee' && <SaveActions root={root} kind="committee" row={thread} />}
+						<button
+							type="button"
+							className="back copy-link"
+							onClick={async () => {
+								const url = conversationUrl(
+									root.dataset.permalink,
+									root.dataset.channel,
+									thread.id
+								);
+								try {
+									await navigator.clipboard.writeText(url);
+									setLinkStatus('Thread link copied.');
+								} catch {
+									setLinkStatus(url);
+								}
+							}}
+						>
+							Copy thread link
+						</button>
+						{data.channel.channel_type === 'committee' && (
+							<div key={thread.id} className="loop-thread-preferences">
+								<ThreadFollow root={root} threadId={thread.id} />
+								<ThreadMute root={root} threadId={thread.id} />
+							</div>
+						)}
+					</div>
 					{data.decision?.decision && <ThreadDecision root={root} decision={data.decision.decision} onOpen={openMessage}
 						editAction={data.decision.can_manage && data.decision.decision.source_available === false
 							? <DecisionAction row={data.decision.decision} decision={data.decision.decision} roster={data.decision.roster} onSave={saveDecision} />
@@ -531,7 +534,8 @@ function Conversation({ root }) {
 				{historyButton('earlier', 'Load earlier ' + itemName)}
 			</div>}
 			<LiveAnnouncement rows={rows} view={data?.view} ready={Boolean(history)} quiet={data?.pagingHistory || history?.hasNewer} member={data?.member} replies={Boolean(thread)} />
-			<div className="messages" ref={list} aria-busy={Boolean(paging)}>
+			<div className="messages" ref={list} aria-busy={loading || Boolean(paging)}>
+				{loading && <p role="status">{thread ? 'Loading replies…' : 'Loading conversation…'}</p>}
 				{rows.map((row, index) => {
 					const marker = !target.current && anchor.current?.id === row.id;
 					const prior = rows[index - 1];

@@ -38,6 +38,10 @@ export function ComposerToolbar({ field, value, onChange, onFormat, disabled, ch
 		setLink({ label: text, url: webUrl(text) || '' });
 		setError('');
 	}
+	function changeLink(fields) {
+		setError('');
+		setLink({ ...link, ...fields });
+	}
 	function insertLink() {
 		const url = webUrl(link.url.trim());
 		const label = link.label.trim() || url;
@@ -60,8 +64,8 @@ export function ComposerToolbar({ field, value, onChange, onFormat, disabled, ch
 			if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeLink(); }
 			if (e.key === 'Enter' && e.target.tagName === 'INPUT') { e.preventDefault(); insertLink(); }
 		}}>
-			<label>Web address<input ref={address} type="text" inputMode="url" value={link.url} onChange={(e) => setLink({ ...link, url: e.target.value })} /></label>
-			<label>Link text<input value={link.label} onChange={(e) => setLink({ ...link, label: e.target.value, labelEdited: true })} /></label>
+			<label>Web address<input ref={address} type="text" inputMode="url" value={link.url} onChange={(e) => changeLink({ url: e.target.value })} /></label>
+			<label>Link text<input value={link.label} onChange={(e) => changeLink({ label: e.target.value, labelEdited: true })} /></label>
 			<button type="button" onClick={insertLink}>Insert link</button>
 			<button type="button" onClick={closeLink}>Cancel</button>
 		</div>}

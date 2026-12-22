@@ -33,7 +33,13 @@ export function MessageContent({ content, root }) {
 		lines = [];
 	}
 	for (const line of (content ?? '').split(/\r?\n/)) {
-		if (line.startsWith('- ')) {
+		const heading = /^#{1,6}[ \t]+(\S.*)$/.exec(line);
+		if (heading) {
+			flush();
+			blocks.push(<p key={blocks.length} className="loop-message-heading">{renderParts(formatMessage(heading[1]), names)}</p>);
+		} else if (!line.trim()) {
+			flush();
+		} else if (line.startsWith('- ')) {
 			if (lines.length) flush();
 			items.push(line.slice(2));
 		} else {

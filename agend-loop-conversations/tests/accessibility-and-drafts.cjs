@@ -167,7 +167,11 @@ async function checkAttachmentLayout(page) {
 	const picker = page.getByLabel('Attach files');
 	const names = ['ai-agents-setup.jpeg', 'committee-' + 'a'.repeat(140) + '.jpeg'];
 	await tools.getByRole('button', { name: 'Link', exact: true }).click();
+	await page.getByRole('button', { name: 'Insert link', exact: true }).click();
+	const invalidAddress = page.getByText(/Enter an http or https address/);
+	await invalidAddress.waitFor();
 	await page.getByLabel('Web address').fill('https://example.org/');
+	await invalidAddress.waitFor({ state: 'detached' });
 	for (const width of [960, 390, 320]) {
 		await page.setViewportSize({ width, height: 840 });
 		const initialHeight = (await tools.boundingBox()).height;
