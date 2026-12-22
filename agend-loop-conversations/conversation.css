@@ -552,6 +552,24 @@
 	padding: .25em .4em;
 	font-size: .875em;
 }
+.agend-conversation .loop-message-corrections form {
+	display: block;
+	padding: .75rem 0;
+}
+.agend-conversation .loop-message-corrections button {
+	font: inherit;
+	font-size: .875em;
+	background: transparent;
+	color: inherit;
+	border: 1px solid var(--line);
+	padding: .45rem .6rem;
+	border-radius: .4rem;
+	min-height: 2.5rem;
+}
+.agend-conversation .loop-message-corrections button[type='submit'] {
+	background: var(--accent);
+	color: white;
+}
 .loop-message-corrections form {
 	margin-block: .5rem;
 }
