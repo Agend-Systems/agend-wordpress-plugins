@@ -47,7 +47,7 @@ final class Agend_Old_Membership_Orders_Store {
 	/** Adds an item once. */
 	public static function add( int $order_id, array $change, string $currency, int $owner ): bool {
 		global $wpdb;
-		return false !== $wpdb->query( $wpdb->prepare( 'INSERT IGNORE INTO ' . self::table() . ' (order_id, change_key, kind, amount, currency, owner_id, found_at) VALUES (%d, %s, %s, %f, %s, %d, %s)', $order_id, $change['key'], $change['kind'], $change['amount'], $currency, $owner, current_time( 'mysql', true ) ) );
+		return false !== $wpdb->query( $wpdb->prepare( 'INSERT IGNORE INTO ' . self::table() . ' (order_id, change_key, kind, amount, currency, owner_id, found_at) VALUES (%d, %s, %s, %s, %s, %d, %s)', $order_id, $change['key'], $change['kind'], number_format( (float) $change['amount'], 8, '.', '' ), $currency, $owner, current_time( 'mysql', true ) ) );
 	}
 
 	/** Lists items, open ones first. */
