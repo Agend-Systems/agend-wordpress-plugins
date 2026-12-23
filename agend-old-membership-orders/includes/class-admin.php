@@ -79,6 +79,7 @@ final class Agend_Old_Membership_Orders_Admin {
 			'paid'     => array( __( 'Paid', 'agend-old-membership-orders' ), __( 'Extend the membership in Agend if it was not already, or refund this payment. Do not raise another invoice.', 'agend-old-membership-orders' ) ),
 			'refunded' => array( __( 'Refunded', 'agend-old-membership-orders' ), __( 'Check in Agend whether the membership this paid for should end.', 'agend-old-membership-orders' ) ),
 			'reversed' => array( __( 'Cancelled after payment', 'agend-old-membership-orders' ), __( 'Check whether the money was returned, then whether the membership should end in Agend.', 'agend-old-membership-orders' ) ),
+			'unsure'   => array( __( 'Cancelled, before or after the switch', 'agend-old-membership-orders' ), __( 'The order notes say when it was cancelled. If that was before the switch, settle this. If it was after, check whether the money was returned, then whether the membership should end in Agend.', 'agend-old-membership-orders' ) ),
 			'new'      => array( __( 'New order after the switch', 'agend-old-membership-orders' ), __( 'Memberships are no longer sold here. Find the subscription or product still selling them and stop it. Then settle this order.', 'agend-old-membership-orders' ) ),
 		);
 		echo '<h2>' . esc_html( $title ) . '</h2>';

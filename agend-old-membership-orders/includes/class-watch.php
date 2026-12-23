@@ -158,7 +158,7 @@ final class Agend_Old_Membership_Orders_Watch {
 				$progress['cursor'] = $order_id;
 				if ( $progress['listing'] ) {
 					$was                 = Agend_Old_Membership_Orders_Rules::before( $now, $settings['started'] );
-					$progress['listed'] += Agend_Old_Membership_Orders_Rules::matters( $was['status'], $was['paid'] ? $was['total'] - array_sum( $was['refunds'] ) : 0 ) ? 1 : 0;
+					$progress['listed'] += Agend_Old_Membership_Orders_Rules::matters( $was['unsure'] ? 'on-hold' : $was['status'], $was['paid'] ? $was['total'] - array_sum( $was['refunds'] ) : 0 ) ? 1 : 0;
 				}
 			}
 			$done = count( $ids ) < self::BATCH;
@@ -239,8 +239,9 @@ final class Agend_Old_Membership_Orders_Watch {
 		}
 		if ( $was && '' !== $from ) {
 			$was['status'] = $from;
+			$was['unsure'] = false;
 		}
-		foreach ( Agend_Old_Membership_Orders_Rules::changes( $was, $now ) as $change ) {
+		foreach ( Agend_Old_Membership_Orders_Rules::changes( $was, $now, wc_get_rounding_precision() ) as $change ) {
 			if ( ! Agend_Old_Membership_Orders_Store::add( $order->get_id(), $change, $order->get_currency(), $settings['owner'] ) ) {
 				return false;
 			}

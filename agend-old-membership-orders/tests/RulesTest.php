@@ -86,9 +86,10 @@ final class RulesTest extends TestCase {
 	}
 
 	#[Test]
-	public function a_cancellation_is_found_when_the_order_changed_after_the_switch(): void {
+	public function a_cancellation_that_may_be_older_than_the_switch_is_flagged_as_unsure(): void {
 		$gone = self::order( array( 'status' => 'cancelled', 'paid' => true, 'paid_at' => 50, 'changed_at' => 101, 'refunded_at' => array() ) );
-		self::assertSame( array( 'reversed' ), self::kinds( Rules::before( $gone, 100 ), $gone ) );
+		self::assertSame( array( 'unsure' ), self::kinds( Rules::before( $gone, 100 ), $gone ) );
+		self::assertSame( array( 'reversed' ), self::kinds( array( 'status' => 'completed', 'unsure' => false ) + Rules::before( $gone, 100 ), $gone ) );
 		$old = array( 'changed_at' => 99 ) + $gone;
 		self::assertSame( array(), self::kinds( Rules::before( $old, 100 ), $old ) );
 	}
@@ -97,5 +98,7 @@ final class RulesTest extends TestCase {
 	public function a_small_amount_left_in_a_three_decimal_currency_still_counts(): void {
 		$part = self::order( array( 'status' => 'completed', 'paid' => true, 'total' => 1.004, 'refunds' => array( 7 => 1.0 ) ) );
 		self::assertSame( array( 'reversed' ), self::kinds( $part, array( 'status' => 'cancelled' ) + $part ) );
+		$tiny = array( 'total' => 1.00000004 ) + $part;
+		self::assertCount( 1, Rules::changes( $tiny, array( 'status' => 'cancelled' ) + $tiny, 10 ) );
 	}
 }
