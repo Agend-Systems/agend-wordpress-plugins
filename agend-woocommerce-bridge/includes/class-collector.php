@@ -59,6 +59,7 @@ final class Agend_WooCommerce_Bridge_Collector {
 		if ( ! $user ) {
 			return null;
 		}
+		$subscription = self::subscription( (int) get_post_meta( $id, '_subscription_id', true ) );
 		return array(
 			'type'                => 'user_membership',
 			'external_id'         => (string) $id,
@@ -68,10 +69,10 @@ final class Agend_WooCommerce_Bridge_Collector {
 			'last_name'           => (string) $user->last_name,
 			'plan_id'             => (string) $membership->get_plan_id(),
 			'membership_status'   => 'trash' === get_post_status( $id ) ? 'deleted' : (string) get_post_status( $id ),
-			'subscription_status' => $subscription_status ?? self::subscription_status( (int) get_post_meta( $id, '_subscription_id', true ) ),
+			'subscription_status' => $subscription_status ?? ( $subscription ? $subscription->get_status() : null ),
 			'start_date'          => self::date( $membership->get_start_date( 'timestamp' ) ),
 			'end_date'            => self::date( $membership->get_end_date( 'timestamp' ) ),
-		);
+		) + self::subscription_dates( $subscription );
 	}
 
 	/**
@@ -85,7 +86,9 @@ final class Agend_WooCommerce_Bridge_Collector {
 		$item[ 'team' === $item['type'] ? 'subscription_status' : 'membership_status' ] = 'deleted';
 		if ( 'user_membership' === $item['type'] ) {
 			// The retired individual holding no longer owns a subscription; do not send a raw trash state.
-			$item['subscription_status'] = null;
+			$item['subscription_status']            = null;
+			$item['subscription_next_payment_date'] = null;
+			$item['subscription_end_date']          = null;
 		}
 		return $item;
 	}
@@ -116,15 +119,16 @@ final class Agend_WooCommerce_Bridge_Collector {
 		if ( ! $team || is_wp_error( $team ) ) {
 			return null;
 		}
+		$subscription = self::subscription( (int) get_post_meta( $team_id, '_subscription_id', true ) );
 		return array(
 			'type'                => 'team',
 			'external_id'         => 'team-' . $team_id,
 			'team_id'             => $team_id,
 			'plan_id'             => (string) $team->get_plan_id(),
-			'subscription_status' => 'trash' === get_post_status( $team_id ) ? 'deleted' : ( $subscription_status ?? self::subscription_status( (int) get_post_meta( $team_id, '_subscription_id', true ) ) ),
+			'subscription_status' => 'trash' === get_post_status( $team_id ) ? 'deleted' : ( $subscription_status ?? ( $subscription ? $subscription->get_status() : null ) ),
 			'start_date'          => self::date( get_post_meta( $team_id, '_membership_start_date', true ) ),
 			'end_date'            => self::date( get_post_meta( $team_id, '_membership_end_date', true ) ),
-		);
+		) + self::subscription_dates( $subscription );
 	}
 
 	/**
@@ -229,14 +233,27 @@ final class Agend_WooCommerce_Bridge_Collector {
 	}
 
 	/**
-	 * Gets the raw subscription status. There is no membership status mapping.
+	 * Gets the linked subscription, treating a trashed one as not linked.
 	 *
 	 * @param int $subscription_id Subscription id.
-	 * @return string|null Raw status, or null when not linked.
+	 * @return object|null Subscription, or null when not linked.
 	 */
-	private static function subscription_status( int $subscription_id ): ?string {
+	private static function subscription( int $subscription_id ): ?object {
 		$subscription = $subscription_id ? wcs_get_subscription( $subscription_id ) : false;
-		return $subscription && 'trash' !== $subscription->get_status() ? $subscription->get_status() : null;
+		return $subscription && 'trash' !== $subscription->get_status() ? $subscription : null;
+	}
+
+	/**
+	 * Reads the schedule of a subscription-tied holding, whose own end date is normally empty.
+	 *
+	 * @param object|null $subscription Linked subscription.
+	 * @return array Site-local next payment and end dates, null when not scheduled.
+	 */
+	private static function subscription_dates( ?object $subscription ): array {
+		return array(
+			'subscription_next_payment_date' => $subscription ? self::date( $subscription->get_time( 'next_payment' ) ) : null,
+			'subscription_end_date'          => $subscription ? self::date( $subscription->get_time( 'end' ) ) : null,
+		);
 	}
 
 	/**

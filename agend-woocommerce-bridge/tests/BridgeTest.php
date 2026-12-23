@@ -140,7 +140,7 @@ final class BridgeTest extends TestCase {
 		$fingerprint = $item['fingerprint'];
 		unset( $item['fingerprint'] );
 		$this->assertSame( hash( 'sha256', wp_json_encode( $item ) ), $fingerprint );
-		$this->assertSame( array( 'type', 'external_id', 'wp_user_id', 'email', 'first_name', 'last_name', 'plan_id', 'membership_status', 'subscription_status', 'start_date', 'end_date' ), array_keys( $item ) );
+		$this->assertSame( array( 'type', 'external_id', 'wp_user_id', 'email', 'first_name', 'last_name', 'plan_id', 'membership_status', 'subscription_status', 'start_date', 'end_date', 'subscription_next_payment_date', 'subscription_end_date' ), array_keys( $item ) );
 		$this->assertSame( 'wcm-active', $item['membership_status'] );
 		$this->assertNull( $item['subscription_status'] );
 		$this->assertSame( '2026-01-01T00:00:00+00:00', $item['start_date'] );
@@ -864,6 +864,49 @@ final class BridgeTest extends TestCase {
 		$this->assertSame( 'deleted', $items[20]['membership_status'] );
 		$this->assertSame( 'team', $items['team-42']['type'] );
 	}
+	#[Test]
+	public function a_renewal_sends_the_subscription_schedule_when_the_holding_has_no_end_date(): void {
+		update_option( 'timezone_string', 'Australia/Sydney' );
+		$timezone = new \DateTimeZone( 'Australia/Sydney' );
+		$next     = ( new \DateTimeImmutable( '2028-01-12 00:00:00', $timezone ) )->getTimestamp();
+		$end      = ( new \DateTimeImmutable( '2029-07-01 00:00:00', $timezone ) )->getTimestamp();
+
+		$GLOBALS['agend_wc_bridge_subscriptions'][70] = new \Agend_Test_WC_Bridge_Subscription(
+			'active',
+			array(
+				'next_payment' => $next,
+				'end'          => $end,
+			)
+		);
+		$GLOBALS['agend_test_post_meta'][20]          = array( '_subscription_id' => 70 );
+		$this->team();
+		$GLOBALS['agend_test_post_meta'][42]['_membership_end_date'] = '';
+		foreach ( array( Collector::membership( 20 ), Collector::team( 42 ) ) as $item ) {
+			$this->assertNull( $item['end_date'] );
+			$this->assertSame( '2028-01-12T00:00:00+11:00', $item['subscription_next_payment_date'] );
+			$this->assertSame( '2029-07-01T00:00:00+10:00', $item['subscription_end_date'] );
+		}
+		$tombstone = Collector::deleted( Collector::membership( 20 ) );
+		$this->assertNull( $tombstone['subscription_next_payment_date'] );
+		$this->assertNull( $tombstone['subscription_end_date'] );
+	}
+
+	#[Test]
+	public function a_missing_unscheduled_or_trashed_subscription_sends_null_dates(): void {
+		$GLOBALS['agend_test_post_meta'][20] = array( '_subscription_id' => 70 );
+		$schedule                            = array( 'next_payment' => 1830000000 );
+		foreach ( array(
+			false,
+			new \Agend_Test_WC_Bridge_Subscription( 'active' ),
+			new \Agend_Test_WC_Bridge_Subscription( 'trash', $schedule ),
+		) as $subscription ) {
+			$GLOBALS['agend_wc_bridge_subscriptions'][70] = $subscription;
+			$item = Collector::membership( 20 );
+			$this->assertNull( $item['subscription_next_payment_date'] );
+			$this->assertNull( $item['subscription_end_date'] );
+		}
+	}
+
 	#[Test]
 	public function membership_and_team_dates_keep_the_site_calendar_day_and_offset_while_sent_at_is_utc(): void {
 		update_option( 'timezone_string', 'Australia/Sydney' );

@@ -31,8 +31,10 @@ The HMAC input is the timestamp, a literal dot and the exact JSON bytes sent. Ea
 
 Push bodies contain only `version: 1`, `kind: membership_change`, `site_url`, UTC `sent_at` and up to 100 `items`:
 
-- Individual: `type`, `external_id`, `wp_user_id`, `email`, `first_name`, `last_name`, `plan_id`, `membership_status`, `subscription_status`, `start_date`, `end_date`, `fingerprint`.
-- Team: `type`, `external_id` (`team-<id>`), `team_id`, `plan_id`, `subscription_status`, `start_date`, `end_date`, `fingerprint`.
+- Individual: `type`, `external_id`, `wp_user_id`, `email`, `first_name`, `last_name`, `plan_id`, `membership_status`, `subscription_status`, `start_date`, `end_date`, `subscription_next_payment_date`, `subscription_end_date`, `fingerprint`.
+- Team: `type`, `external_id` (`team-<id>`), `team_id`, `plan_id`, `subscription_status`, `start_date`, `end_date`, `subscription_next_payment_date`, `subscription_end_date`, `fingerprint`.
+
+WooCommerce leaves `end_date` empty on a membership or team tied to a subscription, so its paid-through date comes from the two subscription dates. They are null when there is no linked subscription or the date is not scheduled. Agend rejects fields it does not know with a 422, so deploy Agend's support for these fields before installing 0.3.0.
 
 Statuses are raw, except the contract's `deleted` marker. A trashed or hard-deleted membership sends `membership_status: deleted`; a removed team sends `subscription_status: deleted`. When a previously attempted individual becomes a team seat, its old holding is sent as `deleted` alongside the team holding, ending its previous individual access. A seat with neither an individual attempt marker nor a legacy successful fingerprint is not sent as an individual, including as a tombstone. An individual tombstone clears its retired subscription association to null, avoiding an unknown `trash` subscription status. An active team seat is never sent as an individual membership, and an unavailable team never causes an active individual fallback. Membership and team `start_date`/`end_date` use ISO 8601 in the site's timezone, including its offset (`wp_date( 'c', ... )`), or null when unavailable. This preserves the local calendar day, including local midnight across daylight-saving offsets. `sent_at` remains UTC. Fingerprints are SHA-256 of the JSON item without `fingerprint`.
 
@@ -87,9 +89,13 @@ find agend-woocommerce-bridge -name '*.php' -print0 | xargs -0 -n1 php -l
 
 The plugin PHPCS rules use WordPress standards with the repository's short class filenames and PHPUnit naming/fixture conventions. PHP_CodeSniffer and WordPress Coding Standards are local development tools, not root Composer dependencies. Tests cover signatures, batching, interruption recovery, tombstones, seat conversion, permanent errors, atomic leases, bounded fan-out, scope expiry and uninstall, alongside the original fingerprint/settings/dependency cases. Real WooCommerce hook ordering and network timing still require an isolated WordPress integration test.
 
-Version `0.2.0` is discovered automatically by the release scripts. Tests are excluded from the release archive; no JavaScript build is needed.
+Version `0.3.0` is discovered automatically by the release scripts. Tests are excluded from the release archive; no JavaScript build is needed.
 
 ## Changelog
+
+### 0.3.0
+
+- Send the linked subscription's next payment and end dates, so a renewal of a membership or team without its own end date moves its paid-through date in Agend. Requires Agend to accept the new fields first.
 
 ### 0.2.0
 

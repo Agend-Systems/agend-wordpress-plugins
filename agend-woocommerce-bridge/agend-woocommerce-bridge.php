@@ -5,7 +5,7 @@
  * Description:     Pushes WooCommerce membership and subscription state to Agend.
  * Author:          Iugo Pty Ltd
  * Text Domain:     agend-woocommerce-bridge
- * Version:         0.2.0
+ * Version:         0.3.0
  * Requires at least: 6.0
  * Requires PHP:      7.4
  *
@@ -16,7 +16,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
-define( 'AGEND_WOOCOMMERCE_BRIDGE_VERSION', '0.2.0' );
+define( 'AGEND_WOOCOMMERCE_BRIDGE_VERSION', '0.3.0' );
 
 /** Loads the settings, collector, delivery queue and optional CLI. */
 function agend_woocommerce_bridge_bootstrap(): void {

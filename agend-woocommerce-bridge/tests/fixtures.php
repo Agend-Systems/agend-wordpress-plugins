@@ -56,8 +56,13 @@ final class Agend_Test_WC_Bridge_Team {
 /** Subscription methods used by capture and collection. */
 final class Agend_Test_WC_Bridge_Subscription {
 	private $status;
-	public function __construct( string $status = 'on-hold' ) {
+	private $times;
+	public function __construct( string $status = 'on-hold', array $times = array() ) {
 		$this->status = $status;
+		$this->times  = $times;
+	}
+	public function get_time( string $date_type ): int {
+		return $this->times[ $date_type ] ?? 0;
 	}
 	public function get_id(): int {
 		return 70;
