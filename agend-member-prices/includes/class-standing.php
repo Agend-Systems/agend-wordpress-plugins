@@ -33,7 +33,7 @@ final class Agend_Member_Prices_Standing {
 			return array();
 		}
 		$kept = get_user_meta( $user_id, self::KEPT, true );
-		if ( is_array( $kept ) && ( $kept['contact'] ?? '' ) === $contact && time() - (int) $kept['at'] <= $age ) {
+		if ( is_array( $kept ) && ( $kept['contact'] ?? '' ) === $contact && time() - (int) $kept['at'] < $age ) {
 			return $kept['failed'] ? new WP_Error( 'standing_unknown' ) : $kept['holdings'];
 		}
 		$holdings = self::read( $contact );
