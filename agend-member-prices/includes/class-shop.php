@@ -27,6 +27,9 @@ final class Agend_Member_Prices_Shop {
 	/** Memberships read by the checkout moments ago, for the order it makes. Used once. */
 	private static array $just_read = array();
 
+	/** Order lines staff are giving another price in this save. */
+	private static array $repriced = array();
+
 	/** Registers the hooks when prices are live. */
 	public static function register(): void {
 		if ( ! Agend_Member_Prices_Settings::live() ) {
@@ -34,8 +37,9 @@ final class Agend_Member_Prices_Shop {
 		}
 		// Woo Memberships would take its own discount off as well.
 		add_filter( 'wc_memberships_is_user_eligible_for_member_discounts', '__return_false', 1000 );
+		add_action( 'woocommerce_before_save_order_items', array( __CLASS__, 'staff_saving' ), 10, 2 );
 		add_action( 'woocommerce_saved_order_items', array( __CLASS__, 'staff_saved' ) );
-		add_action( 'woocommerce_rest_insert_shop_order_object', array( __CLASS__, 'staff_saved' ) );
+		add_action( 'woocommerce_rest_insert_shop_order_object', array( __CLASS__, 'staff_sent' ), 10, 2 );
 		if ( is_admin() && ! wp_doing_ajax() ) {
 			return;
 		}
@@ -303,8 +307,8 @@ final class Agend_Member_Prices_Shop {
 
 	/** Works out the price of one that an order line really charges, in the same terms as the product price. */
 	private static function charged( WC_Order_Item_Product $item, array $note, WC_Product $product ): float {
-		$each = (float) $item->get_subtotal() / max( 1, $item->get_quantity() );
-		$then = isset( $note['subtotal'] ) ? (float) $note['subtotal'] / max( 1, (float) ( $note['quantity'] ?? $item->get_quantity() ) ) : 0.0;
+		$each = self::each( $item->get_subtotal(), $item->get_quantity() );
+		$then = isset( $note['subtotal'] ) ? self::each( $note['subtotal'], $note['quantity'] ?? $item->get_quantity() ) : 0.0;
 		if ( $then > 0 ) {
 			// The note holds the same line as a product price and as a subtotal, so tax needs no working out here.
 			return (float) $note['price'] * $each / $then;
@@ -313,25 +317,67 @@ final class Agend_Member_Prices_Shop {
 		return $one > 0 ? $each / $one : $each;
 	}
 
-	/** Remembers the price of each line staff save away from the one the buyer was given. */
-	public static function staff_saved( $order ): void {
-		$order = $order instanceof WC_Order ? $order : wc_get_order( $order );
-		if ( ! $order instanceof WC_Order || ! current_user_can( 'edit_shop_orders' ) ) {
-			return;
-		}
-		foreach ( $order->get_items() as $item ) {
-			$note = json_decode( (string) $item->get_meta( self::NOTE ), true );
-			if ( isset( $note['subtotal'] ) && ! self::same( $item->get_subtotal(), $note['subtotal'] ) ) {
-				$item->update_meta_data( self::STAFF, (string) $item->get_subtotal() );
-				$item->save_meta_data();
+	/** Gets the amount for one. */
+	private static function each( $amount, $quantity ): float {
+		return (float) $amount / max( 1, (float) $quantity );
+	}
+
+	/** Notes which lines staff are giving another price in the order screen, before it is saved. */
+	public static function staff_saving( $order_id, $items ): void {
+		self::$repriced = array();
+		$order          = wc_get_order( $order_id );
+		foreach ( $order instanceof WC_Order ? $order->get_items() : array() as $id => $item ) {
+			$subtotal = $items['line_subtotal'][ $id ] ?? null;
+			if ( null !== $subtotal && ! self::same( self::each( wc_format_decimal( $subtotal ), $items['order_item_qty'][ $id ] ?? $item->get_quantity() ), self::each( $item->get_subtotal(), $item->get_quantity() ) ) ) {
+				self::$repriced[] = $id;
 			}
 		}
 	}
 
-	/** Checks a line still has the price staff saved. */
+	/** Remembers those prices once the order screen has saved them. */
+	public static function staff_saved( $order_id ): void {
+		self::approve( wc_get_order( $order_id ), self::$repriced );
+		self::$repriced = array();
+	}
+
+	/** Remembers the prices staff send through the API. */
+	public static function staff_sent( $order, $request ): void {
+		$lines = array();
+		foreach ( (array) $request->get_param( 'line_items' ) as $line ) {
+			if ( isset( $line['id'] ) && ( isset( $line['subtotal'] ) || isset( $line['quantity'] ) ) ) {
+				$lines[] = (int) $line['id'];
+			}
+		}
+		self::approve( $order, $lines );
+	}
+
+	/** Marks lines as priced by staff. Putting back the price the buyer was given takes the mark off. */
+	private static function approve( $order, array $lines ): void {
+		if ( ! $lines || ! $order instanceof WC_Order || ! current_user_can( 'edit_shop_orders' ) ) {
+			return;
+		}
+		foreach ( $order->get_items() as $id => $item ) {
+			$note = json_decode( (string) $item->get_meta( self::NOTE ), true );
+			if ( ! in_array( $id, $lines, true ) || ! isset( $note['subtotal'] ) ) {
+				continue;
+			}
+			if ( self::same( self::each( $item->get_subtotal(), $item->get_quantity() ), self::each( $note['subtotal'], $note['quantity'] ?? $item->get_quantity() ) ) ) {
+				$item->delete_meta_data( self::STAFF );
+			} else {
+				$item->update_meta_data( self::STAFF, self::state( $item ) );
+			}
+			$item->save_meta_data();
+		}
+	}
+
+	/** Describes what a line charges, to tell whether it has changed since. */
+	private static function state( WC_Order_Item_Product $item ): string {
+		return $item->get_quantity() . ':' . wc_format_decimal( $item->get_subtotal(), wc_get_rounding_precision() );
+	}
+
+	/** Checks a line still has the price staff gave it. */
 	private static function kept_by_staff( WC_Order_Item_Product $item ): bool {
-		$saved = $item->get_meta( self::STAFF );
-		return is_numeric( $saved ) && self::same( $item->get_subtotal(), $saved );
+		return $item->get_meta( self::STAFF ) === self::state( $item );
 	}
 
 	/** Compares two amounts of money. */
@@ -429,11 +475,16 @@ final class Agend_Member_Prices_Shop {
 		if ( ! $product instanceof WC_Product || ! self::covering( $product ) ) {
 			return;
 		}
+		$price = (string) $product->get_price();
+		// Something else may have changed the line after the price was set. The note must hold what is charged.
+		if ( abs( (float) $line->get_subtotal() - (float) wc_get_price_excluding_tax( $product, array( 'qty' => $line->get_quantity(), 'price' => $price ) ) ) > 0.01 ) {
+			$price = wc_format_decimal( self::charged( $line, array(), $product ) );
+		}
 		$line->add_meta_data(
 			self::NOTE,
 			wp_json_encode(
 				array(
-					'price'    => (string) $product->get_price(),
+					'price'    => $price,
 					'standard' => self::standard( $product ),
 					'subtotal' => (string) $line->get_subtotal(),
 					'quantity' => $line->get_quantity(),
