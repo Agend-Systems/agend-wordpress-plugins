@@ -59,6 +59,7 @@ final class Agend_Course_Shop_Offers {
 				'sales_enabled'    => ! empty( $answer['body']['sales_enabled'] ),
 				'offers'           => $answer['body']['offers'],
 				'withdrawn'        => is_array( $answer['body']['withdrawn'] ?? null ) ? $answer['body']['withdrawn'] : array(),
+				'released'         => is_array( $answer['body']['released'] ?? null ) ? $answer['body']['released'] : array(),
 			),
 			false
 		);
@@ -76,6 +77,7 @@ final class Agend_Course_Shop_Offers {
 				'sales_enabled'    => false,
 				'offers'           => array(),
 				'withdrawn'        => array(),
+				'released'         => array(),
 			),
 			is_array( $stored ) ? $stored : array()
 		);
@@ -88,19 +90,20 @@ final class Agend_Course_Shop_Offers {
 	}
 
 	/**
-	 * Says whether Agend has stopped selling a course with this product.
+	 * Says whether Agend has stopped selling a course with this product. An exact variation wins over its parent.
 	 *
 	 * @param int $product_id   Product id.
 	 * @param int $variation_id Variation id, or 0.
 	 */
 	public static function withdrawn( int $product_id, int $variation_id = 0 ): bool {
-		foreach ( self::stored()['withdrawn'] as $offer ) {
-			$variation = $offer['variation_id'] ?? null;
-			if ( (string) $product_id === (string) ( $offer['product_id'] ?? '' ) && ( null === $variation || (string) $variation_id === (string) $variation ) ) {
-				return null === self::find( $product_id, $variation_id );
-			}
+		$stored = self::stored();
+		if ( self::lists( $stored['withdrawn'], $product_id, $variation_id ) ) {
+			return true;
 		}
-		return false;
+		return $variation_id > 0
+			&& ! self::lists( $stored['released'], $product_id, $variation_id )
+			&& null === self::find( $product_id, $variation_id )
+			&& self::lists( $stored['withdrawn'], $product_id, 0 );
 	}
 
 	/**
@@ -110,8 +113,9 @@ final class Agend_Course_Shop_Offers {
 	 * @param int $variation_id Variation id, or 0.
 	 */
 	public static function find( int $product_id, int $variation_id = 0 ): ?array {
+		$stored = self::stored();
 		$parent = null;
-		foreach ( self::stored()['offers'] as $offer ) {
+		foreach ( $stored['offers'] as $offer ) {
 			if ( (string) $product_id !== (string) ( $offer['product_id'] ?? '' ) ) {
 				continue;
 			}
@@ -122,6 +126,25 @@ final class Agend_Course_Shop_Offers {
 				return $offer;
 			}
 		}
+		if ( $variation_id > 0 && ( self::lists( $stored['withdrawn'], $product_id, $variation_id ) || self::lists( $stored['released'], $product_id, $variation_id ) ) ) {
+			return null;
+		}
 		return $parent;
+	}
+
+	/**
+	 * Says whether a list names exactly this product or variation.
+	 *
+	 * @param array $items        Products from Agend.
+	 * @param int   $product_id   Product id.
+	 * @param int   $variation_id Variation id, or 0 for the product itself.
+	 */
+	private static function lists( array $items, int $product_id, int $variation_id ): bool {
+		foreach ( $items as $item ) {
+			if ( (string) $product_id === (string) ( $item['product_id'] ?? '' ) && (string) $variation_id === (string) ( $item['variation_id'] ?? '0' ) ) {
+				return true;
+			}
+		}
+		return false;
 	}
 }

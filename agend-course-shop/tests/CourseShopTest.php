@@ -223,9 +223,26 @@ final class CourseShopTest extends TestCase {
 	}
 
 	#[Test]
-	public function should_keep_selling_a_variation_when_its_parent_is_withdrawn(): void {
-		$this->sell( array( 'withdrawn' => array( array( 'product_id' => '101', 'variation_id' => '404' ) ) ) );
-		self::assertFalse( Offers::withdrawn( 101, 202 ) );
+	public function should_let_an_exact_variation_decide_before_its_parent(): void {
+		$this->sell(
+			array(
+				'withdrawn' => array(
+					array( 'product_id' => '101', 'variation_id' => '404' ),
+					array( 'product_id' => '103', 'variation_id' => null ),
+				),
+				'released'  => array(
+					array( 'product_id' => '101', 'variation_id' => '505' ),
+					array( 'product_id' => '103', 'variation_id' => '606' ),
+				),
+			)
+		);
+		self::assertNotNull( Offers::find( 101, 202 ) );
+		self::assertTrue( Offers::withdrawn( 101, 404 ) );
+		self::assertNull( Offers::find( 101, 404 ) );
+		self::assertNull( Offers::find( 101, 505 ) );
+		self::assertFalse( Offers::withdrawn( 101, 505 ) );
+		self::assertTrue( Offers::withdrawn( 103, 607 ) );
+		self::assertFalse( Offers::withdrawn( 103, 606 ) );
 	}
 
 	#[Test]
