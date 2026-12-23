@@ -301,7 +301,12 @@ final class Agend_Course_Shop_Guard {
 		foreach ( $order->get_items( 'line_item' ) as $item ) {
 			$product_id   = (int) $item->get_product_id();
 			$variation_id = (int) $item->get_variation_id();
-			if ( null === Agend_Course_Shop_Offers::find( $product_id, $variation_id ) && ! Agend_Course_Shop_Offers::withdrawn( $product_id, $variation_id ) ) {
+			$offer        = Agend_Course_Shop_Offers::find( $product_id, $variation_id );
+			$sold_as      = (string) wc_get_order_item_meta( $item->get_id(), Agend_Course_Shop_Orders::LINE_META, true );
+			if ( '' !== $sold_as && (string) ( $offer['mapping_revision'] ?? '' ) !== $sold_as ) {
+				return __( 'This course has changed since you ordered it, so you have not been charged. Please order it again or contact us.', 'agend-course-shop' );
+			}
+			if ( null === $offer && ! Agend_Course_Shop_Offers::withdrawn( $product_id, $variation_id ) ) {
 				continue;
 			}
 			if ( (int) $order->get_customer_id() !== get_current_user_id() ) {

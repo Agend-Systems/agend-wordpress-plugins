@@ -255,6 +255,35 @@ final class CourseShopTest extends TestCase {
 		self::assertSame( array(), Orders::snapshot( $order )['lines'] );
 	}
 
+	/** @return array<string, array{0: string, 1: array}> */
+	public static function changed_courses(): array {
+		return array(
+			'new terms'       => array( '2', array() ),
+			'sold separately' => array( '3', array( 'offers' => array(), 'released' => array( array( 'product_id' => '101', 'variation_id' => '0' ) ) ) ),
+		);
+	}
+
+	#[Test]
+	#[DataProvider( 'changed_courses' )]
+	public function should_not_take_payment_for_an_order_whose_course_changed( string $sold_as, array $change ): void {
+		$this->order( array(), $sold_as );
+		$this->sell( $change );
+		$this->sign_in();
+		$this->answer( 200, array( 'action' => 'buy' ) );
+		$this->expectException( \Exception::class );
+		$this->expectExceptionMessage( 'has changed since you ordered it' );
+		Guard::store_api_checkout( wc_get_order( 500 ) );
+	}
+
+	#[Test]
+	public function should_take_payment_for_an_unchanged_order(): void {
+		$this->order();
+		$this->sign_in();
+		$this->answer( 200, array( 'action' => 'buy' ) );
+		Guard::store_api_checkout( wc_get_order( 500 ) );
+		self::assertSame( '500', $this->sent()[0]['order_id'] );
+	}
+
 	#[Test]
 	public function should_describe_partial_refunds_by_line(): void {
 		$refund = new Order(
