@@ -76,53 +76,43 @@ final class Agend_Member_Prices_Compare {
 	}
 
 	/**
-	 * Compares every member's price on every product either side discounts. People with the same plans on both sides are priced once.
+	 * Compares every member's price on every product either side discounts. Each person is priced, because a site can change one person's discount.
 	 *
-	 * @param callable|null $tick Called for each person read.
 	 * @return array The saved result.
 	 */
-	public static function run( ?callable $tick = null ): array {
-		$settings = Agend_Member_Prices_Settings::get();
-		$groups   = array();
-		$unknown  = array();
-		foreach ( self::people() as $user_id ) {
-			$plans = array_map( static fn( $membership ): int => (int) $membership->get_plan_id(), wc_memberships_get_user_active_memberships( $user_id ) );
-			sort( $plans );
-			$holdings = Agend_Member_Prices_Standing::of( $user_id, 0 );
-			if ( $tick ) {
-				$tick();
-			}
-			if ( is_wp_error( $holdings ) ) {
+	public static function run(): array {
+		$settings  = Agend_Member_Prices_Settings::get();
+		$people    = self::people();
+		$unknown   = array();
+		$different = array();
+		$checked   = 0;
+		$unit      = 10 ** wc_get_price_decimals();
+		foreach ( $people as $user_id ) {
+			if ( is_wp_error( Agend_Member_Prices_Standing::of( $user_id, 0 ) ) ) {
 				$unknown[] = $user_id;
 				continue;
 			}
-			$holdings = array_filter( $holdings, static fn( array $h ): bool => in_array( $h['status'], Agend_Member_Prices_Rules::CURRENT, true ) );
-			$holdings = array_map( static fn( array $h ): string => $h['tier'] . ( $h['seat'] ? ':seat' : ':own' ), $holdings );
-			sort( $holdings );
-			$groups[ wp_json_encode( array( $plans, $holdings ) ) ][] = $user_id;
-		}
-		$different = array();
-		$checked   = 0;
-		foreach ( $groups as $users ) {
 			foreach ( self::products() as $product ) {
-				$prices = self::pair( $product, $users[0], $settings );
+				$prices = self::pair( $product, $user_id );
 				++$checked;
-				if ( abs( $prices[0] - $prices[1] ) >= 0.005 ) {
-					$different[] = array(
+				if ( (int) round( $prices[0] * $unit ) !== (int) round( $prices[1] * $unit ) ) {
+					$key                          = $product->get_id() . ':' . $prices[0] . ':' . $prices[1];
+					$different[ $key ]          ??= array(
 						'product' => $product->get_id(),
 						'before'  => $prices[0],
 						'after'   => $prices[1],
-						'users'   => $users,
+						'users'   => array(),
 					);
+					$different[ $key ]['users'][] = $user_id;
 				}
 			}
 		}
 		$result = array(
 			'at'        => time(),
 			'rules'     => self::fingerprint( $settings ),
-			'people'    => array_sum( array_map( 'count', $groups ) ) + count( $unknown ),
+			'people'    => count( $people ),
 			'prices'    => $checked,
-			'different' => $different,
+			'different' => array_values( $different ),
 			'unknown'   => $unknown,
 		);
 		update_option( self::RESULT, $result, false );
@@ -134,7 +124,7 @@ final class Agend_Member_Prices_Compare {
 	 *
 	 * @return float[]
 	 */
-	public static function pair( WC_Product $product, int $user_id, array $settings ): array {
+	public static function pair( WC_Product $product, int $user_id ): array {
 		$base     = (float) $product->get_price( 'edit' );
 		$discount = wc_memberships()->get_member_discounts_instance();
 		$before   = $discount->is_product_excluded_from_member_discounts( $product ) ? null : $discount->get_discounted_price( $base, $product, $user_id );
@@ -148,13 +138,17 @@ final class Agend_Member_Prices_Compare {
 		return md5( (string) wp_json_encode( array( $settings['rules'], $settings['excluded'], $settings['stack'], $settings['skip_on_sale'], self::source_rules() ) ) );
 	}
 
-	/** Finds a reason prices should not go live yet. */
-	public static function blocker(): string {
+	/**
+	 * Finds a reason prices should not go live yet.
+	 *
+	 * @param array $changes Settings about to be saved.
+	 */
+	public static function blocker( array $changes = array() ): string {
 		if ( ! self::available() || ! self::source_rules() ) {
 			return '';
 		}
 		$result = get_option( self::RESULT, array() );
-		if ( ! $result || self::fingerprint( Agend_Member_Prices_Settings::get() ) !== $result['rules'] ) {
+		if ( ! $result || self::fingerprint( array_merge( Agend_Member_Prices_Settings::get(), $changes ) ) !== $result['rules'] ) {
 			return __( 'Compare prices with WooCommerce Memberships first.', 'agend-member-prices' );
 		}
 		return $result['different'] || $result['unknown'] ? __( 'The last comparison found differences, or people Agend could not answer for.', 'agend-member-prices' ) : '';

@@ -20,9 +20,11 @@ Gives members their price in WooCommerce from the plans they hold in Agend. For 
 - A rule takes an amount or a percentage off, for one plan, on chosen products, categories or everything. It can be limited to the holder or to people with a seat.
 - Someone with two plans gets the better discount, or both if you choose that. WooCommerce Memberships gives both unless a site changed it, and copying keeps what the site does.
 - Active and grace memberships count. Nothing else does.
-- A member's plans are kept for ten minutes, dropped when Agend says they changed, and read again as the order is placed. If the price changed, the buyer sees the new total before paying.
+- A member's plans are kept for ten minutes, dropped when Agend says they changed, and read again just before payment, including when an earlier order is paid. If the price is not the one shown and charged, nothing is taken and the buyer sees the new total.
 - If Agend cannot answer, products with member rules cannot be bought by a linked person until it can. Everything else sells as usual.
 - Each order line records the standard price, the rules and the revision that set it.
-- Prices on orders staff create in the admin are not changed.
+- Orders staff create in the admin or through the API keep the price staff give.
+- A member price does not count as a sale, so coupons that leave out sale items still work.
+- On a large site, compare with the command, because the page may time out.
 
 It does not hide products or restrict content.

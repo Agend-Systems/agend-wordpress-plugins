@@ -53,14 +53,14 @@ final class Agend_Member_Prices_Admin {
 		$changes  = null;
 		if ( 'mode' === $task ) {
 			$mode    = sanitize_key( $input['mode'] ?? 'off' );
-			$blocker = 'live' === $mode ? Agend_Member_Prices_Compare::blocker() : '';
+			$changes = array(
+				'mode'  => $mode,
+				'stack' => ! empty( $input['stack'] ),
+			);
+			$blocker = 'live' === $mode ? Agend_Member_Prices_Compare::blocker( $changes ) : '';
 			if ( $blocker && empty( $input['accept'] ) ) {
-				$said = $blocker . ' ' . __( 'Nothing was changed.', 'agend-member-prices' );
-			} else {
-				$changes = array(
-					'mode'  => $mode,
-					'stack' => ! empty( $input['stack'] ),
-				);
+				$changes = null;
+				$said    = $blocker . ' ' . __( 'Nothing was changed.', 'agend-member-prices' );
 			}
 		} elseif ( 'copy' === $task && Agend_Member_Prices_Compare::available() ) {
 			$copy    = Agend_Member_Prices_Compare::copy( array_filter( array_map( 'sanitize_text_field', (array) ( $input['plans'] ?? array() ) ) ) );
