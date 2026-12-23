@@ -13,6 +13,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 final class Agend_Member_Prices_Shop {
 	const NOTE = '_agend_member_price';
 	const SEEN = 'agend_member_price_seen';
+	const STAFF = '_agend_member_price_staff';
 
 	/** Rules by product, for this request. */
 	private static array $covering = array();
@@ -33,6 +34,8 @@ final class Agend_Member_Prices_Shop {
 		}
 		// Woo Memberships would take its own discount off as well.
 		add_filter( 'wc_memberships_is_user_eligible_for_member_discounts', '__return_false', 1000 );
+		add_action( 'woocommerce_saved_order_items', array( __CLASS__, 'staff_saved' ) );
+		add_action( 'woocommerce_rest_insert_shop_order_object', array( __CLASS__, 'staff_saved' ) );
 		if ( is_admin() && ! wp_doing_ajax() ) {
 			return;
 		}
@@ -261,8 +264,8 @@ final class Agend_Member_Prices_Shop {
 	/**
 	 * Checks what an order charges against what its customer should pay now.
 	 *
-	 * Orders staff made keep the price staff gave, and so does a line staff changed. An order from before member prices
-	 * were live has no note and keeps its price too.
+	 * Orders staff made keep the price staff gave, and so does a line staff saved at another price. An order from before
+	 * member prices were live has no note and keeps its price too. A new order has no exceptions.
 	 *
 	 * @param mixed $order Order.
 	 * @param bool  $new   Whether the buyer is placing it now, so it must match the prices they were shown.
@@ -275,9 +278,12 @@ final class Agend_Member_Prices_Shop {
 		foreach ( $order->get_items() as $item ) {
 			$product = $item->get_product();
 			$note    = json_decode( (string) $item->get_meta( self::NOTE ), true );
-			if ( $product && is_array( $note ) && isset( $note['price'], $note['standard'], $note['subtotal'] ) && abs( (float) $item->get_subtotal() - (float) $note['subtotal'] ) < 0.005 ) {
-				$lines[] = array( $product, (float) $note['price'], (float) $note['standard'] );
+			$noted   = is_array( $note ) && isset( $note['price'], $note['standard'], $note['subtotal'] );
+			if ( ! $product || ( ! $noted && ( ! $new || ! self::covering( $product ) ) ) || ( ! $new && self::kept_by_staff( $item ) ) ) {
+				continue;
 			}
+			$standard = $noted ? (float) $note['standard'] : (float) self::standard( $product );
+			$lines[]  = array( $product, self::charged( $item, $noted ? $note : array(), $product ), $standard );
 		}
 		$user = (int) $order->get_customer_id();
 		if ( ! $lines || ! $user ) {
@@ -293,6 +299,44 @@ final class Agend_Member_Prices_Shop {
 			return '';
 		}
 		return $new ? self::changed() : __( 'Your member price has changed since this order was made. Nothing has been charged. Please place a new order.', 'agend-member-prices' );
+	}
+
+	/** Works out the price of one that an order line really charges, in the same terms as the product price. */
+	private static function charged( WC_Order_Item_Product $item, array $note, WC_Product $product ): float {
+		$each = (float) $item->get_subtotal() / max( 1, $item->get_quantity() );
+		$then = isset( $note['subtotal'] ) ? (float) $note['subtotal'] / max( 1, (float) ( $note['quantity'] ?? $item->get_quantity() ) ) : 0.0;
+		if ( $then > 0 ) {
+			// The note holds the same line as a product price and as a subtotal, so tax needs no working out here.
+			return (float) $note['price'] * $each / $then;
+		}
+		$one = (float) wc_get_price_excluding_tax( $product, array( 'price' => 1 ) );
+		return $one > 0 ? $each / $one : $each;
+	}
+
+	/** Remembers the price of each line staff save away from the one the buyer was given. */
+	public static function staff_saved( $order ): void {
+		$order = $order instanceof WC_Order ? $order : wc_get_order( $order );
+		if ( ! $order instanceof WC_Order || ! current_user_can( 'edit_shop_orders' ) ) {
+			return;
+		}
+		foreach ( $order->get_items() as $item ) {
+			$note = json_decode( (string) $item->get_meta( self::NOTE ), true );
+			if ( isset( $note['subtotal'] ) && ! self::same( $item->get_subtotal(), $note['subtotal'] ) ) {
+				$item->update_meta_data( self::STAFF, (string) $item->get_subtotal() );
+				$item->save_meta_data();
+			}
+		}
+	}
+
+	/** Checks a line still has the price staff saved. */
+	private static function kept_by_staff( WC_Order_Item_Product $item ): bool {
+		$saved = $item->get_meta( self::STAFF );
+		return is_numeric( $saved ) && self::same( $item->get_subtotal(), $saved );
+	}
+
+	/** Compares two amounts of money. */
+	private static function same( $one, $other ): bool {
+		return abs( (float) $one - (float) $other ) < pow( 10, -wc_get_rounding_precision() );
 	}
 
 	/** Lists the lines of a cart that a member rule covers: product, price charged and price before member rules. */
@@ -392,6 +436,7 @@ final class Agend_Member_Prices_Shop {
 					'price'    => (string) $product->get_price(),
 					'standard' => self::standard( $product ),
 					'subtotal' => (string) $line->get_subtotal(),
+					'quantity' => $line->get_quantity(),
 					'revision' => Agend_Member_Prices_Settings::get()['revision'],
 					'rules'    => array_values( self::earned( $product, get_current_user_id() ) ),
 				)

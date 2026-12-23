@@ -23,7 +23,8 @@ Gives members their price in WooCommerce from the plans they hold in Agend. For 
 - A member's plans are kept for ten minutes, dropped when Agend says they changed, and read again just before payment, including when an earlier order is paid. If the price is not the one shown and charged, nothing is taken and the buyer sees the new total.
 - If Agend cannot answer, products with member rules cannot be bought by a linked person until it can. Everything else sells as usual.
 - Each order line records the standard price, the rules and the revision that set it.
-- Orders staff create in the admin or through the API keep the price staff give.
+- Orders staff create in the admin or through the API keep the price staff give, and so does a line they save at another price. If anything else changes a line, the order cannot be paid.
+- An order made before member prices were live keeps the price it was made at.
 - A member price does not count as a sale, so coupons that leave out sale items still work.
 - On a large site, compare with the command, because the page may time out.
 
