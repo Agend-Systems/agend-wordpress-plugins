@@ -217,6 +217,10 @@ final class Agend_WP_Fusion_Worker {
 			return array( 'review', 'two_site_accounts' );
 		}
 		$user_id = (int) $users[0];
+		// A tag that went out is recorded first, whatever the mode or the mapping is by now.
+		if ( 'sent' === $row['effect'] && ! Agend_WP_Fusion_Gateway::mark( $user_id, (array) ( $row['detail']['tags'] ?? array() ) ) ) {
+			return array( 'review', 'event_tag_not_recorded' );
+		}
 		$facts   = Agend_WP_Fusion_Facts::read( $row['contact_id'] );
 		if ( is_wp_error( $facts ) ) {
 			return 404 === Agend_WP_Fusion_Facts::status( $facts ) ? array( 'review', 'person_not_found' ) : array( 'retry', $facts->get_error_code() );
@@ -257,8 +261,7 @@ final class Agend_WP_Fusion_Worker {
 	 */
 	private static function announce( array $row, int $user_id, array $facts, array $settings ) {
 		if ( 'sent' === $row['effect'] ) {
-			$tags = 'reminder' === $row['kind'] ? $settings['reminders'][ $row['detail']['days'] ?? '' ] ?? array() : $settings['events'][ $row['detail']['event'] ?? '' ] ?? array();
-			return Agend_WP_Fusion_Gateway::mark( $user_id, $tags ) ? 'announced' : new WP_Error( 'event_tag_not_recorded' );
+			return 'announced';
 		}
 		if ( 'refresh' === $row['kind'] ) {
 			return 'updated';
@@ -284,14 +287,23 @@ final class Agend_WP_Fusion_Worker {
 		if ( is_wp_error( $cleared ) ) {
 			return $cleared;
 		}
-		if ( ! Agend_WP_Fusion_Store::change( $row['id'], array( 'effect' => 'sending' ) ) ) {
+		// The tags are saved with the row, because the mapping may change before a retry.
+		$sending = array(
+			'effect' => 'sending',
+			'detail' => array( 'tags' => $tags ) + $row['detail'],
+		);
+		if ( ! Agend_WP_Fusion_Store::change( $row['id'], $sending ) ) {
 			return new WP_Error( 'not_saved' );
 		}
 		if ( ! Agend_WP_Fusion_Gateway::announce( $user_id, $tags ) ) {
 			return null;
 		}
-		Agend_WP_Fusion_Store::change( $row['id'], array( 'effect' => 'sent' ) );
-		return Agend_WP_Fusion_Gateway::mark( $user_id, $tags ) ? 'announced' : new WP_Error( 'event_tag_not_recorded' );
+		$sent   = Agend_WP_Fusion_Store::change( $row['id'], array( 'effect' => 'sent' ) );
+		$marked = Agend_WP_Fusion_Gateway::mark( $user_id, $tags );
+		if ( ! $sent ) {
+			return null;
+		}
+		return $marked ? 'announced' : new WP_Error( 'event_tag_not_recorded' );
 	}
 
 	/** Saves the reminders due now, once for each membership, renewal date and offset. False when one was not saved. */

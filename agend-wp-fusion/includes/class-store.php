@@ -146,8 +146,10 @@ final class Agend_WP_Fusion_Store {
 	/** Changes a row. */
 	public static function change( int $id, array $values ): bool {
 		global $wpdb;
-		if ( isset( $values['result'] ) ) {
-			$values['result'] = (string) wp_json_encode( $values['result'] );
+		foreach ( array( 'result', 'detail' ) as $column ) {
+			if ( isset( $values[ $column ] ) ) {
+				$values[ $column ] = (string) wp_json_encode( $values[ $column ] );
+			}
 		}
 		if ( in_array( $values['state'] ?? '', array( 'done', 'review' ), true ) ) {
 			$values['finished_at'] = time();
