@@ -151,6 +151,7 @@ final class Agend_WP_Fusion_Admin {
 			'agend_needs_update'      => __( 'Agend needs an update before company seats can be read', 'agend-wp-fusion' ),
 			'crm_contact_missing'     => __( 'Not in the CRM. Add the person there first, because this CRM may subscribe anyone the site adds', 'agend-wp-fusion' ),
 			'event_tag_not_ours'      => __( 'The person already has the event tag, and this site did not add it. Remove it in the CRM, then try again', 'agend-wp-fusion' ),
+			'event_tag_not_recorded'  => __( 'The event tag was applied, but this site could not record that it did so. Trying again records it and does not announce twice', 'agend-wp-fusion' ),
 			'crm_write_not_seen'      => __( 'The CRM did not keep a change', 'agend-wp-fusion' ),
 			'agend_api_error'         => __( 'Agend refused the request or could not be reached', 'agend-wp-fusion' ),
 			'wp_fusion_not_ready'     => __( 'Waiting for WP Fusion', 'agend-wp-fusion' ),

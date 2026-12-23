@@ -242,15 +242,14 @@ final class Agend_WP_Fusion_Gateway {
 		if ( $change['fields'] ) {
 			// WP Fusion leaves a blank out, and the old value would stay, unless the filter returns null. A one-time word marks our blanks, so another write in the same request is not changed.
 			$word  = 'blank-' . wp_generate_password( 20, false );
-			$found = false;
+			$found = array();
 			$start = static function ( $value ) use ( $word, &$found ) {
-				$found = $word === $value;
-				return $found ? '' : $value;
+				$found[] = $word === $value;
+				return end( $found ) ? '' : $value;
 			};
 			$end   = static function ( $value ) use ( &$found ) {
-				$was   = $found;
-				$found = false;
-				return $was ? null : $value;
+				// Formatting one field can format another inside it, so each answer belongs to the latest start.
+				return array_pop( $found ) ? null : $value;
 			};
 			add_filter( 'wpf_format_field_value', $start, PHP_INT_MIN );
 			add_filter( 'wpf_format_field_value', $end, PHP_INT_MAX );
@@ -314,8 +313,14 @@ final class Agend_WP_Fusion_Gateway {
 		if ( null === $held || array_diff( $tags, $held ) ) {
 			return false;
 		}
-		update_user_meta( $user_id, self::MARKS, array_values( array_unique( array_merge( self::marks( $user_id ), $tags ) ) ) );
 		return true;
+	}
+
+	/** Records event tags as put on by this plugin, and checks that was saved. */
+	public static function mark( int $user_id, array $tags ): bool {
+		update_user_meta( $user_id, self::MARKS, array_values( array_unique( array_merge( self::marks( $user_id ), $tags ) ) ) );
+		wp_cache_delete( $user_id, 'user_meta' );
+		return ! array_diff( $tags, self::marks( $user_id ) );
 	}
 
 	/** Gets the event tags this plugin has put on a person. */
