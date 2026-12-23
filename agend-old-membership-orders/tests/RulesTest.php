@@ -80,8 +80,22 @@ final class RulesTest extends TestCase {
 
 	#[Test]
 	public function what_happened_after_the_switch_is_found_even_when_the_list_gets_there_later(): void {
-		$now = self::order( array( 'status' => 'completed', 'paid' => true, 'paid_at' => 100, 'refunds' => array( 7 => 50.0, 8 => 20.0 ), 'refunded_at' => array( 7 => 99, 8 => 101 ) ) );
+		$now = self::order( array( 'status' => 'completed', 'paid' => true, 'changed_at' => 101, 'paid_at' => 100, 'refunds' => array( 7 => 50.0, 8 => 20.0 ), 'refunded_at' => array( 7 => 99, 8 => 101 ) ) );
 		self::assertSame( array( 'paid', 'refund:8' ), array_column( Rules::changes( Rules::before( $now, 100 ), $now ), 'key' ) );
 		self::assertSame( array( 'refund:8' ), array_column( Rules::changes( Rules::before( array( 'paid_at' => 99 ) + $now, 100 ), $now ), 'key' ) );
+	}
+
+	#[Test]
+	public function a_cancellation_is_found_when_the_order_changed_after_the_switch(): void {
+		$gone = self::order( array( 'status' => 'cancelled', 'paid' => true, 'paid_at' => 50, 'changed_at' => 101, 'refunded_at' => array() ) );
+		self::assertSame( array( 'reversed' ), self::kinds( Rules::before( $gone, 100 ), $gone ) );
+		$old = array( 'changed_at' => 99 ) + $gone;
+		self::assertSame( array(), self::kinds( Rules::before( $old, 100 ), $old ) );
+	}
+
+	#[Test]
+	public function a_small_amount_left_in_a_three_decimal_currency_still_counts(): void {
+		$part = self::order( array( 'status' => 'completed', 'paid' => true, 'total' => 1.004, 'refunds' => array( 7 => 1.0 ) ) );
+		self::assertSame( array( 'reversed' ), self::kinds( $part, array( 'status' => 'cancelled' ) + $part ) );
 	}
 }

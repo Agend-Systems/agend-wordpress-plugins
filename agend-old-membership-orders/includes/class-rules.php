@@ -27,12 +27,15 @@ final class Agend_Old_Membership_Orders_Rules {
 	/**
 	 * Works out how an order was at the switch, from its own dates. It may have changed before the list reached it.
 	 *
-	 * @param array $now     The order now, with `paid_at` and `refunded_at` (time by refund id).
+	 * An order that is cancelled now and changed since the switch may have been cancelled since, so it is not taken as old.
+	 *
+	 * @param array $now     The order now, with `changed_at`, `paid_at` and `refunded_at` (time by refund id).
 	 * @param int   $started When the switch was.
 	 */
 	public static function before( array $now, int $started ): array {
 		$later = array_filter( $now['refunded_at'], static fn( int $at ): bool => $at >= $started );
 		return array(
+			'status'  => $now['changed_at'] >= $started && in_array( $now['status'], self::DEAD, true ) ? '' : $now['status'],
 			'paid'    => $now['paid'] && ( ! $now['paid_at'] || $now['paid_at'] < $started ),
 			'refunds' => array_diff_key( $now['refunds'], $later ),
 		) + $now;
@@ -57,7 +60,7 @@ final class Agend_Old_Membership_Orders_Rules {
 		foreach ( array_diff_key( $now['refunds'], $was['refunds'] ) as $id => $amount ) {
 			$found[] = array( 'key' => 'refund:' . $id, 'kind' => 'refunded', 'amount' => $amount );
 		}
-		$left = round( $now['total'] - array_sum( $now['refunds'] ), 2 );
+		$left = round( $now['total'] - array_sum( $now['refunds'] ), 6 );
 		if ( ( $now['paid'] || $was['paid'] ) && $left > 0 && in_array( $now['status'], self::DEAD, true ) && ! in_array( $was['status'], self::DEAD, true ) ) {
 			$found[] = array( 'key' => 'reversed', 'kind' => 'reversed', 'amount' => $left );
 		}
