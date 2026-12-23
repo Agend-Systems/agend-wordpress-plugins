@@ -1,11 +1,15 @@
 <?php
 /**
  * Plugin Name: Agend Loop Conversations
+ * Plugin URI: https://agend.com.au
+ * Update URI: https://agend-systems.github.io/agend-wordpress-plugins/agend-loop-conversations
  * Description: A live, member-only Loop conversation on a WordPress page.
  * Version: 0.7.4
  * Requires at least: 6.2
  * Requires PHP: 7.4
  * Requires Plugins: agend-apps-core
+ * Author: Agend
+ * Author URI: https://agend.com.au
  * Text Domain: agend-loop-conversations
  */
 defined( 'ABSPATH' ) || exit;

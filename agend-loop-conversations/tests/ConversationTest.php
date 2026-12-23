@@ -45,6 +45,14 @@ final class ConversationTest extends TestCase {
 	}
 
 	#[Test]
+	public function installed_sites_are_offered_later_releases(): void {
+		self::assertStringContainsString(
+			' * Update URI: https://agend-systems.github.io/agend-wordpress-plugins/agend-loop-conversations',
+			file_get_contents( AGEND_TESTS_ROOT . '/agend-loop-conversations/agend-loop-conversations.php' )
+		);
+	}
+
+	#[Test]
 	public function the_directory_finds_a_placement_inside_a_layout_block(): void {
 		$channel = 'fd5b93ff-0d56-4111-b679-330dad380825';
 		$blocks = array( array( 'blockName' => 'core/group', 'innerBlocks' => array(
