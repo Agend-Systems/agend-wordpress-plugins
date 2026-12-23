@@ -39,6 +39,9 @@
     <testsuite name="agend-loop-sync">
       <directory suffix="Test.php">agend-loop-sync/tests</directory>
     </testsuite>
+    <testsuite name="agend-member-prices">
+      <directory suffix="Test.php">agend-member-prices/tests</directory>
+    </testsuite>
     <testsuite name="agend-woocommerce-bridge">
       <directory suffix="Test.php">agend-woocommerce-bridge/tests</directory>
     </testsuite>
@@ -54,6 +57,7 @@
       <directory suffix=".php">agend-entitlement-mirror/includes</directory>
       <directory suffix=".php">agend-directory-sync/includes</directory>
       <directory suffix=".php">agend-loop-sync/includes</directory>
+      <directory suffix=".php">agend-member-prices/includes</directory>
       <directory suffix=".php">agend-woocommerce-bridge/includes</directory>
       <directory suffix=".php">agend-elementor/includes</directory>
     </include>
