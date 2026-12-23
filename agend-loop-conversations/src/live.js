@@ -128,7 +128,14 @@ export function connect(root, notify, status, onDenied) {
 			})
 			.subscribe();
 	}
-	async function overview() {
+	// Once a member's Agend session ends elsewhere, this token reads as someone with no
+	// memberships. A new session replaces it, or confirms that access has ended.
+	async function renew() {
+		expires = 0;
+		await token();
+		await socket.setAuth();
+	}
+	async function overview(renewed = false) {
 		const member = unwrap(
 			await db
 				.from('channel_memberships')
@@ -137,7 +144,11 @@ export function connect(root, notify, status, onDenied) {
 				.eq('user_id', session.member)
 				.maybeSingle()
 		);
-		if (!member) throw denied();
+		if (!member) {
+			if (renewed) throw denied();
+			await renew();
+			return overview(true);
+		}
 		const channel = unwrap(
 			await db
 				.from('channels')

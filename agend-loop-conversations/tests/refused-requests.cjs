@@ -23,6 +23,8 @@ let nonce = 'aaaaaaaaaa';
 let lastRead = '2026-12-07T01:30:00+00:00';
 let sessions = 0;
 let firstSessionReady = false;
+let liveToken = 'fixture-1';
+let removed = false;
 const posts = [];
 const drafts = { site: 'fixture', slot: 'member-a', key: Buffer.alloc(32, 1).toString('base64') };
 
@@ -44,7 +46,8 @@ const server = createServer(async (request, response) => {
 				await new Promise((resolve) => setTimeout(resolve, 200));
 				firstSessionReady = true;
 			}
-			return send({ url: origin, key: 'sb_publishable_fixture', token: 'fixture', expires_in: 300, member, account: channel, name: 'Committee', draft: drafts });
+			if (removed) return send({ code: 'community_access' }, 403);
+			return send({ url: origin, key: 'sb_publishable_fixture', token: liveToken, expires_in: 300, member, account: channel, name: 'Committee', draft: drafts });
 		}
 		if (path === '/loop/post') {
 			posts.push(JSON.parse(raw));
@@ -57,6 +60,8 @@ const server = createServer(async (request, response) => {
 			lastRead = JSON.parse(raw).last_read_at;
 			return response.writeHead(204).end();
 		}
+		// Row level security hides everything from the token of an ended session.
+		if (removed || request.headers.authorization !== 'Bearer ' + liveToken) return send([]);
 		return send([{ channel_id: channel, last_read_at: lastRead, role: 'member' }]);
 	}
 	if (path === '/rest/v1/channels') return send([{ name: 'Test Committee', is_locked: false, is_archived: false, channel_type: 'committee' }]);
@@ -110,6 +115,27 @@ const server = createServer(async (request, response) => {
 		assert.equal(await committee.getByText(/was not accepted/).count(), 0);
 		assert.equal(posts.length, 1);
 
+		// The member's Agend session ends elsewhere, so the page's token stops working.
+		await field.fill('Draft kept while the session is replaced');
+		liveToken = 'fixture-2';
+		const before = sessions;
+		await page.evaluate(() => window.dispatchEvent(new Event('online')));
+		await page.waitForTimeout(1500);
+		assert.equal(await page.getByText('This conversation is available to committee members.').count(), 0, 'An ended session is not mistaken for a removed member.');
+		assert.equal(sessions, before + 2, 'The conversation and the directory each replace it once.');
+		assert.equal(await field.inputValue(), 'Draft kept while the session is replaced');
+		assert.equal(await committee.getByText('Minutes attached', { exact: true }).count(), 1);
+
+		const left = await browser.newPage();
+		await left.goto(origin);
+		await left.getByText('Minutes attached', { exact: true }).waitFor();
+		removed = true;
+		await left.evaluate(() => window.dispatchEvent(new Event('online')));
+		await left.getByText('This conversation is available to committee members.').waitFor();
+		assert.equal(await left.getByText('Minutes attached', { exact: true }).count(), 0, 'A removed member still loses the conversation.');
+		await left.close();
+		removed = false;
+
 		// Another member signs in on this browser while the first member's page stays open.
 		await field.fill('Private draft from the first member');
 		signedIn = '12';
@@ -122,7 +148,7 @@ const server = createServer(async (request, response) => {
 		assert.equal(await page.getByRole('textbox').count(), 0);
 		assert.equal(await page.getByText('Minutes attached').count(), 0);
 		assert.equal(await page.evaluate(() => Object.keys(localStorage).some((name) => name.includes('member-b'))), false);
-		console.log('Passed member switch, refused post, refused file, reply to a removed post and shared session start.');
+		console.log('Passed member switch, refused post, refused file, reply to a removed post and shared session start, and a session ended elsewhere.');
 	} finally {
 		await browser.close();
 	}
