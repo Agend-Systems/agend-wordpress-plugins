@@ -63,4 +63,25 @@ final class RulesTest extends TestCase {
 		self::assertFalse( Rules::matters( 'completed', 0 ) );
 		self::assertFalse( Rules::matters( 'cancelled', 0 ) );
 	}
+
+	#[Test]
+	public function a_cancellation_after_a_part_refund_is_found_for_what_is_left(): void {
+		$part = self::order( array( 'status' => 'completed', 'paid' => true, 'refunds' => array( 7 => 50.0 ) ) );
+		$gone = array( 'status' => 'cancelled' ) + $part;
+		self::assertSame( array( array( 'key' => 'reversed', 'kind' => 'reversed', 'amount' => 250.0 ) ), Rules::changes( $part, $gone ) );
+	}
+
+	#[Test]
+	public function an_order_already_cancelled_at_the_switch_is_not_found(): void {
+		$gone = self::order( array( 'status' => 'cancelled', 'paid' => true ) );
+		self::assertSame( array(), self::kinds( $gone, $gone ) );
+		self::assertSame( array(), self::kinds( $gone, array( 'status' => 'trash' ) + $gone ) );
+	}
+
+	#[Test]
+	public function what_happened_after_the_switch_is_found_even_when_the_list_gets_there_later(): void {
+		$now = self::order( array( 'status' => 'completed', 'paid' => true, 'paid_at' => 100, 'refunds' => array( 7 => 50.0, 8 => 20.0 ), 'refunded_at' => array( 7 => 99, 8 => 101 ) ) );
+		self::assertSame( array( 'paid', 'refund:8' ), array_column( Rules::changes( Rules::before( $now, 100 ), $now ), 'key' ) );
+		self::assertSame( array( 'refund:8' ), array_column( Rules::changes( Rules::before( array( 'paid_at' => 99 ) + $now, 100 ), $now ), 'key' ) );
+	}
 }

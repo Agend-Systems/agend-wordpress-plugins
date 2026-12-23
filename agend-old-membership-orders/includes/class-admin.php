@@ -62,8 +62,12 @@ final class Agend_Old_Membership_Orders_Admin {
 			echo '</form></div>';
 			return;
 		}
+		$progress = Agend_Old_Membership_Orders_Watch::progress();
 		/* translators: 1: date, 2: number of orders. */
-		echo '<p>' . esc_html( sprintf( __( 'Watching since %1$s. %2$d old orders could still be paid or refunded then.', 'agend-old-membership-orders' ), wp_date( 'j M Y H:i', $settings['started'] ), $settings['listed'] ) ) . '</p>';
+		echo '<p>' . esc_html( sprintf( __( 'Watching since %1$s. %2$d old orders could still be paid or refunded then.', 'agend-old-membership-orders' ), wp_date( 'j M Y H:i', $settings['started'] ), $progress['listed'] ) ) . '</p>';
+		if ( $progress['listing'] ) {
+			echo '<p>' . esc_html__( 'The list is still being made, so this number will go up. Payments and refunds are already being recorded.', 'agend-old-membership-orders' ) . '</p>';
+		}
 		self::items( __( 'To settle', 'agend-old-membership-orders' ), Agend_Old_Membership_Orders_Store::recent( false ), true );
 		self::items( __( 'Settled', 'agend-old-membership-orders' ), Agend_Old_Membership_Orders_Store::recent( true, 50 ), false );
 		echo '</div>';

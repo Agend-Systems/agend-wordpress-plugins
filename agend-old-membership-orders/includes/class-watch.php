@@ -12,14 +12,17 @@ if ( ! defined( 'ABSPATH' ) ) {
 /** It only records. It never changes an order, a membership or anything in Agend. */
 final class Agend_Old_Membership_Orders_Watch {
 	const SETTINGS = 'agend_old_membership_orders';
+	const PROGRESS = 'agend_old_membership_orders_progress';
 	const SEEN     = '_agend_old_membership_order';
+	const BATCH    = 100;
+	const SECONDS  = 20;
 
 	/** Registers the hooks once the list is made. */
 	public static function register(): void {
 		if ( ! self::settings()['started'] ) {
 			return;
 		}
-		add_action( 'woocommerce_order_status_changed', array( __CLASS__, 'look' ), 50 );
+		add_action( 'woocommerce_order_status_changed', array( __CLASS__, 'moved' ), 50, 2 );
 		add_action( 'woocommerce_order_refunded', array( __CLASS__, 'look' ), 50 );
 		add_action( 'woocommerce_checkout_order_processed', array( __CLASS__, 'look' ), 50 );
 		add_action( 'woocommerce_store_api_checkout_order_processed', static fn( $order ) => self::look( $order->get_id() ), 50 );
@@ -27,9 +30,10 @@ final class Agend_Old_Membership_Orders_Watch {
 		foreach ( array( 'woocommerce_before_trash_order', 'woocommerce_before_delete_order', 'wp_trash_post', 'before_delete_post' ) as $hook ) {
 			add_action( $hook, array( __CLASS__, 'leaving' ), 5 );
 		}
-		add_action( 'agend_old_membership_orders_sweep', array( __CLASS__, 'sweep' ) );
+		add_action( 'agend_old_membership_orders_sweep', array( __CLASS__, 'work' ) );
+		add_action( 'agend_old_membership_orders_next', array( __CLASS__, 'work' ) );
 		if ( ! wp_next_scheduled( 'agend_old_membership_orders_sweep' ) ) {
-			wp_schedule_event( time() + HOUR_IN_SECONDS, 'daily', 'agend_old_membership_orders_sweep' );
+			wp_schedule_event( time() + HOUR_IN_SECONDS, 'hourly', 'agend_old_membership_orders_sweep' );
 		}
 	}
 
@@ -40,9 +44,24 @@ final class Agend_Old_Membership_Orders_Watch {
 				'started'  => 0,
 				'products' => array(),
 				'owner'    => 0,
-				'listed'   => 0,
+				'last'     => 0,
 			),
 			(array) get_option( self::SETTINGS, array() )
+		);
+	}
+
+	/** Gets how far the list and the daily check are. */
+	public static function progress(): array {
+		return array_merge(
+			array(
+				'listing' => true,
+				'cursor'  => 0,
+				'listed'  => 0,
+				'since'   => 0,
+				'begun'   => 0,
+				'busy'    => false,
+			),
+			(array) get_option( self::PROGRESS, array() )
 		);
 	}
 
@@ -68,36 +87,80 @@ final class Agend_Old_Membership_Orders_Watch {
 	}
 
 	/**
-	 * Makes the list and starts watching.
+	 * Starts watching, then makes the list. A long list carries on in the background.
 	 *
 	 * @param int[] $products Products that sold memberships.
 	 * @param int   $owner    Person who gets new items.
-	 * @return int How many orders are listed.
 	 */
-	public static function start( array $products, int $owner ): int {
+	public static function start( array $products, int $owner ): void {
 		Agend_Old_Membership_Orders_Store::install();
-		$settings = array(
-			'started'  => time(),
-			'products' => $products,
-			'owner'    => $owner,
-			'listed'   => 0,
+		delete_option( self::PROGRESS );
+		$last = self::ids( 0, PHP_INT_MAX, 0, 1, 'DESC' );
+		update_option(
+			self::SETTINGS,
+			array(
+				'started'  => time(),
+				'products' => $products,
+				'owner'    => $owner,
+				'last'     => $last ? $last[0] : 0,
+			)
 		);
-		$page     = 1;
+		self::register();
+		self::work();
+	}
+
+	/** Makes the list, then once a day looks again at changed orders, in case a hook was missed. Stops after a few seconds and carries on later. */
+	public static function work(): void {
+		$settings = self::settings();
+		$progress = self::progress();
+		if ( ! $progress['listing'] && ! $progress['busy'] ) {
+			if ( $progress['begun'] > time() - 20 * HOUR_IN_SECONDS ) {
+				return;
+			}
+			$progress = array(
+				'busy'   => true,
+				'cursor' => 0,
+				'since'  => ( $progress['begun'] ? $progress['begun'] : $settings['started'] ) - 3 * DAY_IN_SECONDS,
+				'begun'  => time(),
+			) + $progress;
+		}
+		$until = time() + self::SECONDS;
 		do {
-			$orders = wc_get_orders( array( 'type' => 'shop_order', 'limit' => 200, 'paged' => $page++, 'orderby' => 'ID', 'order' => 'ASC', 'status' => array_keys( wc_get_order_statuses() ) ) );
-			foreach ( $orders as $order ) {
-				if ( ! self::sells( $order, $products ) ) {
+			$ids = self::ids( $progress['cursor'], $progress['listing'] ? $settings['last'] : PHP_INT_MAX, $progress['listing'] ? 0 : $progress['since'], self::BATCH );
+			foreach ( $ids as $order_id ) {
+				$order = wc_get_order( $order_id );
+				if ( ! $order instanceof WC_Order || ! self::sells( $order, $settings['products'] ) ) {
 					continue;
 				}
-				$state = self::state( $order );
-				$order->update_meta_data( self::SEEN, wp_json_encode( $state ) );
-				$order->save_meta_data();
-				$settings['listed'] += Agend_Old_Membership_Orders_Rules::matters( $order->get_status(), $state['paid'] ? $state['total'] - array_sum( $state['refunds'] ) : 0 ) ? 1 : 0;
+				$now = self::state( $order );
+				if ( $progress['listing'] ) {
+					$was                 = Agend_Old_Membership_Orders_Rules::before( $now, $settings['started'] );
+					$progress['listed'] += Agend_Old_Membership_Orders_Rules::matters( $was['status'], $was['paid'] ? $was['total'] - array_sum( $was['refunds'] ) : 0 ) ? 1 : 0;
+				}
+				self::compare( $order, $now );
 			}
-		} while ( count( $orders ) === 200 );
-		update_option( self::SETTINGS, $settings, false );
-		return $settings['listed'];
+			$done               = count( $ids ) < self::BATCH;
+			$progress['cursor'] = $ids ? end( $ids ) : $progress['cursor'];
+			if ( $done ) {
+				$progress['listing'] = false;
+				$progress['busy']    = false;
+			}
+			update_option( self::PROGRESS, $progress, false );
+		} while ( ! $done && time() < $until );
+		if ( ! $done ) {
+			wp_schedule_single_event( time(), 'agend_old_membership_orders_next', array( $progress['cursor'] ) );
+		}
 	}
+
+	// phpcs:disable WordPress.DB.DirectDatabaseQuery, WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQL.NotPrepared -- WooCommerce has no query by order number that works in both kinds of order storage.
+	/** Gets the next order numbers after one, up to another, changed since a time. */
+	private static function ids( int $after, int $last, int $since, int $limit, string $sort = 'ASC' ): array {
+		global $wpdb;
+		$own = Automattic\WooCommerce\Utilities\OrderUtil::custom_orders_table_usage_is_enabled();
+		$sql = $own ? "SELECT id FROM {$wpdb->prefix}wc_orders WHERE type = 'shop_order' AND date_updated_gmt >= %s" : "SELECT ID FROM {$wpdb->posts} WHERE post_type = 'shop_order' AND post_modified_gmt >= %s";
+		return array_map( 'intval', $wpdb->get_col( $wpdb->prepare( $sql . ' AND id > %d AND id <= %d ORDER BY id ' . ( 'DESC' === $sort ? 'DESC' : 'ASC' ) . ' LIMIT %d', $since ? gmdate( 'Y-m-d H:i:s', $since ) : '0000-00-00 00:00:00', $after, $last, $limit ) ) );
+	}
+	// phpcs:enable
 
 	/**
 	 * Compares an order with how it was, and records what happened.
@@ -108,6 +171,19 @@ final class Agend_Old_Membership_Orders_Watch {
 		$order = wc_get_order( $order_id );
 		if ( $order instanceof WC_Order && 'shop_order' === $order->get_type() ) {
 			self::compare( $order, self::state( $order ) );
+		}
+	}
+
+	/**
+	 * Looks at an order whose status changed. The status it had says whether it was already cancelled.
+	 *
+	 * @param int    $order_id Order.
+	 * @param string $from     Status before.
+	 */
+	public static function moved( $order_id, $from ): void {
+		$order = wc_get_order( $order_id );
+		if ( $order instanceof WC_Order && 'shop_order' === $order->get_type() ) {
+			self::compare( $order, self::state( $order ), (string) $from );
 		}
 	}
 
@@ -127,27 +203,29 @@ final class Agend_Old_Membership_Orders_Watch {
 		}
 	}
 
-	/** Looks again at orders changed in the last three days, in case a hook was missed. */
-	public static function sweep(): void {
-		foreach ( wc_get_orders( array( 'type' => 'shop_order', 'limit' => -1, 'return' => 'ids', 'date_modified' => '>' . ( time() - 3 * DAY_IN_SECONDS ) ) ) as $order_id ) {
-			self::look( $order_id );
-		}
-	}
-
 	/** Saves what happened. The last state moves on only when every item is saved. */
-	private static function compare( WC_Order $order, array $now ): void {
+	private static function compare( WC_Order $order, array $now, string $from = '' ): void {
 		$settings = self::settings();
-		$was      = json_decode( (string) $order->get_meta( self::SEEN, true ), true );
-		if ( ! is_array( $was ) && ( ! self::sells( $order, $settings['products'] ) || 'checkout-draft' === $now['status'] ) ) {
-			return;
+		$seen     = json_decode( (string) $order->get_meta( self::SEEN, true ), true );
+		$was      = is_array( $seen ) && $settings['started'] === ( $seen['since'] ?? 0 ) ? $seen : null;
+		if ( ! $was ) {
+			if ( ! self::sells( $order, $settings['products'] ) || 'checkout-draft' === $now['status'] ) {
+				return;
+			}
+			if ( $order->get_id() <= $settings['last'] ) {
+				$was = Agend_Old_Membership_Orders_Rules::before( array( 'status' => $order->get_status() ) + $now, $settings['started'] );
+			}
 		}
-		$changes = Agend_Old_Membership_Orders_Rules::changes( is_array( $was ) ? $was : null, $now );
-		foreach ( $changes as $change ) {
+		if ( $was && '' !== $from ) {
+			$was['status'] = $from;
+		}
+		foreach ( Agend_Old_Membership_Orders_Rules::changes( $was, $now ) as $change ) {
 			if ( ! Agend_Old_Membership_Orders_Store::add( $order->get_id(), $change, $order->get_currency(), $settings['owner'] ) ) {
 				return;
 			}
 		}
-		if ( $changes || ! is_array( $was ) ) {
+		$now['since'] = $settings['started'];
+		if ( wp_json_encode( $now ) !== wp_json_encode( $seen ) ) {
 			$order->update_meta_data( self::SEEN, wp_json_encode( $now ) );
 			$order->save_meta_data();
 		}
@@ -155,15 +233,20 @@ final class Agend_Old_Membership_Orders_Watch {
 
 	/** Reads what matters about an order. */
 	private static function state( WC_Order $order ): array {
-		$refunds = array();
+		$refunds     = array();
+		$refunded_at = array();
 		foreach ( $order->get_refunds() as $refund ) {
-			$refunds[ $refund->get_id() ] = (float) $refund->get_amount();
+			$refunds[ $refund->get_id() ]     = (float) $refund->get_amount();
+			$refunded_at[ $refund->get_id() ] = $refund->get_date_created() ? $refund->get_date_created()->getTimestamp() : 0;
 		}
+		$paid = $order->get_date_paid();
 		return array(
-			'status'  => $order->get_status(),
-			'paid'    => null !== $order->get_date_paid() || in_array( $order->get_status(), Agend_Old_Membership_Orders_Rules::PAID, true ),
-			'total'   => (float) $order->get_total(),
-			'refunds' => $refunds,
+			'status'      => $order->get_status(),
+			'paid'        => $paid || in_array( $order->get_status(), Agend_Old_Membership_Orders_Rules::PAID, true ),
+			'paid_at'     => $paid ? $paid->getTimestamp() : 0,
+			'total'       => (float) $order->get_total(),
+			'refunds'     => $refunds,
+			'refunded_at' => $refunded_at,
 		);
 	}
 

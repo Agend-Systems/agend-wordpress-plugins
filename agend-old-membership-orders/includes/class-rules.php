@@ -25,17 +25,31 @@ final class Agend_Old_Membership_Orders_Rules {
 	}
 
 	/**
+	 * Works out how an order was at the switch, from its own dates. It may have changed before the list reached it.
+	 *
+	 * @param array $now     The order now, with `paid_at` and `refunded_at` (time by refund id).
+	 * @param int   $started When the switch was.
+	 */
+	public static function before( array $now, int $started ): array {
+		$later = array_filter( $now['refunded_at'], static fn( int $at ): bool => $at >= $started );
+		return array(
+			'paid'    => $now['paid'] && ( ! $now['paid_at'] || $now['paid_at'] < $started ),
+			'refunds' => array_diff_key( $now['refunds'], $later ),
+		) + $now;
+	}
+
+	/**
 	 * Compares an order with how it was when last seen.
 	 *
-	 * @param array|null $was     `paid` and `refunds` (amount by refund id), or null for an order made after the switch.
-	 * @param array      $now     The same, now, with `total` and `status`.
+	 * @param array|null $was     `status`, `paid` and `refunds` (amount by refund id), or null for an order made after the switch.
+	 * @param array      $now     The same, now, with `total`.
 	 * @return array[] What happened: `key`, `kind`, `amount`.
 	 */
 	public static function changes( ?array $was, array $now ): array {
 		$found = array();
 		if ( null === $was ) {
 			$found[] = array( 'key' => 'new', 'kind' => 'new', 'amount' => $now['total'] );
-			$was     = array( 'paid' => false, 'refunds' => array() );
+			$was     = array( 'status' => '', 'paid' => false, 'refunds' => array() );
 		}
 		if ( $now['paid'] && ! $was['paid'] ) {
 			$found[] = array( 'key' => 'paid', 'kind' => 'paid', 'amount' => $now['total'] );
@@ -43,8 +57,9 @@ final class Agend_Old_Membership_Orders_Rules {
 		foreach ( array_diff_key( $now['refunds'], $was['refunds'] ) as $id => $amount ) {
 			$found[] = array( 'key' => 'refund:' . $id, 'kind' => 'refunded', 'amount' => $amount );
 		}
-		if ( ( $now['paid'] || $was['paid'] ) && in_array( $now['status'], self::DEAD, true ) && ! $now['refunds'] ) {
-			$found[] = array( 'key' => 'reversed', 'kind' => 'reversed', 'amount' => $now['total'] );
+		$left = round( $now['total'] - array_sum( $now['refunds'] ), 2 );
+		if ( ( $now['paid'] || $was['paid'] ) && $left > 0 && in_array( $now['status'], self::DEAD, true ) && ! in_array( $was['status'], self::DEAD, true ) ) {
+			$found[] = array( 'key' => 'reversed', 'kind' => 'reversed', 'amount' => $left );
 		}
 		return $found;
 	}

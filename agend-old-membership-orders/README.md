@@ -14,6 +14,7 @@ It needs only WooCommerce. It does not use Agend Learn, and it sends nothing to 
 
 - It never changes an order, a membership or an invoice.
 - One item for each payment and each refund, however often WooCommerce repeats its hooks.
-- A daily check looks again at orders changed in the last three days, in case a hook was missed.
+- Watching starts before the list is made, so a payment during it is not missed. On a large shop the list carries on in the background, and the page says so.
+- A daily check looks again at orders changed since the check before, and three days further back, in case a hook was missed. It needs WordPress cron to run.
 - Starting again is not offered, because it would forget what has happened since.
 - Uninstalling leaves the items in the database.
