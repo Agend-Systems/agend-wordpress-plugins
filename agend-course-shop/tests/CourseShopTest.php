@@ -204,6 +204,41 @@ final class CourseShopTest extends TestCase {
 	}
 
 	#[Test]
+	public function should_refuse_a_course_product_agend_stopped_selling(): void {
+		$this->sell(
+			array(
+				'offers'    => array(),
+				'withdrawn' => array(
+					array( 'product_id' => '101', 'variation_id' => null ),
+					array( 'product_id' => '103', 'variation_id' => '303' ),
+				),
+			)
+		);
+		$this->sign_in();
+		self::assertNotSame( '', Guard::refusal( 101, 0, 1 ) );
+		self::assertNotSame( '', Guard::refusal( 101, 202, 1 ) );
+		self::assertNotSame( '', Guard::refusal( 103, 303, 1 ) );
+		self::assertSame( '', Guard::refusal( 103, 304, 1 ) );
+		self::assertSame( array(), Agend_Test_WP::$requests );
+	}
+
+	#[Test]
+	public function should_keep_selling_a_variation_when_its_parent_is_withdrawn(): void {
+		$this->sell( array( 'withdrawn' => array( array( 'product_id' => '101', 'variation_id' => '404' ) ) ) );
+		self::assertFalse( Offers::withdrawn( 101, 202 ) );
+	}
+
+	#[Test]
+	public function should_keep_watching_an_order_after_its_only_course_line_is_removed(): void {
+		$order = $this->order( array(), '' );
+		Orders::mark_line( 1, $order->get_items()[0], 500 );
+		$GLOBALS['agend_course_shop_line_meta'] = array();
+		$order->data['lines']                   = array();
+		self::assertTrue( Orders::watched( $order ) );
+		self::assertSame( array(), Orders::snapshot( $order )['lines'] );
+	}
+
+	#[Test]
 	public function should_describe_partial_refunds_by_line(): void {
 		$refund = new Order(
 			array(
@@ -275,5 +310,22 @@ final class CourseShopTest extends TestCase {
 		Orders::drain();
 		self::assertSame( 'trash', $this->sent()[0]['order']['status'] );
 		self::assertSame( array(), Orders::jobs() );
+	}
+
+	#[Test]
+	public function should_send_a_visitor_to_sign_in_and_back_to_the_course(): void {
+		require_once AGEND_TESTS_ROOT . '/agend-apps-core/tests/fixtures/woocommerce-urls-stub.php';
+		$GLOBALS['agend_test_current_user_id'] = 0;
+		wp_set_current_user( 0 );
+		$url = Guard::sign_in_url( array( 'add-to-cart' => '101' ) );
+		self::assertStringContainsString( 'agend_course=101', $url );
+		self::assertSame( '', Guard::sign_in_url( array( 'add-to-cart' => '102' ) ) );
+		self::assertSame( '', Guard::sign_in_url( array( 'add-to-cart' => array( '101' ) ) ) );
+
+		$_GET['agend_course'] = '101';
+		self::assertSame( 'https://shop.example.test/?add-to-cart=101', Guard::return_to_course( 'https://shop.example.test/my-account/' ) );
+		$_GET['agend_course'] = '102';
+		self::assertSame( 'https://shop.example.test/my-account/', Guard::return_to_course( 'https://shop.example.test/my-account/' ) );
+		unset( $_GET['agend_course'] );
 	}
 }

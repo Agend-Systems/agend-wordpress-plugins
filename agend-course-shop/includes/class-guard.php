@@ -12,9 +12,14 @@ if ( ! defined( 'ABSPATH' ) ) {
 /** Applies Agend's answer in the classic and block carts, checkouts and order-pay page. */
 final class Agend_Course_Shop_Guard {
 	const CACHE_SECONDS = 60;
+	const RETURN_TO     = 'agend_course';
 
 	/** Registers every way a course can enter or leave a cart. */
 	public static function register(): void {
+		add_action( 'wp_loaded', array( __CLASS__, 'ask_visitor_to_sign_in' ), 19 );
+		add_action( 'woocommerce_before_customer_login_form', array( __CLASS__, 'explain_sign_in' ) );
+		add_filter( 'woocommerce_login_redirect', array( __CLASS__, 'return_to_course' ), 20 );
+		add_filter( 'woocommerce_registration_redirect', array( __CLASS__, 'return_to_course' ), 20 );
 		add_filter( 'woocommerce_add_to_cart_validation', array( __CLASS__, 'validate_add' ), 20, 4 );
 		add_action( 'woocommerce_store_api_validate_add_to_cart', array( __CLASS__, 'store_api_add' ), 20, 2 );
 		add_action( 'woocommerce_check_cart_items', array( __CLASS__, 'check_cart' ) );
@@ -24,6 +29,75 @@ final class Agend_Course_Shop_Guard {
 		add_action( 'woocommerce_before_pay_action', array( __CLASS__, 'check_order_payment' ) );
 		add_filter( 'woocommerce_add_to_cart_redirect', array( __CLASS__, 'redirect_to_checkout' ), 20, 2 );
 		add_filter( 'woocommerce_is_sold_individually', array( __CLASS__, 'sold_individually' ), 20, 2 );
+	}
+
+	/** Sends a signed-out visitor who follows a Buy link to sign in first. */
+	public static function ask_visitor_to_sign_in(): void {
+		$url = self::sign_in_url( $_GET ); // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Buy links carry no nonce and this only redirects.
+		if ( '' !== $url && ! wp_doing_ajax() ) {
+			wp_safe_redirect( $url );
+			exit;
+		}
+	}
+
+	/**
+	 * Gets the sign-in page for a Buy link, or '' when nobody needs to sign in.
+	 *
+	 * @param array $query Query string values.
+	 */
+	public static function sign_in_url( array $query ): string {
+		$product_id   = self::store_id( $query['add-to-cart'] ?? '' );
+		$variation_id = self::store_id( $query['variation_id'] ?? '' );
+		if ( is_user_logged_in() || 0 === $product_id || null === Agend_Course_Shop_Offers::find( $product_id, $variation_id ) ) {
+			return '';
+		}
+		return add_query_arg( self::RETURN_TO, $product_id . ( $variation_id > 0 ? '-' . $variation_id : '' ), wc_get_page_permalink( 'myaccount' ) );
+	}
+
+	/** Says why the visitor is being asked to sign in. */
+	public static function explain_sign_in(): void {
+		if ( '' !== self::course_url( $_GET ) ) { // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Only chooses a message.
+			wc_print_notice( __( 'Please sign in or create an account before buying this course.', 'agend-course-shop' ), 'notice' );
+		}
+	}
+
+	/**
+	 * Takes the visitor back to the course they chose once they are signed in.
+	 *
+	 * @param string $url Redirect so far.
+	 */
+	public static function return_to_course( $url ) {
+		$course = self::course_url( $_GET ); // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- WooCommerce checked the form's nonce; this only chooses a page.
+		return '' !== $course ? $course : $url;
+	}
+
+	/**
+	 * Gets the Buy link held in the sign-in page's address, or ''.
+	 *
+	 * @param array $query Query string values.
+	 */
+	private static function course_url( array $query ): string {
+		$value        = $query[ self::RETURN_TO ] ?? '';
+		$parts        = is_string( $value ) ? explode( '-', $value, 2 ) : array();
+		$product_id   = self::store_id( $parts[0] ?? '' );
+		$variation_id = self::store_id( $parts[1] ?? '' );
+		if ( 0 === $product_id || null === Agend_Course_Shop_Offers::find( $product_id, $variation_id ) ) {
+			return '';
+		}
+		$args = array( 'add-to-cart' => $product_id );
+		if ( $variation_id > 0 ) {
+			$args['variation_id'] = $variation_id;
+		}
+		return add_query_arg( $args, home_url( '/' ) );
+	}
+
+	/**
+	 * Reads a product or variation id from the address.
+	 *
+	 * @param mixed $value Raw value.
+	 */
+	private static function store_id( $value ): int {
+		return is_string( $value ) && ctype_digit( $value ) ? (int) $value : 0;
 	}
 
 	/**
@@ -37,10 +111,10 @@ final class Agend_Course_Shop_Guard {
 	 */
 	public static function refusal( int $product_id, int $variation_id, int $quantity, bool $fresh = false, int $order_id = 0 ): string {
 		$offer = Agend_Course_Shop_Offers::find( $product_id, $variation_id );
-		if ( null === $offer ) {
+		if ( null === $offer && ! Agend_Course_Shop_Offers::withdrawn( $product_id, $variation_id ) ) {
 			return '';
 		}
-		if ( ! Agend_Course_Shop_Offers::selling() ) {
+		if ( null === $offer || ! Agend_Course_Shop_Offers::selling() ) {
 			return __( 'This course cannot be bought right now. Please contact us.', 'agend-course-shop' );
 		}
 		if ( ! is_user_logged_in() ) {
@@ -227,7 +301,7 @@ final class Agend_Course_Shop_Guard {
 		foreach ( $order->get_items( 'line_item' ) as $item ) {
 			$product_id   = (int) $item->get_product_id();
 			$variation_id = (int) $item->get_variation_id();
-			if ( null === Agend_Course_Shop_Offers::find( $product_id, $variation_id ) ) {
+			if ( null === Agend_Course_Shop_Offers::find( $product_id, $variation_id ) && ! Agend_Course_Shop_Offers::withdrawn( $product_id, $variation_id ) ) {
 				continue;
 			}
 			if ( (int) $order->get_customer_id() !== get_current_user_id() ) {

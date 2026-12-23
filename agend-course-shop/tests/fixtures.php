@@ -63,6 +63,15 @@ final class Agend_Test_Course_Shop_Order {
 	public function get_status(): string {
 		return $this->data['status'];
 	}
+	public function get_meta( string $key, bool $single = true ): string {
+		unset( $single );
+		return (string) ( $this->data['meta'][ $key ] ?? '' );
+	}
+	public function update_meta_data( string $key, string $value ): void {
+		$this->data['meta'][ $key ] = $value;
+	}
+	public function save_meta_data(): void {
+	}
 	public function get_order_number(): string {
 		return (string) $this->data['id'];
 	}

@@ -58,6 +58,7 @@ final class Agend_Course_Shop_Offers {
 				'orders_supported' => ! empty( $answer['body']['orders_supported'] ),
 				'sales_enabled'    => ! empty( $answer['body']['sales_enabled'] ),
 				'offers'           => $answer['body']['offers'],
+				'withdrawn'        => is_array( $answer['body']['withdrawn'] ?? null ) ? $answer['body']['withdrawn'] : array(),
 			),
 			false
 		);
@@ -74,6 +75,7 @@ final class Agend_Course_Shop_Offers {
 				'orders_supported' => false,
 				'sales_enabled'    => false,
 				'offers'           => array(),
+				'withdrawn'        => array(),
 			),
 			is_array( $stored ) ? $stored : array()
 		);
@@ -83,6 +85,22 @@ final class Agend_Course_Shop_Offers {
 	public static function selling(): bool {
 		$stored = self::stored();
 		return $stored['orders_supported'] && $stored['sales_enabled'] && time() - (int) $stored['collected_at'] < self::MAX_AGE;
+	}
+
+	/**
+	 * Says whether Agend has stopped selling a course with this product.
+	 *
+	 * @param int $product_id   Product id.
+	 * @param int $variation_id Variation id, or 0.
+	 */
+	public static function withdrawn( int $product_id, int $variation_id = 0 ): bool {
+		foreach ( self::stored()['withdrawn'] as $offer ) {
+			$variation = $offer['variation_id'] ?? null;
+			if ( (string) $product_id === (string) ( $offer['product_id'] ?? '' ) && ( null === $variation || (string) $variation_id === (string) $variation ) ) {
+				return null === self::find( $product_id, $variation_id );
+			}
+		}
+		return false;
 	}
 
 	/**

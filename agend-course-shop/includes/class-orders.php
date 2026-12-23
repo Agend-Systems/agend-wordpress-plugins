@@ -11,13 +11,14 @@ if ( ! defined( 'ABSPATH' ) ) {
 
 /** Marks course lines, queues changed orders and delivers their current state. */
 final class Agend_Course_Shop_Orders {
-	const LINE_META = '_agend_course_mapping';
-	const JOB       = 'agend_course_shop_job_';
-	const SEQUENCE  = 'agend_course_shop_sequence';
-	const RESULT    = '_agend_course_shop_result';
-	const SWEPT     = 'agend_course_shop_swept_at';
-	const LOCK      = 'agend_course_shop_drain';
-	const BATCH     = 25;
+	const LINE_META  = '_agend_course_mapping';
+	const ORDER_META = '_agend_course_order';
+	const JOB        = 'agend_course_shop_job_';
+	const SEQUENCE   = 'agend_course_shop_sequence';
+	const RESULT     = '_agend_course_shop_result';
+	const SWEPT      = 'agend_course_shop_swept_at';
+	const LOCK       = 'agend_course_shop_drain';
+	const BATCH      = 25;
 
 	/** Registers order events, delivery and the daily catch-up. */
 	public static function register(): void {
@@ -63,6 +64,10 @@ final class Agend_Course_Shop_Orders {
 		$offer = Agend_Course_Shop_Offers::find( (int) $item->get_product_id(), (int) $item->get_variation_id() );
 		if ( null !== $offer && '' === (string) wc_get_order_item_meta( $item_id, self::LINE_META, true ) ) {
 			wc_update_order_item_meta( $item_id, self::LINE_META, (int) $offer['mapping_revision'] );
+			if ( '' === (string) $order->get_meta( self::ORDER_META, true ) ) {
+				$order->update_meta_data( self::ORDER_META, '1' );
+				$order->save_meta_data();
+			}
 			self::enqueue( (int) $order_id );
 		}
 	}
@@ -104,13 +109,16 @@ final class Agend_Course_Shop_Orders {
 	}
 
 	/**
-	 * Says whether an order has a line that was sold as a course.
+	 * Says whether an order has, or once had, a line that was sold as a course.
 	 *
 	 * @param WC_Order $order Order.
 	 */
 	public static function watched( $order ): bool {
 		if ( 'shop_order' !== $order->get_type() ) {
 			return false;
+		}
+		if ( '' !== (string) $order->get_meta( self::ORDER_META, true ) ) {
+			return true;
 		}
 		foreach ( $order->get_items( 'line_item' ) as $item ) {
 			if ( '' !== (string) $item->get_meta( self::LINE_META, true ) || '' !== (string) wc_get_order_item_meta( $item->get_id(), self::LINE_META, true ) ) {
