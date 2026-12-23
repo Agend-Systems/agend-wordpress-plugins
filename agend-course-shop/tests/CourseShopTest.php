@@ -301,6 +301,14 @@ final class CourseShopTest extends TestCase {
 	}
 
 	#[Test]
+	public function should_not_report_payment_while_cash_is_still_to_be_collected(): void {
+		$waiting = Orders::snapshot( $this->order( array( 'method' => 'cod' ) ) );
+		self::assertNull( $waiting['paid_at'] );
+		$collected = Orders::snapshot( $this->order( array( 'method' => 'cod', 'status' => 'completed' ) ) );
+		self::assertSame( '1970-01-01T00:16:40Z', $collected['paid_at'] );
+	}
+
+	#[Test]
 	public function should_keep_an_order_until_agend_accepts_it(): void {
 		$this->order();
 		Orders::changed( 500 );

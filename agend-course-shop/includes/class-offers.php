@@ -43,7 +43,7 @@ final class Agend_Course_Shop_Offers {
 
 	/** Collects the products. A failed attempt keeps the last good list. */
 	public static function refresh(): bool {
-		$answer = Agend_Course_Shop_Client::send( 'offer_request' );
+		$answer = Agend_Course_Shop_Client::send( 'offer_request', array( 'site_url' => home_url() ) );
 		$stored = self::stored();
 		if ( 200 !== $answer['status'] || ! isset( $answer['body']['offers'] ) || ! is_array( $answer['body']['offers'] ) ) {
 			$stored['error'] = (string) ( $answer['body']['error'] ?? 'http_' . $answer['status'] );

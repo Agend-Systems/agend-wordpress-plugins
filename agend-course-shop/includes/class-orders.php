@@ -353,7 +353,7 @@ final class Agend_Course_Shop_Orders {
 			'status'      => (string) $order->get_status(),
 			'currency'    => (string) $order->get_currency(),
 			'created_at'  => self::date( $order->get_date_created() ),
-			'paid_at'     => self::date( $order->get_date_paid() ),
+			'paid_at'     => self::is_awaiting_cash( $order ) ? null : self::date( $order->get_date_paid() ),
 			'total_cents' => self::cents( $order->get_total() ),
 			'buyer'       => null === $buyer ? null : array_merge(
 				$buyer,
@@ -375,6 +375,16 @@ final class Agend_Course_Shop_Orders {
 	 */
 	private static function cents( $amount ): int {
 		return (int) round( (float) $amount * 100 );
+	}
+
+	/**
+	 * Checks for an order that WooCommerce dates as paid before the money arrives.
+	 *
+	 * @param WC_Order $order Order.
+	 */
+	private static function is_awaiting_cash( $order ): bool {
+		$methods = (array) apply_filters( 'agend_course_shop_pay_later_methods', array( 'cod' ) );
+		return in_array( $order->get_payment_method(), $methods, true ) && ! $order->has_status( array( 'completed', 'refunded' ) );
 	}
 
 	/**
@@ -409,7 +419,7 @@ final class Agend_Course_Shop_Orders {
 			$offer = Agend_Course_Shop_Offers::find( (int) $item->get_product_id(), (int) $item->get_variation_id() );
 			$ready = 'granted' === ( $state[ (string) $item->get_id() ] ?? '' );
 			echo '<li>' . esc_html( $item->get_name() ) . ' ';
-			if ( ! $order->is_paid() ) {
+			if ( ! $order->is_paid() || self::is_awaiting_cash( $order ) ) {
 				esc_html_e( 'Your access starts once your payment is confirmed.', 'agend-course-shop' );
 			} elseif ( ! $ready ) {
 				esc_html_e( 'Payment received. We are preparing your access, and you do not need to pay again.', 'agend-course-shop' );

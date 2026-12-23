@@ -72,6 +72,12 @@ final class Agend_Test_Course_Shop_Order {
 	}
 	public function save_meta_data(): void {
 	}
+	public function get_payment_method(): string {
+		return $this->data['method'] ?? 'stripe';
+	}
+	public function has_status( array $statuses ): bool {
+		return in_array( $this->data['status'], $statuses, true );
+	}
 	public function get_order_number(): string {
 		return (string) $this->data['id'];
 	}
