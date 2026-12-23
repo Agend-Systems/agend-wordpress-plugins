@@ -150,8 +150,8 @@ final class ReconcileTest extends TestCase {
 			$GLOBALS['agend_test_users'][] = $user;
 		}
 		foreach ( array(
-			42 => 60,
-			43 => 60,
+			42 => 49,
+			43 => 50,
 			44 => 120,
 			45 => 1,
 		) as $team => $seats ) {
@@ -168,6 +168,8 @@ final class ReconcileTest extends TestCase {
 			array_map( static fn( $body ) => array_column( $body['items'], 'external_id' ), $bodies )
 		);
 		$this->assertCount( 120, $bodies[2]['items'][0]['members'] );
+		$this->assertSame( array( 1, 2, 3, 4 ), array_map( static fn( $body ) => $body['run']['batch'], $bodies ) );
+		$this->assertSame( array( false, false, false, true ), array_map( static fn( $body ) => $body['run']['final'], $bodies ) );
 		$this->assertSame( array( null, null, null, 5 ), array_map( static fn( $body ) => $body['run']['total_items'], $bodies ) );
 	}
 

@@ -62,7 +62,7 @@ wp agend woocommerce-bridge reconcile
 wp agend woocommerce-bridge reconcile --format=json
 ```
 
-Reconcile sends `kind: membership_snapshot` through the same route, headers, signing and transport as a push. Each run generates a fresh UUID v4. Batches contain up to 100 records, counting each team seat as well as each membership and team, so that Agend can apply a batch within its database time limit. A team with 100 or more seats is sent in a batch of its own. Batches are numbered from 1 and sent in order. Only the final batch sets `final: true` and supplies `total_items`; earlier batches use null. An empty site sends one final batch with no items and a total of zero.
+Reconcile sends `kind: membership_snapshot` through the same route, headers, signing and transport as a push. Each run generates a fresh UUID v4. Batches contain up to 100 records, counting each team seat as well as each membership and team, to keep each batch well inside Agend's database time limit. A team with 100 or more seats is sent whole, in a batch of its own. `total_items` counts memberships and teams, not seats. Batches are numbered from 1 and sent in order. Only the final batch sets `final: true` and supplies `total_items`; earlier batches use null. An empty site sends one final batch with no items and a total of zero.
 
 The collector pages membership and team posts in groups of 100 IDs, querying IDs greater than the last one seen so deletions cannot shift later records out of a page. Runtime object caches are flushed after each page. Every non-team membership is included without status filtering, using the same fields, site-local dates and fingerprint calculation as pushes. Team-linked memberships are never sent as individual holdings. Every team includes `members`, its complete current seat list, with duplicate users removed. Both `_team_id` and `_wc_memberships_for_teams_team_id` links are supported. A linked membership allocates a seat unless it is trashed; an owner appears only when they hold a seat. Teams without seats send an empty list. Each member includes the seat membership's raw `membership_status`, including paused or cancelled states. Snapshot team fingerprints include `members`. A missing user is skipped, with the membership post ID and `user_missing` reason retained in the run outcome and CLI summary. An unreadable membership or team still fails the run with its post ID, including when Teams is unavailable.
 
@@ -97,7 +97,7 @@ Version `0.3.0` is discovered automatically by the release scripts. Tests are ex
 
 - Send the linked subscription's next payment and end dates, so a renewal of a membership or team without its own end date moves its paid-through date in Agend.
 - Capture `woocommerce_subscription_date_updated` and `woocommerce_subscription_date_deleted`, so a renewal or edit that only moves the schedule is sent without waiting for the daily reconcile.
-- Count team seats towards the reconcile batch limit, so a batch of large teams no longer exceeds Agend's database time limit.
+- Count team seats towards the reconcile batch limit, so several large teams no longer share one batch and risk exceeding Agend's database time limit.
 - Requires Agend to accept the new fields first.
 
 ### 0.2.0
