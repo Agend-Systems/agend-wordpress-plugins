@@ -262,7 +262,7 @@ final class Agend_Member_Prices_Shop {
 			return self::unknown();
 		}
 		$due = self::due( $lines, $holdings );
-		return self::quote( $lines ) === self::quote( $due ) && ( null === $seen || self::quote( $due ) === $seen ) ? '' : self::changed();
+		return self::match( $lines, $due ) && ( null === $seen || self::quote( $due ) === $seen ) ? '' : self::changed();
 	}
 
 	/**
@@ -287,7 +287,7 @@ final class Agend_Member_Prices_Shop {
 				continue;
 			}
 			$standard = $noted ? (float) $note['standard'] : (float) self::standard( $product );
-			$lines[]  = array( $product, self::charged( $item, $noted ? $note : array(), $product ), $standard );
+			$lines[]  = array( $product, self::charged( $item, $noted ? $note : array(), $product ), $standard, (float) $item->get_quantity() );
 		}
 		$user = (int) $order->get_customer_id();
 		if ( ! $lines || ! $user ) {
@@ -298,8 +298,8 @@ final class Agend_Member_Prices_Shop {
 		if ( is_wp_error( $holdings ) ) {
 			return self::unknown();
 		}
-		$due = self::quote( self::due( $lines, $holdings ) );
-		if ( self::quote( $lines ) === $due && ( ! $new || self::seen() === $due ) ) {
+		$due = self::due( $lines, $holdings );
+		if ( self::match( $lines, $due ) && ( ! $new || self::seen() === self::quote( $due ) ) ) {
 			return '';
 		}
 		return $new ? self::changed() : __( 'Your member price has changed since this order was made. Nothing has been charged. Please place a new order.', 'agend-member-prices' );
@@ -328,7 +328,9 @@ final class Agend_Member_Prices_Shop {
 		$order          = wc_get_order( $order_id );
 		foreach ( $order instanceof WC_Order ? $order->get_items() : array() as $id => $item ) {
 			$subtotal = $items['line_subtotal'][ $id ] ?? null;
-			if ( null !== $subtotal && ! self::same( self::each( wc_format_decimal( $subtotal ), $items['order_item_qty'][ $id ] ?? $item->get_quantity() ), self::each( $item->get_subtotal(), $item->get_quantity() ) ) ) {
+			$quantity = $items['order_item_qty'][ $id ] ?? $item->get_quantity();
+			// A price staff already gave stays theirs when they change only how many.
+			if ( null !== $subtotal && ( self::kept_by_staff( $item ) || ! self::same( self::each( wc_format_decimal( $subtotal ), $quantity ), self::each( $item->get_subtotal(), $item->get_quantity() ) ) ) ) {
 				self::$repriced[] = $id;
 			}
 		}
@@ -385,12 +387,12 @@ final class Agend_Member_Prices_Shop {
 		return abs( (float) $one - (float) $other ) < pow( 10, -wc_get_rounding_precision() );
 	}
 
-	/** Lists the lines of a cart that a member rule covers: product, price charged and price before member rules. */
+	/** Lists the lines of a cart that a member rule covers: product, price charged, price before member rules and quantity. */
 	private static function lines( $cart ): array {
 		$lines = array();
 		foreach ( $cart instanceof WC_Cart ? $cart->get_cart() : array() as $item ) {
 			if ( $item['data'] instanceof WC_Product && self::covering( $item['data'] ) ) {
-				$lines[] = array( $item['data'], (float) $item['data']->get_price(), (float) self::standard( $item['data'] ) );
+				$lines[] = array( $item['data'], (float) $item['data']->get_price(), (float) self::standard( $item['data'] ), (float) $item['quantity'] );
 			}
 		}
 		return $lines;
@@ -403,6 +405,21 @@ final class Agend_Member_Prices_Shop {
 			$line[1] = $rules ? (float) self::reduce( $line[2], $rules ) : $line[2];
 		}
 		return $lines;
+	}
+
+	/** Checks each whole line comes to what is due, to the smallest amount the shop charges. */
+	private static function match( array $lines, array $due ): bool {
+		foreach ( $lines as $i => $line ) {
+			if ( ! self::equal( $line[1] * $line[3], $due[ $i ][1] * $line[3] ) ) {
+				return false;
+			}
+		}
+		return true;
+	}
+
+	/** Checks two amounts are less than half the smallest amount the shop charges apart. */
+	private static function equal( float $one, float $other ): bool {
+		return abs( $one - $other ) < 0.5 * pow( 10, -wc_get_price_decimals() );
 	}
 
 	/** Says Agend did not answer. */
@@ -477,7 +494,7 @@ final class Agend_Member_Prices_Shop {
 		}
 		$price = (string) $product->get_price();
 		// Something else may have changed the line after the price was set. The note must hold what is charged.
-		if ( abs( (float) $line->get_subtotal() - (float) wc_get_price_excluding_tax( $product, array( 'qty' => $line->get_quantity(), 'price' => $price ) ) ) > 0.01 ) {
+		if ( ! self::equal( (float) $line->get_subtotal(), (float) wc_get_price_excluding_tax( $product, array( 'qty' => $line->get_quantity(), 'price' => $price ) ) ) ) {
 			$price = wc_format_decimal( self::charged( $line, array(), $product ) );
 		}
 		$line->add_meta_data(
