@@ -20,6 +20,12 @@ final class Agend_Member_Prices_Shop {
 	/** Whether the original price is being read. */
 	private static bool $plain = false;
 
+	/** REST routes being answered, innermost last. One request can carry others. */
+	private static array $routes = array();
+
+	/** Memberships read by the checkout moments ago, for the order it makes. Used once. */
+	private static array $just_read = array();
+
 	/** Registers the hooks when prices are live. */
 	public static function register(): void {
 		if ( ! Agend_Member_Prices_Settings::live() ) {
@@ -45,7 +51,12 @@ final class Agend_Member_Prices_Shop {
 		add_action( 'woocommerce_review_order_before_submit', array( __CLASS__, 'field' ) );
 		add_action( 'woocommerce_after_cart_totals', array( __CLASS__, 'remember' ) );
 		add_action( 'woocommerce_review_order_after_order_total', array( __CLASS__, 'remember' ) );
-		add_filter( 'rest_request_after_callbacks', array( __CLASS__, 'remember_answer' ), 10, 3 );
+		add_action( 'woocommerce_after_calculate_totals', array( __CLASS__, 'remember_ajax' ), 999 );
+		add_filter( 'rest_request_before_callbacks', array( __CLASS__, 'enter' ), 1, 3 );
+		add_filter( 'rest_request_after_callbacks', array( __CLASS__, 'leave' ), 999 );
+		add_filter( 'rest_pre_echo_response', array( __CLASS__, 'remember_answer' ), 10, 3 );
+		// The Stripe plugin's older wallet button pays an existing order without WooCommerce's own check.
+		add_action( 'wc_ajax_wc_stripe_pay_for_order', array( __CLASS__, 'check_stripe_order' ), 1 );
 		add_action( 'woocommerce_checkout_create_order_line_item', array( __CLASS__, 'note' ), 10, 3 );
 	}
 
@@ -86,7 +97,22 @@ final class Agend_Member_Prices_Shop {
 			$action = sanitize_key( wp_unslash( $_REQUEST['action'] ?? '' ) );
 			return 0 !== strpos( (string) wp_get_referer(), admin_url() ) && ! ( 0 === strpos( $action, 'woocommerce_' ) && current_user_can( 'edit_shop_orders' ) );
 		}
+		if ( self::$routes ) {
+			return 0 === strpos( end( self::$routes ), '/wc/store' );
+		}
 		return ! ( defined( 'REST_REQUEST' ) && REST_REQUEST ) || false !== strpos( (string) ( $GLOBALS['wp']->query_vars['rest_route'] ?? '' ), '/wc/store' );
+	}
+
+	/** Notes which REST request is being answered. */
+	public static function enter( $response, $handler, $request ) {
+		self::$routes[] = $request->get_route();
+		return $response;
+	}
+
+	/** Goes back to the request around it. */
+	public static function leave( $response ) {
+		array_pop( self::$routes );
+		return $response;
 	}
 
 	/** Keeps a member's variation prices out of everyone else's cache. */
@@ -142,7 +168,7 @@ final class Agend_Member_Prices_Shop {
 
 	/** Checks the cart. It accepts an answer up to a minute old, because the order is checked again before payment. */
 	public static function check_cart(): void {
-		$problem = self::problem( self::lines( WC()->cart ), get_current_user_id(), MINUTE_IN_SECONDS );
+		$problem = self::cart_problem( WC()->cart, MINUTE_IN_SECONDS );
 		if ( $problem && ! wc_has_notice( $problem, 'error' ) ) {
 			wc_add_notice( $problem, 'error' );
 		}
@@ -150,7 +176,7 @@ final class Agend_Member_Prices_Shop {
 
 	/** The same for the block cart and checkout. */
 	public static function check_block_cart( $errors, $cart ): void {
-		$problem = self::problem( self::lines( $cart ), get_current_user_id(), MINUTE_IN_SECONDS );
+		$problem = self::cart_problem( $cart, MINUTE_IN_SECONDS );
 		if ( $problem && $errors instanceof WP_Error ) {
 			$errors->add( 'agend_member_price', $problem );
 		}
@@ -158,7 +184,7 @@ final class Agend_Member_Prices_Shop {
 
 	/** Checks the classic checkout with a new answer, before an order is made. */
 	public static function check_checkout( $data, $errors ): void {
-		$problem = self::problem( self::lines( WC()->cart ), get_current_user_id(), 0, self::seen() );
+		$problem = self::cart_problem( WC()->cart, 0, self::seen() );
 		if ( $problem && $errors instanceof WP_Error ) {
 			$errors->add( 'agend_member_price', $problem );
 		}
@@ -170,7 +196,7 @@ final class Agend_Member_Prices_Shop {
 	 * @throws Exception When payment must not be taken.
 	 */
 	public static function check_order( $order_id, $data, $order ): void {
-		$problem = self::order_problem( $order, self::seen() );
+		$problem = self::order_problem( $order, true );
 		if ( $problem ) {
 			throw new Exception( esc_html( $problem ) );
 		}
@@ -182,8 +208,7 @@ final class Agend_Member_Prices_Shop {
 	 * @throws Automattic\WooCommerce\StoreApi\Exceptions\RouteException When payment must not be taken.
 	 */
 	public static function check_block_order( $order ): void {
-		$new     = WC()->cart && ! WC()->cart->is_empty() && $order->has_cart_hash( WC()->cart->get_cart_hash() );
-		$problem = self::order_problem( $order, $new ? self::seen() : null );
+		$problem = self::order_problem( $order, WC()->cart && ! WC()->cart->is_empty() && $order->has_cart_hash( WC()->cart->get_cart_hash() ) );
 		if ( $problem ) {
 			// The answer to a 409 carries the cart, so the buyer sees the new total.
 			self::remember();
@@ -193,14 +218,53 @@ final class Agend_Member_Prices_Shop {
 
 	/** Checks an order that is paid later, from its own page. An error notice stops the payment. */
 	public static function check_existing_order( $order ): void {
-		$problem = self::order_problem( $order, null );
+		$problem = self::order_problem( $order, false );
 		if ( $problem ) {
 			wc_add_notice( $problem, 'error' );
 		}
 	}
 
-	/** Checks what an order charges against what its customer holds now. Orders staff made keep the price staff gave. */
-	private static function order_problem( $order, ?string $seen ): string {
+	/** The same for the Stripe plugin's older wallet button. It checks its own nonce afterwards. */
+	public static function check_stripe_order(): void {
+		// phpcs:ignore WordPress.Security.NonceVerification -- This can only stop a payment.
+		$problem = self::order_problem( wc_get_order( absint( $_POST['order'] ?? $_POST['order_id'] ?? 0 ) ), false );
+		if ( $problem ) {
+			wp_send_json(
+				array(
+					'result'   => 'error',
+					'messages' => $problem,
+				)
+			);
+		}
+	}
+
+	/** Finds a reason to stop a cart. */
+	private static function cart_problem( $cart, int $age, ?string $seen = null ): string {
+		$lines = self::lines( $cart );
+		$user  = get_current_user_id();
+		if ( ! $lines || ! $user ) {
+			return '';
+		}
+		$holdings = Agend_Member_Prices_Standing::of( $user, $age );
+		if ( 0 === $age ) {
+			self::$just_read = array( $user => $holdings );
+		}
+		if ( is_wp_error( $holdings ) ) {
+			return self::unknown();
+		}
+		$due = self::due( $lines, $holdings );
+		return self::quote( $lines ) === self::quote( $due ) && ( null === $seen || self::quote( $due ) === $seen ) ? '' : self::changed();
+	}
+
+	/**
+	 * Checks what an order charges against what its customer should pay now.
+	 *
+	 * Orders staff made keep the price staff gave. So does an order from before member prices were live, which has no note.
+	 *
+	 * @param mixed $order Order.
+	 * @param bool  $new   Whether the buyer is placing it now, so it must match the prices they were shown.
+	 */
+	private static function order_problem( $order, bool $new ): string {
 		if ( ! $order instanceof WC_Order || ! in_array( $order->get_created_via(), array( 'checkout', 'store-api' ), true ) ) {
 			return '';
 		}
@@ -208,51 +272,53 @@ final class Agend_Member_Prices_Shop {
 		foreach ( $order->get_items() as $item ) {
 			$product = $item->get_product();
 			$note    = json_decode( (string) $item->get_meta( self::NOTE ), true );
-			$charged = is_array( $note ) ? $note['rules'] : array();
-			if ( $product && ( $charged || self::covering( $product ) ) ) {
-				$lines[] = array( $product, $charged );
+			if ( $product && is_array( $note ) && isset( $note['price'], $note['standard'] ) ) {
+				$lines[] = array( $product, (float) $note['price'], (float) $note['standard'] );
 			}
 		}
-		return self::problem( $lines, $order->get_customer_id(), 15, $seen );
+		$user = (int) $order->get_customer_id();
+		if ( ! $lines || ! $user ) {
+			return '';
+		}
+		$holdings        = self::$just_read[ $user ] ?? Agend_Member_Prices_Standing::of( $user, 0 );
+		self::$just_read = array();
+		if ( is_wp_error( $holdings ) ) {
+			return self::unknown();
+		}
+		$due = self::quote( self::due( $lines, $holdings ) );
+		if ( self::quote( $lines ) === $due && ( ! $new || self::seen() === $due ) ) {
+			return '';
+		}
+		return $new ? self::changed() : __( 'Your member price has changed since this order was made. Nothing has been charged. Please place a new order.', 'agend-member-prices' );
 	}
 
-	/** Lists the lines of a cart that a member rule covers, with the rules their price came from. */
+	/** Lists the lines of a cart that a member rule covers: product, price charged and price before member rules. */
 	private static function lines( $cart ): array {
 		$lines = array();
 		foreach ( $cart instanceof WC_Cart ? $cart->get_cart() : array() as $item ) {
 			if ( $item['data'] instanceof WC_Product && self::covering( $item['data'] ) ) {
-				$lines[] = array( $item['data'], self::brief( self::earned( $item['data'], get_current_user_id() ) ) );
+				$lines[] = array( $item['data'], (float) $item['data']->get_price(), (float) self::standard( $item['data'] ) );
 			}
 		}
 		return $lines;
 	}
 
-	/**
-	 * Finds a reason not to take payment: the member price is unknown, or is not the one charged or shown.
-	 *
-	 * @param array       $lines   Products that a member rule covers, each with the rules its price came from.
-	 * @param int         $user_id The buyer.
-	 * @param int         $age     Oldest answer to accept, in seconds.
-	 * @param string|null $seen    The prices last shown to the buyer, when known.
-	 */
-	private static function problem( array $lines, int $user_id, int $age, ?string $seen = null ): string {
-		if ( ! $lines || ! $user_id ) {
-			return '';
+	/** Works out what the same lines should cost someone with these memberships. */
+	private static function due( array $lines, array $holdings ): array {
+		foreach ( $lines as &$line ) {
+			$rules   = Agend_Member_Prices_Rules::earned( self::covering( $line[0] ), $holdings );
+			$line[1] = $rules ? (float) self::reduce( $line[2], $rules ) : $line[2];
 		}
-		$holdings = Agend_Member_Prices_Standing::of( $user_id, $age );
-		if ( is_wp_error( $holdings ) ) {
-			return __( 'We could not confirm your member price just now. Nothing has been charged. Please try again in a minute.', 'agend-member-prices' );
-		}
-		$now     = array();
-		$changed = false;
-		foreach ( $lines as list( $product, $charged ) ) {
-			$rules   = self::brief( Agend_Member_Prices_Rules::earned( self::covering( $product ), $holdings ) );
-			$changed = $changed || self::sign( $rules ) !== self::sign( $charged );
-			$now[]   = array( $product, $rules );
-		}
-		if ( ! $changed && ( null === $seen || self::quote( $now ) === $seen ) ) {
-			return '';
-		}
+		return $lines;
+	}
+
+	/** Says Agend did not answer. */
+	private static function unknown(): string {
+		return __( 'We could not confirm your member price just now. Nothing has been charged. Please try again in a minute.', 'agend-member-prices' );
+	}
+
+	/** Works out the cart again, and says its prices changed. */
+	private static function changed(): string {
 		if ( WC()->cart ) {
 			WC()->cart->calculate_totals();
 		}
@@ -263,19 +329,9 @@ final class Agend_Member_Prices_Shop {
 		return __( 'Your member price has changed. Nothing has been charged. Please check the new total and order again.', 'agend-member-prices' );
 	}
 
-	/** Keeps the parts of rules that decide a price. */
-	private static function brief( array $rules ): array {
-		return array_map( static fn( array $rule ): array => array_intersect_key( $rule, array_flip( array( 'id', 'tier', 'who', 'type', 'value' ) ) ), $rules );
-	}
-
-	/** Makes rules comparable, however they were stored. */
-	private static function sign( array $rules ): string {
-		return (string) wp_json_encode( array_map( static fn( array $rule ): array => array( (string) $rule['id'], (string) $rule['type'], (float) $rule['value'] ), $rules ) );
-	}
-
-	/** Makes a short code for the member prices of some lines. */
+	/** Makes a short code for the prices of some lines. */
 	private static function quote( array $lines ): string {
-		$parts = array_map( static fn( array $line ): string => $line[0]->get_id() . self::sign( $line[1] ), $lines );
+		$parts = array_map( static fn( array $line ): string => $line[0]->get_id() . ':' . wc_format_decimal( $line[1], wc_get_price_decimals() ), $lines );
 		sort( $parts );
 		return md5( implode( '|', $parts ) );
 	}
@@ -299,30 +355,41 @@ final class Agend_Member_Prices_Shop {
 		}
 	}
 
-	/** Remembers them for an answer to the block cart or checkout, except while an order is placed. */
-	public static function remember_answer( $response, $handler, $request ) {
-		if ( 0 === strpos( $request->get_route(), '/wc/store' ) && ! ( 'POST' === $request->get_method() && false !== strpos( $request->get_route(), '/checkout' ) ) ) {
+	/** Remembers them for a shop AJAX answer, such as the totals a wallet button shows. Placing an order shows none. */
+	public static function remember_ajax(): void {
+		// phpcs:ignore WordPress.Security.NonceVerification -- Only names the request.
+		$action = sanitize_key( wp_unslash( $_GET['wc-ajax'] ?? '' ) );
+		if ( '' !== $action && ! preg_match( '/checkout$|create_order|pay_for_order/', $action ) ) {
 			self::remember();
 		}
-		return $response;
 	}
 
-	/** Records on the order line which rules set the price. */
+	/** Remembers them for the answer sent to the block cart or checkout. A request inside another one shows the buyer nothing. */
+	public static function remember_answer( $result, $server, $request ) {
+		$paths = array_merge( array( $request->get_route() ), array_column( (array) $request->get_param( 'requests' ), 'path' ) );
+		if ( preg_grep( '#^/wc/store#', $paths ) && ! ( 'GET' !== $request->get_method() && preg_grep( '#/checkout#', $paths ) ) ) {
+			self::remember();
+		}
+		return $result;
+	}
+
+	/** Records on each covered order line what is charged, and the price before member rules. */
 	public static function note( $line, $key, $values ): void {
 		$product = $values['data'] ?? null;
-		$rules   = $product instanceof WC_Product ? self::earned( $product, get_current_user_id() ) : array();
-		if ( $rules ) {
-			$line->add_meta_data(
-				self::NOTE,
-				wp_json_encode(
-					array(
-						'standard' => self::standard( $product ),
-						'revision' => Agend_Member_Prices_Settings::get()['revision'],
-						'rules'    => self::brief( $rules ),
-					)
-				),
-				true
-			);
+		if ( ! $product instanceof WC_Product || ! self::covering( $product ) ) {
+			return;
 		}
+		$line->add_meta_data(
+			self::NOTE,
+			wp_json_encode(
+				array(
+					'price'    => (string) $product->get_price(),
+					'standard' => self::standard( $product ),
+					'revision' => Agend_Member_Prices_Settings::get()['revision'],
+					'rules'    => array_column( self::earned( $product, get_current_user_id() ), 'id' ),
+				)
+			),
+			true
+		);
 	}
 }
