@@ -494,8 +494,17 @@ final class Agend_Member_Prices_Shop {
 		}
 		$price = (string) $product->get_price();
 		// Something else may have changed the line after the price was set. The note must hold what is charged.
-		if ( ! self::equal( (float) $line->get_subtotal(), (float) wc_get_price_excluding_tax( $product, array( 'qty' => $line->get_quantity(), 'price' => $price ) ) ) ) {
-			$price = wc_format_decimal( self::charged( $line, array(), $product ) );
+		$expected = (float) wc_get_price_excluding_tax(
+			$product,
+			array(
+				'qty'   => $line->get_quantity(),
+				'price' => $price,
+			)
+		);
+		// Compared in the terms of the product price, which may include tax.
+		$charged = $expected > 0 ? (float) $price * (float) $line->get_subtotal() / $expected : self::charged( $line, array(), $product );
+		if ( ! self::equal( $charged * $line->get_quantity(), (float) $price * $line->get_quantity() ) ) {
+			$price = wc_format_decimal( $charged );
 		}
 		$line->add_meta_data(
 			self::NOTE,
