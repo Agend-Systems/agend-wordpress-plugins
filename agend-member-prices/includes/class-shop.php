@@ -224,9 +224,11 @@ final class Agend_Member_Prices_Shop {
 		}
 	}
 
-	/** The same for the Stripe plugin's older wallet button. It checks its own nonce afterwards. */
+	/** The same for the Stripe plugin's older wallet button. Without its nonce, that plugin refuses the request itself. */
 	public static function check_stripe_order(): void {
-		// phpcs:ignore WordPress.Security.NonceVerification -- This can only stop a payment.
+		if ( ! check_ajax_referer( 'wc-stripe-pay-for-order', false, false ) ) {
+			return;
+		}
 		$problem = self::order_problem( wc_get_order( absint( $_POST['order'] ?? $_POST['order_id'] ?? 0 ) ), false );
 		if ( $problem ) {
 			wp_send_json(
@@ -259,7 +261,8 @@ final class Agend_Member_Prices_Shop {
 	/**
 	 * Checks what an order charges against what its customer should pay now.
 	 *
-	 * Orders staff made keep the price staff gave. So does an order from before member prices were live, which has no note.
+	 * Orders staff made keep the price staff gave, and so does a line staff changed. An order from before member prices
+	 * were live has no note and keeps its price too.
 	 *
 	 * @param mixed $order Order.
 	 * @param bool  $new   Whether the buyer is placing it now, so it must match the prices they were shown.
@@ -272,7 +275,7 @@ final class Agend_Member_Prices_Shop {
 		foreach ( $order->get_items() as $item ) {
 			$product = $item->get_product();
 			$note    = json_decode( (string) $item->get_meta( self::NOTE ), true );
-			if ( $product && is_array( $note ) && isset( $note['price'], $note['standard'] ) ) {
+			if ( $product && is_array( $note ) && isset( $note['price'], $note['standard'], $note['subtotal'] ) && abs( (float) $item->get_subtotal() - (float) $note['subtotal'] ) < 0.005 ) {
 				$lines[] = array( $product, (float) $note['price'], (float) $note['standard'] );
 			}
 		}
@@ -368,7 +371,10 @@ final class Agend_Member_Prices_Shop {
 	public static function remember_answer( $result, $server, $request ) {
 		$paths = array_merge( array( $request->get_route() ), array_column( (array) $request->get_param( 'requests' ), 'path' ) );
 		if ( preg_grep( '#^/wc/store#', $paths ) && ! ( 'GET' !== $request->get_method() && preg_grep( '#/checkout#', $paths ) ) ) {
+			// The request inside a batch is over, so say again that this is the shop.
+			self::$routes[] = '/wc/store';
 			self::remember();
+			array_pop( self::$routes );
 		}
 		return $result;
 	}
@@ -385,8 +391,9 @@ final class Agend_Member_Prices_Shop {
 				array(
 					'price'    => (string) $product->get_price(),
 					'standard' => self::standard( $product ),
+					'subtotal' => (string) $line->get_subtotal(),
 					'revision' => Agend_Member_Prices_Settings::get()['revision'],
-					'rules'    => array_column( self::earned( $product, get_current_user_id() ), 'id' ),
+					'rules'    => array_values( self::earned( $product, get_current_user_id() ) ),
 				)
 			),
 			true
