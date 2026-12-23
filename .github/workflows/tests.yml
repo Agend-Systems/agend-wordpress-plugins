@@ -74,20 +74,34 @@ jobs:
       - run: node --test agend-apps-core/tests/js/directory-map-popup.test.mjs
       - run: node --test agend-apps-core/tests/js/directory-map-bbox.test.mjs
       - run: node --test agend-apps-core/tests/js/directory-map-points.test.mjs
+      - run: node --test agend-apps-core/tests/js/directory-map-this-listing.test.mjs
       - run: node --test agend-apps-core/tests/js/record-fields-rest.test.mjs
       # Shares its case table with SearchLinkParseTest.php; this is what keeps
       # the browser's and the server's search link parse rules in step.
       - run: node --test agend-apps-core/tests/js/search-link.test.mjs
       # The helpers the directory search, filter shortcuts and count widgets share.
       - run: node --test agend-apps-core/tests/js/directory-bridge.test.mjs
+      # The Directory Count following the catalogue's filtered total, including a first page announced before it started.
+      - run: node --test agend-apps-core/tests/js/directory-count.test.mjs
       # The jobs board's Region added to a typed place before the geocode lookup.
       - run: node --test agend-apps-core/tests/js/jobs-place-query.test.mjs
       # The Courses detail enrol button for a member signed in to WordPress.
       - run: node --test agend-apps-core/tests/js/courses-enrol-cta.test.mjs
+      # The Courses widget's member price rows and the viewer's own price.
+      - run: node --test agend-apps-core/tests/js/courses-member-price.test.mjs
       # The Events detail for a members-only event a viewer is not entitled to.
       - run: node --test agend-apps-core/tests/js/events-member-only.test.mjs
       # The Events registration view for a ticket restricted to a group.
       - run: node --test agend-apps-core/tests/js/events-ticket-audience.test.mjs
+      # A Gravity Form in the event detail template: steps open and tickets refresh.
+      - run: node --test agend-apps-core/tests/js/gravity-forms-event-detail.test.mjs
+      # CGI emits native headers without binding a local server port.
+      - name: Install PHP CGI for eligibility header tests
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y php-cgi
+      # Server-rendered eligibility HTML and native PHP cache headers.
+      - run: node --test agend-apps-core/tests/js/event-eligibility-server.test.mjs
       # The Agend Access panels' logic (the block panel's and the page panel's)
       # and the once-per-session loader, all free of WordPress imports so they
       # run here.
@@ -107,6 +121,8 @@ jobs:
       - run: node --test agend-apps-core/tests/js/member-jobs.test.cjs
       # The Events widget's attendee questions, member pricing sign-in and unlimited tickets.
       - run: node --test agend-apps-core/tests/js/events-attendee-fields.test.cjs
+      # The Events widget's City filter: only the cities of the events in scope.
+      - run: node --test agend-apps-core/tests/js/events-city-filter.test.cjs
       - name: Committed build is up to date
         run: |
           git add -N agend-apps-core/build agend-apps-shop/build agend-content-access/build

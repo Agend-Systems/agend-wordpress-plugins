@@ -26,6 +26,62 @@ if ( ! defined( 'ABSPATH' ) ) {
  * Static accessor for the dedicated catalogue pages (Events, Courses).
  */
 class Agend_Apps_Records_Pages {
+	/** Ordered category-to-template rows, stored independently of Agend events. */
+	const EVENT_CATEGORY_TEMPLATES_OPTION = 'agend_apps_event_category_templates';
+
+	/** Sanitises rows and applies the staff-specified order, keeping ties stable. */
+	public static function sanitize_event_category_templates( $value ): array {
+		$rows = array();
+		foreach ( is_array( $value ) ? array_values( $value ) : array() as $index => $row ) {
+			if ( ! is_array( $row ) || ! is_scalar( $row['category_id'] ?? null ) || ! is_scalar( $row['template_id'] ?? null ) ) {
+				continue;
+			}
+			$category = sanitize_text_field( (string) $row['category_id'] );
+			$template = absint( $row['template_id'] );
+			if ( '' === $category || 0 === $template ) {
+				continue;
+			}
+			$rows[] = array( 'category_id' => $category, 'template_id' => $template, 'order' => is_numeric( $row['order'] ?? null ) ? (float) $row['order'] : $index + 1, 'index' => $index );
+		}
+		usort( $rows, static function ( array $a, array $b ): int {
+			return ( $a['order'] <=> $b['order'] ) ?: ( $a['index'] <=> $b['index'] );
+		} );
+		return array_map( static function ( array $row ): array {
+			return array( 'category_id' => $row['category_id'], 'template_id' => $row['template_id'] );
+		}, $rows );
+	}
+
+	/** Ordered mappings. Invalid or empty rows never override the default. */
+	public static function event_category_templates(): array {
+		return self::sanitize_event_category_templates( get_option( self::EVENT_CATEGORY_TEMPLATES_OPTION, array() ) );
+	}
+
+	/** The first configured category present on this event wins. */
+	public static function event_detail_template_id( array $event ): int {
+		$categories = array();
+		foreach ( (array) ( $event['categories'] ?? array() ) as $category ) {
+			$id = is_array( $category ) ? ( $category['id'] ?? $category['category_id'] ?? '' ) : $category;
+			if ( is_scalar( $id ) && '' !== (string) $id ) {
+				$categories[] = (string) $id;
+			}
+		}
+		foreach ( array( $event['category_id'] ?? '', $event['category']['id'] ?? '', $event['primary_category']['id'] ?? '' ) as $id ) {
+			if ( is_scalar( $id ) && '' !== (string) $id ) {
+				$categories[] = (string) $id;
+			}
+		}
+		foreach ( self::event_category_templates() as $row ) {
+			if ( in_array( $row['category_id'], $categories, true ) ) {
+				return $row['template_id'];
+			}
+		}
+		return self::detail_template_id( 'event' );
+	}
+
+	/** Category mappings also enable server rendering without a default template. */
+	public static function has_detail_template( string $type ): bool {
+		return self::detail_template_id( $type ) > 0 || ( 'event' === $type && array() !== self::event_category_templates() );
+	}
 
 	/**
 	 * Per-type configuration: the option storing the configured page id, the
@@ -273,6 +329,54 @@ class Agend_Apps_Records_Pages {
 		}
 		return absint( get_option( 'agend_elementor_' . $type . '_detail_template', 0 ) );
 	}
+}
+
+/** Registers the ordered overrides beside the existing default detail template. */
+function agend_apps_records_register_event_category_templates(): void {
+	register_setting( 'agend_elementor_settings', Agend_Apps_Records_Pages::EVENT_CATEGORY_TEMPLATES_OPTION, array(
+		'type' => 'array',
+		'sanitize_callback' => array( 'Agend_Apps_Records_Pages', 'sanitize_event_category_templates' ),
+		'default' => array(),
+	) );
+	add_settings_field( Agend_Apps_Records_Pages::EVENT_CATEGORY_TEMPLATES_OPTION, __( 'Event category detail templates', 'agend-apps-core' ), 'agend_apps_records_settings_field_event_category_templates', 'agend-elementor', 'agend_elementor_section_pages' );
+}
+add_action( 'admin_init', 'agend_apps_records_register_event_category_templates' );
+
+/** Staff can add a mapping in the empty row and change the numeric order. */
+function agend_apps_records_settings_field_event_category_templates(): void {
+	$rows       = Agend_Apps_Records_Pages::event_category_templates();
+	$response   = function_exists( 'agend_apps_events_get_categories' ) ? agend_apps_events_get_categories() : null;
+	$categories = array();
+	foreach ( ! is_wp_error( $response ) && is_array( $response['data'] ?? null ) ? $response['data'] : array() as $category ) {
+		if ( is_array( $category ) && is_scalar( $category['id'] ?? null ) && is_scalar( $category['name'] ?? null ) ) {
+			$categories[ (string) $category['id'] ] = (string) $category['name'];
+		}
+	}
+	$templates = class_exists( 'Agend_Apps_Templates' ) ? Agend_Apps_Templates::options( __( 'Select a template', 'agend-apps-core' ) ) : array( '' => __( 'Select a template', 'agend-apps-core' ) );
+	// Retain saved mappings even if a catalogue or a template is unavailable.
+	foreach ( $rows as $row ) {
+		if ( ! isset( $categories[ $row['category_id'] ] ) ) {
+			$categories[ $row['category_id'] ] = $row['category_id'];
+		}
+		if ( ! isset( $templates[ $row['template_id'] ] ) ) {
+			$templates[ $row['template_id'] ] = sprintf( __( 'Template #%d (unavailable)', 'agend-apps-core' ), $row['template_id'] );
+		}
+	}
+	$rows[] = array( 'category_id' => '', 'template_id' => 0 );
+	echo '<table><thead><tr><th>' . esc_html__( 'Order', 'agend-apps-core' ) . '</th><th>' . esc_html__( 'Event category', 'agend-apps-core' ) . '</th><th>' . esc_html__( 'Detail template', 'agend-apps-core' ) . '</th></tr></thead><tbody>';
+	foreach ( $rows as $index => $row ) {
+		$name = Agend_Apps_Records_Pages::EVENT_CATEGORY_TEMPLATES_OPTION . '[' . $index . ']';
+		echo '<tr><td><input type="number" min="1" class="small-text" name="' . esc_attr( $name . '[order]' ) . '" value="' . esc_attr( (string) ( $index + 1 ) ) . '" aria-label="' . esc_attr__( 'Order', 'agend-apps-core' ) . '" /></td><td><select name="' . esc_attr( $name . '[category_id]' ) . '" aria-label="' . esc_attr__( 'Event category', 'agend-apps-core' ) . '"><option value="">' . esc_html__( 'No override', 'agend-apps-core' ) . '</option>';
+		foreach ( $categories as $id => $label ) {
+			echo '<option value="' . esc_attr( (string) $id ) . '"' . selected( $row['category_id'], (string) $id, false ) . '>' . esc_html( $label ) . '</option>';
+		}
+		echo '</select></td><td><select name="' . esc_attr( $name . '[template_id]' ) . '" aria-label="' . esc_attr__( 'Detail template', 'agend-apps-core' ) . '">';
+		foreach ( $templates as $id => $label ) {
+			echo '<option value="' . esc_attr( (string) $id ) . '"' . selected( $row['template_id'], (int) $id, false ) . '>' . esc_html( $label ) . '</option>';
+		}
+		echo '</select></td></tr>';
+	}
+	echo '</tbody></table><p class="description">' . esc_html__( 'The first listed matching category wins. Change Order and save to reorder. Use the empty row and save to add another mapping. Choose No override to remove a row. Events without a matching category use the default event detail template.', 'agend-apps-core' ) . '</p>';
 }
 
 /**

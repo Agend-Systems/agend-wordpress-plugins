@@ -4,6 +4,181 @@ The shared WordPress layer every other Agend plugin builds on: the gateway HTTP
 client, member sessions and bearer resolution, response caching, and the
 per-endpoint REST wrappers.
 
+## Changelog
+
+### 1.113.0
+
+- The Agend Directory Search now shows the "Place search © OpenStreetMap
+  contributors" credit that the place search needs, in small text under the
+  search bar, on the right of the "Use my location" link or on its own line when
+  that link is off. It appears only while the place box is on and goes away if
+  the box is hidden. A search with the place box turned off is unchanged. The
+  Location filter keeps its own credit.
+
+### 1.112.0
+
+- The Agend Map has a new Show setting. Set to "This listing", the map pins only
+  the offices of the listing the page is about, so a listing's own page can show
+  a small map of where it is. Placed in a listing detail template it centres on
+  a single office, or fits several, and its pin shows the address and the
+  directions link without a link back to the listing the visitor is already on.
+  A listing with no office that has a map location shows no map at all, so the
+  template can place it above the address and fall back cleanly. The default,
+  "Matching the catalogue", is unchanged: maps already on a page behave exactly
+  as before.
+
+### 1.111.3
+
+- Submitting a Gravity Forms form no longer logs a PHP warning
+  ("foreach() argument must be of type array|object, false given") from the
+  Agend Workflows integration when a payment-style add-on has no feed matching
+  the submission. Gravity Forms hands over false instead of an empty list in
+  that case, and the Workflows check now leaves it alone. Forms that do have
+  matching feeds behave exactly as before.
+
+### 1.111.2
+
+- The Agend Directory Count, set to follow the catalogue's filtered total, now
+  shows the right number when the page opens with filters already applied, for
+  example from a search link, a bookmark or a reload. It used to show the whole
+  directory's total until the visitor changed a filter, because the catalogue
+  announced its first page before the count was listening. Placed in a filter
+  template beside the List / Map switch, it gives a result count that sits in an
+  ordinary row and needs no layout workaround.
+
+### 1.110.3
+
+- The Events widget's City filter, built in or from a filter template, now lists
+  the cities of the events the widget can show, with its timeframe and
+  exclusions applied, instead of the organisation's saved venues. A city used
+  only by past events no longer appears in an upcoming catalogue, and an event's
+  city appears even when its venue is not a saved venue. Spellings that differ
+  only in case or spacing are one option. The events list proxy now forwards the
+  gateway's `perPage`.
+
+### 1.110.2
+
+- The Events widget shows a checkbox or toggle attendee question's placeholder
+  beside the box as a caption; clicking the caption ticks the box. A caption can
+  link to a page with `[text](url)`: only `https://` and site-relative `/` links
+  are linked and open in a new tab, anything else shows as typed. Clicking a link
+  opens it without ticking the box.
+
+### 1.110.1
+
+- Removed the "Most Popular" label from the membership catalogue. It was applied
+  to whichever tier sorted second on every site, whatever that site's tiers were.
+
+### 1.110.0
+
+- Added delivery status to connected Gravity Forms entry lists and entry details,
+  including receipts, attempt history, safe failure reasons and local times.
+- Staff with permission to edit entries can retry failed or retrying deliveries.
+  Manual retries cancel the pending automatic retry and reuse the original entry
+  identity and saved envelope. Delivered entries have no retry action.
+
+### 1.109.0
+
+- Added a write-only Agend Workflows connection key with server-side verification.
+- Added a per-form Workflows switch that publishes supported field definitions
+  and provisions one managed Gravity Forms Webhooks feed. Saving republishes;
+  switching off marks the form unavailable and removes the managed feed.
+- Active entries use signed JSON delivery with receipt and attempt metadata.
+  Transient failures retry after 1 minute, 5 minutes, 30 minutes, 2 hours and
+  12 hours. Retries preserve the original envelope and use a fresh signature.
+
+### 1.108.0
+
+- Added ordered event category detail templates under Agend Widgets settings.
+  The first matching category wins; unmatched events use the default template.
+- Added the Agend Field "Eligible-only ticket note" for event detail templates.
+  It renders the text after a `[when eligible]` marker line only for members
+  eligible for that restricted ticket. Multiple eligible notes follow ticket
+  order. Eligibility comes from the member's own event tickets response.
+- Event eligibility rules and notes mark the response private and uncacheable.
+  Reloading after an eligibility form confirmation reads fresh ticket access.
+
+### 1.107.0
+
+- Added Gravity Forms contact tag feeds with optional conditions. Active feeds
+  require sign-in through Gravity Forms' `requireLogin` setting. Tags are added
+  synchronously to the signed-in user's linked Agend contact using the site key
+  and the `crm.contacts.browse` and `crm.contacts.update` scopes. Existing tags
+  are retained. No new email is sent by this integration.
+- Event detail templates render after Gravity Forms processes submissions, so
+  validation and confirmation stay in place in any Elementor widget. The step
+  containing the response opens automatically. Other record pages keep their
+  existing rendering order.
+- Gravity Forms confirmations refresh the event tickets panel and any open
+  registration view through the existing tickets endpoint, without a reload.
+
+### Gravity Forms Workflows setup
+
+Save the connection key from the Workflows Connectors page in **Settings >
+Agend Apps > Agend Workflows connection key**. Saving verifies the connection
+on the server. **Test connection** verifies the saved key again; neither action
+returns the key to the browser. Blank saves preserve the key and the explicit
+clear checkbox disconnects it. The key option has autoload switched off.
+
+With Gravity Forms and its Webhooks add-on active, enable **Send entries to
+Agend Workflows** in the form settings. Save the form to publish its title and
+field descriptors. Settings and editor saves both reach the shared
+`gform_after_save_form` action in the inspected Gravity Forms 2.10.5 source.
+Layout, CAPTCHA, file and payment fields are excluded from both descriptors and entry answers. Compound fields publish their input IDs.
+Only entries with status `active` can be sent; saving a draft or failing form
+validation does not initiate a feed. Switching off stops local delivery and
+publishes `active:false`. If synchronisation fails, staff see an error and can
+save again after fixing the connection. Other Webhooks feeds are preserved.
+
+The managed feed replaces the request body with the version 1 entry envelope
+and signs its final JSON string. The Webhooks add-on source was unavailable
+locally, so body finality inside that add-on has not been proven against an
+installed version. Its documented request-arguments and post-request hooks are
+used, plus the feed pre-processing filter to exclude non-active entries. A
+real WordPress and Webhooks acceptance test remains necessary.
+
+Delivery uses the `agend_delivery_status`, `agend_delivery_receipt`,
+`agend_delivery_attempts` (JSON) and `agend_delivery_next_at` (Unix timestamp)
+entry metadata. The original body and connection ID are held in private entry
+metadata for replay. Cron calls `Agend_Apps_Workflows::send_entry( $entry_id )`,
+which is also used by the staff retry action. A new key for the same
+connection re-signs with the new secret; a different connection cannot receive
+an earlier connection's saved envelope. A receipt clears pending retries.
+HTTP 401, 404, 409 and 422 fail without retry. Network errors and server errors
+retry up to five times, as do HTTP 429 rate-limit responses. A 200 without a
+valid receipt also retries because it has not acknowledged delivery. WordPress cron needs traffic or an external
+runner to execute the scheduled events.
+
+Users with `gravityforms_edit_entries` permission see an **Agend delivery**
+column for switched-on forms and an **Agend delivery** box on entry details.
+Entries without delivery metadata show **Not sent**. The box shows the last
+recorded status, receipt, attempt count and each attempt time and safe reason.
+Times use the site's timezone, date format and time format.
+
+**Retry delivery** is available for Failed and Retrying entries in the list and
+in the detail box. It submits a nonce-protected admin POST, cancels any pending
+automatic retry before sending and shows the recorded outcome in an admin notice.
+The original saved entry envelope is replayed with a fresh signature. If Agend
+already accepted that identity, its duplicate response supplies the original
+receipt without starting another run. Delivered entries cannot be retried here.
+
+### Gravity Forms contact tag setup
+
+In the form's settings, open **Agend Contact Tags** and add a feed. Enter one
+contact tag exactly as configured on the ticket audience. Add an optional feed
+condition to check the member's answers. Multiple feeds are supported. The tag
+is literal saved text; merge tags and submitted contact identifiers are never
+used. Forms with an active feed require a signed-in WordPress user. The existing
+Gravity Forms sign-in message is kept, or a default message is supplied.
+
+The account must already be linked to an Agend contact through the plugin's
+member sign-in or WordPress identity linking. An unlinked user's entry is saved
+with the note `no Agend contact is linked`. Failed gateway reads or writes keep
+the entry, add a note with a safe failure reason and show a confirmation asking
+the member to contact the association. Feeds run during submission and are never
+queued. The integration adds no notification or workflow delivery. Existing
+Gravity Forms notification settings continue to apply.
+
 Other Agend plugins (Agend Elementor, Agend Content Access, Agend Apps Shop)
 depend on this plugin being active. They must depend only on the interfaces
 listed below.
@@ -26,6 +201,9 @@ shape without a coordinated update to every consumer in this repository.
 | `agend_apps_crm_get_entitlement_types( array $query = array() )` | Function | Stable | Returns the entitlement type catalogue (scope `crm.entitlements.browse`). It is authorised by the API key alone and does NOT require a session. Core does not cache it. |
 | `Agend_Apps_Cache::build_key( string $endpoint_key, array $params = array() ): string` | Static method | Stable | Not session-dependent. See the identity warning below. |
 | `Agend_Apps_Settings::get_cache_ttl( string $endpoint_key ): int` | Static method | Stable | Not session-dependent. |
+| `Agend_Apps_Records_Event_Eligibility::current_slug(): string` | Static method | Stable | The current server-rendered event detail slug, or `''` outside an event detail. |
+| `Agend_Apps_Records_Event_Eligibility::eligible(): bool` | Static method | Stable | Returns `false`. Checks for at least one restricted ticket with `audience.eligible === true` from the current member's tickets response. |
+| `Agend_Apps_Records_Event_Eligibility::mark_uncacheable( int $post_id = 0 ): void` | Static method | Stable | Sets `DONOTCACHEPAGE`, sends `Cache-Control: private, no-store` and fires `agend_content_access_uncacheable_render` for the event's host page when no id is supplied. |
 
 ### `agend_apps_bearer_token`
 

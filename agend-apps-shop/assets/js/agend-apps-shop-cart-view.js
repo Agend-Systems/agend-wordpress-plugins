@@ -138,7 +138,8 @@ document.addEventListener( 'DOMContentLoaded', function () {
 		var tbodyEl          = wrapper.querySelector( '.agend-shop-cart-items' );
 		var totalAmountEl    = wrapper.querySelector( '.agend-shop-cart-total-amount' );
 		var clearBtn         = wrapper.querySelector( '.agend-shop-btn-clear-cart' );
-		var buyerName        = wrapper.querySelector( '.agend-shop-buyer-name' );
+		var buyerFirst       = wrapper.querySelector( '.agend-shop-buyer-first-name' );
+		var buyerLast        = wrapper.querySelector( '.agend-shop-buyer-last-name' );
 		var buyerEmail       = wrapper.querySelector( '.agend-shop-buyer-email' );
 		var checkoutBtn      = wrapper.querySelector( '.agend-shop-btn-proceed-checkout' );
 		var completeBtn      = wrapper.querySelector( '.agend-shop-btn-complete-checkout' );
@@ -149,11 +150,21 @@ document.addEventListener( 'DOMContentLoaded', function () {
 		var confirmNoBtn     = wrapper.querySelector( '.agend-shop-btn-confirm-no' );
 		var paymentEl        = wrapper.querySelector( '.agend-shop-cart-payment' );
 		var confirmationEl   = wrapper.querySelector( '.agend-shop-invoice-confirmation' );
-		var signInLink       = wrapper.querySelector( '.agend-shop-cart-signin-link' );
+		var signInLink       = wrapper.querySelector( '.agend-shop-cart-signin-link, .agend-shop-pricing-signin-link' );
+
+		var offerPanel       = wrapper.querySelector( '.agend-shop-membership-offer' );
+		var accountTemplate  = wrapper.querySelector( '.agend-shop-membership-account' );
+		var registerButton = wrapper.querySelector( '.agend-shop-cart-register' );
+		var registrationRequested = false;
+		var offerRequest = 0;
+		var offerItem = null;
+		var lastOffer = null;
+		if ( offerPanel && buyerEmail ) buyerEmail.addEventListener( 'input', updateOfferVisibility );
 
 		var signedIn = 'true' === wrapper.dataset.memberSignedIn;
 		var eventTicketsOnly = false;
 		var hasEventTickets  = false;
+		var hasItems         = false;
 		// Pay on Invoice state: the platform's invoice option for this cart,
 		// the buyer's choice, their entries (kept across re-renders) and the
 		// idempotency key of the current attempt.
@@ -177,9 +188,13 @@ document.addEventListener( 'DOMContentLoaded', function () {
 					checkoutBtn.textContent = 'Place order on invoice — ' + formatCurrency( Number( amount ), currency );
 					return;
 				}
-				checkoutBtn.textContent = Number( amount ) === 0 && eventTicketsOnly
-					? 'Confirm free booking'
-					: 'Proceed to Checkout — ' + formatCurrency( Number( amount ), currency );
+				// Nothing to pay: say so, whatever the cart holds (a member's
+				// free course as much as a free ticket).
+				if ( Number( amount ) === 0 && hasItems ) {
+					checkoutBtn.textContent = eventTicketsOnly ? 'Confirm free booking' : 'Confirm free order';
+					return;
+				}
+				checkoutBtn.textContent = 'Proceed to Checkout — ' + formatCurrency( Number( amount ), currency );
 			}
 		}
 		function safeContinueUrl( value ) {
@@ -391,6 +406,9 @@ document.addEventListener( 'DOMContentLoaded', function () {
 			var items = ( cart && cart.items ) || [];
 			var isLocked = 'locked' === cart.status;
 			cartLocked = isLocked;
+			if ( registerButton ) registerButton.disabled = isLocked;
+			offerItem = items.length === 1 && items[ 0 ].product_type === 'event_tickets' ? items[ 0 ] : null;
+			loadMembershipOffer();
 			// Invalidate options for the previous cart, including empty/terminal carts.
 			clearTimeout( optionsTimer );
 			++optionsRequest;
@@ -417,7 +435,18 @@ document.addEventListener( 'DOMContentLoaded', function () {
 				return;
 			}
 
+			if ( buyerFirst && buyerLast && buyerEmail && ! buyerFirst.value && ! buyerLast.value && ! buyerEmail.value &&
+				items.length === 1 && items[ 0 ].product_type === 'event_tickets' && Number( items[ 0 ].quantity ) === 1 ) {
+				var soleAttendee = getItemAttendees( items[ 0 ] )[ 0 ];
+				if ( soleAttendee && soleAttendee.beneficiary_name && soleAttendee.beneficiary_email ) {
+					buyerFirst.value = soleAttendee.beneficiary_first_name || '';
+					buyerLast.value = soleAttendee.beneficiary_last_name || '';
+					buyerEmail.value = soleAttendee.beneficiary_email;
+				}
+			}
+
 			contentEl.removeAttribute( 'hidden' );
+			if ( ! cartLocked ) loadCheckoutRegistration();
 
 			if ( isLocked ) {
 				lockedNoticeEl.removeAttribute( 'hidden' );
@@ -442,7 +471,8 @@ document.addEventListener( 'DOMContentLoaded', function () {
 			if ( totalAmountEl ) {
 				totalAmountEl.textContent = formatCurrency( cart.total_amount, cart.currency );
 			}
-			eventTicketsOnly = cart.items.length > 0 && cart.items.every( function ( item ) { return 'event_tickets' === item.product_type; } );
+			hasItems         = cart.items.length > 0;
+			eventTicketsOnly = hasItems && cart.items.every( function ( item ) { return 'event_tickets' === item.product_type; } );
 			hasEventTickets  = cart.items.some( function ( item ) { return 'event_tickets' === item.product_type; } );
 			// A changed cart is a new attempt.
 			invoiceKey = null;
@@ -1331,14 +1361,21 @@ document.addEventListener( 'DOMContentLoaded', function () {
 				wrap.appendChild( labelled( 'Ticket holder', choice ) );
 			}
 
-			var nameInput = document.createElement( 'input' );
-			nameInput.type = 'text';
-			nameInput.className = 'agend-shop-attendee-name';
-			nameInput.placeholder = 'Full name';
-			nameInput.value = attendee.beneficiary_name || '';
-			var nameLabel = labelled( 'Name', nameInput );
-			wrap.appendChild( nameLabel );
-
+			var firstInput = document.createElement( 'input' );
+			firstInput.className = 'agend-shop-attendee-first-name';
+			firstInput.value = attendee.beneficiary_first_name || '';
+			var firstLabel = labelled( 'First name', firstInput );
+			wrap.appendChild( firstLabel );
+			var lastInput = document.createElement( 'input' );
+			lastInput.className = 'agend-shop-attendee-last-name';
+			lastInput.value = attendee.beneficiary_last_name || '';
+			var lastLabel = labelled( 'Last name', lastInput );
+			wrap.appendChild( lastLabel );
+			if ( attendee.beneficiary_name && ! firstInput.value && ! lastInput.value ) {
+				var legacy = document.createElement( 'p' );
+				legacy.textContent = 'Saved attendee: ' + attendee.beneficiary_name + '. Enter their first and last names to update this ticket.';
+				wrap.appendChild( legacy );
+			}
 			var emailInput = document.createElement( 'input' );
 			emailInput.type = 'email';
 			emailInput.className = 'agend-shop-attendee-email';
@@ -1351,14 +1388,14 @@ document.addEventListener( 'DOMContentLoaded', function () {
 				profileNote.textContent = 'We’ll use your member details for this ticket.';
 				wrap.appendChild( profileNote );
 				var syncChoice = function () {
-					nameLabel.hidden = emailLabel.hidden = choice.value !== 'named';
+					firstLabel.hidden = lastLabel.hidden = emailLabel.hidden = choice.value !== 'named';
 					profileNote.hidden = choice.value !== 'self';
 				};
 				choice.addEventListener( 'change', syncChoice ); syncChoice();
-			} else if ( buyerName && buyerEmail ) {
+			} else if ( buyerFirst && buyerLast && buyerEmail ) {
 				var useBuyer = document.createElement( 'button' );
 				useBuyer.type = 'button'; useBuyer.className = 'agend-shop-use-for-buyer'; useBuyer.textContent = 'Use for buyer';
-				useBuyer.addEventListener( 'click', function () { buyerName.value = nameInput.value; buyerEmail.value = emailInput.value; } );
+				useBuyer.addEventListener( 'click', function () { buyerFirst.value = firstInput.value; buyerLast.value = lastInput.value; buyerEmail.value = emailInput.value; } );
 				wrap.appendChild( useBuyer );
 			}
 
@@ -1377,7 +1414,8 @@ document.addEventListener( 'DOMContentLoaded', function () {
 				refs: {
 					el: wrap,
 					legend: legend,
-					nameInput: nameInput,
+					firstInput: firstInput,
+					lastInput: lastInput,
 					choice: choice,
 					emailInput: emailInput,
 					fieldRefs: fieldRefs,
@@ -1463,7 +1501,8 @@ document.addEventListener( 'DOMContentLoaded', function () {
 		 * @return {{attendee: Object|null, error: string|null}} Result.
 		 */
 		function readSeat( refs ) {
-			var name = refs.nameInput.value.trim();
+			var first = refs.firstInput.value.trim();
+			var last = refs.lastInput.value.trim();
 			var email = refs.emailInput.value.trim();
 
 			var customFields = {};
@@ -1484,14 +1523,14 @@ document.addEventListener( 'DOMContentLoaded', function () {
 			} );
 
 			var attendee = { beneficiary_type: 'unnamed' };
-			var choice = refs.choice ? refs.choice.value : ( name || email ? 'named' : '' );
+			var choice = refs.choice ? refs.choice.value : ( first || last || email ? 'named' : '' );
 			if ( 'self' === choice ) {
 				attendee = { beneficiary_type: 'self' };
 			} else if ( 'named' === choice ) {
-				if ( ! name || ! email || ! refs.emailInput.validity.valid ) {
-					return { attendee: null, error: 'Enter a name and valid email for this attendee.' };
+				if ( ! first || ! last || ! email || ! refs.emailInput.validity.valid ) {
+					return { attendee: null, error: 'Enter a first name, last name and valid email for this attendee.' };
 				}
-				attendee = { beneficiary_type: 'named', beneficiary_name: name, beneficiary_email: email };
+				attendee = { beneficiary_type: 'named', beneficiary_first_name: first, beneficiary_last_name: last, beneficiary_name: first + ' ' + last, beneficiary_email: email };
 			}
 			if ( Object.keys( customFields ).length ) {
 				attendee.custom_fields = customFields;
@@ -1782,7 +1821,88 @@ document.addEventListener( 'DOMContentLoaded', function () {
 		 * writes (such as attendee removal followed by quantity) share one refresh;
 		 * the open attendee editor is never re-rendered by this request.
 		 */
+		function updateOfferVisibility() {
+			if ( ! offerPanel ) return;
+			var attendee = offerItem && getItemAttendees( offerItem )[ 0 ];
+			var otherBuyer = buyerEmail && attendee && attendee.beneficiary_email &&
+				buyerEmail.value.trim().toLowerCase() !== attendee.beneficiary_email.trim().toLowerCase();
+			offerPanel.hidden = ! lastOffer || !! otherBuyer;
+		}
+
+		function loadMembershipOffer() {
+			if ( ! offerPanel ) return;
+			var request = ++offerRequest;
+			lastOffer = null;
+			offerPanel.hidden = true;
+			if ( cartLocked || ! offerItem || Number( offerItem.quantity ) !== 1 || ( ! signedIn && ! accountTemplate ) ) return;
+			fetch( restUrl + 'cart/membership-offer', { headers: AgendCartSession.getHeaders() } )
+				.then( function ( reply ) { return reply.ok ? reply.json() : null; } )
+				.then( function ( body ) {
+					if ( request !== offerRequest || ! body || ! body.data ) return;
+					lastOffer = body.data;
+					renderMembershipOffer( lastOffer );
+					updateOfferVisibility();
+				} ).catch( function () { /* Standard checkout remains available. */ } );
+		}
+
+		function renderMembershipOffer( offer ) {
+			offerPanel.textContent = '';
+			offerPanel.appendChild( textEl( 'h3', '', 'Add ' + offer.name + ' membership' ) );
+			function money( cents ) { return formatCurrency( cents, offer.currency ); }
+			offerPanel.appendChild( textEl( 'p', '', 'Membership: ' + money( offer.fee_cents ) + ' (' + offer.billing_period +
+				'). Ticket: ' + money( offer.member_ticket_cents ) + ' instead of ' + money( offer.standard_ticket_cents ) +
+				'. Ticket saving: ' + money( offer.saving_cents ) + '. Total: ' + money( offer.combined_total_cents ) + '.' ) );
+			if ( ! signedIn ) {
+				var create = textEl( 'button', 'agend-shop-offer-register', 'Create an account to add membership' );
+				create.type = 'button';
+				var resume = new URL( window.location.href ).searchParams.get( 'resume_membership' ) === '1';
+				function showAccount() {
+					var root = accountTemplate.content.querySelector( '[data-agend-member-login-config]' );
+					if ( ! root ) return;
+					var widget = root.cloneNode( true );
+					create.replaceWith( widget );
+					widget.dispatchEvent( new CustomEvent( 'agend:cart:register', { bubbles: true, detail: {
+						firstName: buyerFirst.value, lastName: buyerLast.value, email: buyerEmail.value, resume: resume,
+					} } ) );
+				}
+				create.addEventListener( 'click', showAccount );
+				if ( accountTemplate.content.querySelector( '[data-agend-member-login-config]' ) ) {
+					offerPanel.appendChild( create );
+					if ( resume ) showAccount();
+				}
+				return;
+			}
+			var terms = textEl( 'a', '', 'Read the membership terms' );
+			terms.href = offer.terms_url;
+			terms.target = '_blank';
+			terms.rel = 'noopener';
+			offerPanel.appendChild( terms );
+			var consent = document.createElement( 'input' );
+			consent.type = 'checkbox';
+			offerPanel.appendChild( labelled( 'I accept the membership terms', consent ) );
+			var add = textEl( 'button', 'agend-shop-offer-add', 'Add membership' );
+			add.type = 'button';
+			add.disabled = true;
+			consent.addEventListener( 'change', function () { add.disabled = ! consent.checked; } );
+			add.addEventListener( 'click', function () {
+				add.disabled = true;
+				var headers = AgendCartSession.getHeaders();
+				headers[ 'Content-Type' ] = 'application/json';
+				fetch( restUrl + 'cart/membership-offer', { method: 'POST', headers: headers,
+					body: JSON.stringify( { accepted_terms: consent.checked, version: offer.version } ),
+				} ).then( function ( reply ) {
+					if ( ! reply.ok ) return reply.json().then( function ( data ) { throw new Error( errorMessage( data ) ); } );
+					loadCart();
+				} ).catch( function ( error ) {
+					showMessage( error.message || 'Unable to add membership.', 'error' );
+					loadMembershipOffer();
+				} );
+			} );
+			offerPanel.appendChild( add );
+		}
+
 		function scheduleCheckoutOptions() {
+			loadMembershipOffer();
 			invoiceKey = null;
 			++optionsRequest;
 			clearTimeout( optionsTimer );
@@ -2083,6 +2203,73 @@ document.addEventListener( 'DOMContentLoaded', function () {
 			document.dispatchEvent( new CustomEvent( 'agend:cart:updated' ) );
 		}
 
+		// Use the configured login page's published registration settings so sites
+		// that hide account creation on that page retain their sign-in-only flow.
+		function loadCheckoutRegistration() {
+			if ( ! registerButton || registrationRequested || ! signInLink ) return;
+			registrationRequested = true;
+			var page = new URL( signInLink.href );
+			if ( page.origin !== window.location.origin ) return;
+			fetch( page.href, { mode: 'same-origin', credentials: 'same-origin' } )
+				.then( function ( response ) { return response.ok ? response.text() : ''; } )
+				.then( function ( html ) {
+					var pageDocument = new DOMParser().parseFromString( html, 'text/html' );
+					var root = pageDocument.querySelector( '.agend-member-login[data-agend-member-login-config]' );
+					if ( ! root ) return;
+					var config = JSON.parse( root.getAttribute( 'data-agend-member-login-config' ) );
+					if ( ! config.messages || ! config.messages.register ) return;
+					var resume = new URL( window.location.href ).searchParams.get( 'resume_membership' ) === '1';
+					function openForm() {
+						if ( cartLocked ) return;
+						var attendee = offerItem && Number( offerItem.quantity ) === 1 ? getItemAttendees( offerItem )[ 0 ] : null;
+						var widget = document.createElement( 'div' );
+						widget.className = 'agend-member-login agend-shop-checkout-account';
+						config.messages.registerTitle = 'Create an account to check out';
+						config.messages.registerIntro = 'We’ll email you a verification link before checkout.';
+						config.messages.heading = 'Sign in to check out';
+						config.messages.intro = '';
+						config.messages.backToSignIn = 'Back to sign in';
+						widget.setAttribute( 'data-agend-member-login-config', JSON.stringify( config ) );
+						var panel = registerButton.closest( '.agend-shop-cart-signin' );
+						// Reuse the site’s existing checkout action colours, including
+						// overrides from a theme or page builder.
+						var actionStyle = window.getComputedStyle( signInLink );
+						if ( actionStyle.backgroundColor && actionStyle.backgroundColor !== 'rgba(0, 0, 0, 0)' ) {
+							panel.style.setProperty( '--agend-checkout-action', actionStyle.backgroundColor );
+							panel.style.setProperty( '--agend-checkout-action-text', actionStyle.color );
+						}
+						panel.classList.add( 'agend-shop-cart-signin--open' );
+						panel.replaceChildren( widget );
+						// Core handles the account requests. Use the native field errors
+						// in this checkout presentation, including keyboard submission.
+						widget.addEventListener( 'submit', function ( event ) {
+							if ( ! event.target.reportValidity() ) {
+								event.preventDefault();
+								event.stopPropagation();
+							}
+						}, true );
+						// Moving between registration, recovery and sign-in replaces the
+						// active control. Keep keyboard focus in the newly opened form.
+						widget.addEventListener( 'click', function ( event ) {
+							if ( ! event.target.closest( '.agend-ml-card__link' ) ) return;
+							var current = widget.querySelector( 'input:not([disabled])' );
+							if ( current && ! event.target.isConnected ) current.focus();
+						} );
+						widget.dispatchEvent( new CustomEvent( 'agend:cart:register', { bubbles: true, detail: {
+							firstName: attendee && attendee.beneficiary_first_name || '',
+							lastName: attendee && attendee.beneficiary_last_name || '',
+							email: attendee && attendee.beneficiary_email || '',
+							resume: resume,
+						} } ) );
+						var input = widget.querySelector( 'input' );
+						if ( input ) input.focus();
+					}
+					registerButton.hidden = false;
+					registerButton.addEventListener( 'click', openForm );
+					if ( resume ) openForm();
+				} ).catch( function () { /* The configured sign-in link remains available. */ } );
+		}
+
 		// Remember the way back to this cart for the member login page.
 		if ( signInLink ) {
 			signInLink.addEventListener( 'click', function () {
@@ -2114,13 +2301,15 @@ document.addEventListener( 'DOMContentLoaded', function () {
 					successUrl: shopConfig.checkoutSuccessUrl || successUrl.href,
 					cancelUrl: shopConfig.checkoutCancelUrl || cartUrl,
 				};
-				if ( buyerName && buyerEmail ) {
-					buyerName.value = buyerName.value.trim();
+				if ( Number.isInteger( cartTotal ) ) payload.expected_total_cents = cartTotal;
+				if ( buyerFirst && buyerLast && buyerEmail ) {
+					buyerFirst.value = buyerFirst.value.trim();
+					buyerLast.value = buyerLast.value.trim();
 					buyerEmail.value = buyerEmail.value.trim();
-					if ( ! buyerName.reportValidity() || ! buyerEmail.reportValidity() ) {
+					if ( ! buyerFirst.reportValidity() || ! buyerLast.reportValidity() || ! buyerEmail.reportValidity() ) {
 						return;
 					}
-					payload.guest_buyer = { name: buyerName.value, email: buyerEmail.value };
+					payload.guest_buyer = { first_name: buyerFirst.value, last_name: buyerLast.value, name: buyerFirst.value + ' ' + buyerLast.value, email: buyerEmail.value };
 				}
 				checkoutBtn.disabled = true;
 				clearMessage();

@@ -610,6 +610,35 @@
     }
   });
 
+  // Where a "This listing" map looks: one office is centred at street level,
+  // several are fitted to (fitBounds adds the padding). Only pins with valid
+  // coordinates count; null when there are none.
+  var THIS_LISTING_ZOOM = 15;
+
+  // A "This listing" map pins its own listing; it neither follows nor drives
+  // a catalogue on the page.
+  function followsCatalogue(cfg) {
+    return !(cfg && cfg.thisListing);
+  }
+
+  function thisListingView(pins) {
+    // Number(null) is 0, which would pin the Gulf of Guinea.
+    var located = (Array.isArray(pins) ? pins : []).filter(function (pin) {
+      return !!pin && pin.latitude !== null && pin.latitude !== '' && pin.longitude !== null && pin.longitude !== '' &&
+        validPoint(Number(pin.latitude), Number(pin.longitude));
+    });
+    var points = located.map(function (pin) {
+      return [Number(pin.latitude), Number(pin.longitude)];
+    });
+    if (!points.length) {
+      return null;
+    }
+    if (points.length === 1) {
+      return { pins: located, centre: points[0], zoom: THIS_LISTING_ZOOM };
+    }
+    return { pins: located, bounds: points };
+  }
+
   function initMap(root) {
     var cfg;
     try {
@@ -1184,12 +1213,20 @@
     }
 
     document.addEventListener('agend:directory-results', function (e) {
+      // A "This listing" map keeps its own pins whatever a catalogue on the
+      // page is showing.
+      if (!followsCatalogue(cfg)) {
+        return;
+      }
       var detail = e.detail || {};
       adopt(detail.catalogue);
       follow(detail.params);
     });
 
     document.addEventListener('agend:directory-view', function (e) {
+      if (!followsCatalogue(cfg)) {
+        return;
+      }
       adopt((e.detail || {}).catalogue);
       showForView((e.detail || {}).view);
     });
@@ -1203,7 +1240,7 @@
       if (popupMoved()) {
         return;
       }
-      if (!cfg.updateOnMove || programmatic || !catalogue || !catalogue.state) {
+      if (!followsCatalogue(cfg) || !cfg.updateOnMove || programmatic || !catalogue || !catalogue.state) {
         return;
       }
       var origin = moveOrigin;
@@ -1237,6 +1274,34 @@
           fitTo(lastBounds);
         }
       }).observe(canvas);
+    }
+
+    // "This listing": the page's own listing, already in the config. No
+    // catalogue to follow and nothing to fetch, and its pins open details
+    // without a link to the listing, since the visitor is on it.
+    if (cfg.thisListing) {
+      var own = cfg.thisListing;
+      var view = thisListingView(own.pins);
+      if (!view) {
+        // An editor preview of a listing with no located office.
+        fitToAccount();
+        return;
+      }
+      showPins(view.pins.map(function (location) {
+        var pin = L.marker([Number(location.latitude), Number(location.longitude)], { icon: pinIcon, title: own.name || '', alt: own.name || '', keyboard: true, riseOnHover: true });
+        pin.bindPopup(function () {
+          return popupContent(cfg, null, { name: own.name }, location);
+        }, POPUP_OPTIONS);
+        return pin;
+      }));
+      if (view.centre) {
+        moveQuietly(function () {
+          map.setView(view.centre, view.zoom, { animate: false });
+        });
+      } else {
+        fitTo(L.latLngBounds(view.bounds));
+      }
+      return;
     }
 
     fitToAccount(true);

@@ -239,14 +239,17 @@
     var rows = (line && line.attendeeRows) || [];
     var anyDetail = false;
     var attendees = rows.map(function (row) {
-      var name = ((row && row.name) || '').trim();
+      var first = ((row && row.firstName) || '').trim();
+      var last = ((row && row.lastName) || '').trim();
       var email = ((row && row.email) || '').trim();
       var attendee = { beneficiary_type: 'unnamed' };
-      if (name && email) {
+      if (first && last && email) {
         anyDetail = true;
         attendee = {
           beneficiary_type: 'named',
-          beneficiary_name: name,
+          beneficiary_name: first + ' ' + last,
+          beneficiary_first_name: first,
+          beneficiary_last_name: last,
           beneficiary_email: email,
         };
       }
@@ -380,6 +383,39 @@
     return wrap;
   }
 
+  var CAPTION_LINK = /\[([^\[\]\n]+)\]\(((?:[^()\s]|\([^()\s]*\))+)\)/g;
+
+  // Only https:// and single-slash site paths become links; every other
+  // target stays as the typed text so a caption can never carry a script URL.
+  function safeCaptionHref(url) {
+    if (/^\/(?![\/\\])/.test(url)) return url;
+    if (!/^https:\/\//i.test(url)) return null;
+    try {
+      return new URL(url).protocol === 'https:' ? url : null;
+    } catch (e) {
+      return null;
+    }
+  }
+
+  // Appends a checkbox caption to parent as text nodes and links, never HTML.
+  function appendCaption(parent, text) {
+    var last = 0;
+    var match;
+    CAPTION_LINK.lastIndex = 0;
+    while ((match = CAPTION_LINK.exec(text)) !== null) {
+      var href = safeCaptionHref(match[2]);
+      if (!href) continue;
+      if (match.index > last) parent.appendChild(document.createTextNode(text.slice(last, match.index)));
+      var link = el('a', 'agend-ev-reg__check-link', match[1]);
+      link.href = href;
+      link.target = '_blank';
+      link.rel = 'noopener noreferrer';
+      parent.appendChild(link);
+      last = match.index + match[0].length;
+    }
+    if (last < text.length) parent.appendChild(document.createTextNode(text.slice(last)));
+  }
+
   // Renders one attendee question bound to a seat's answers object. Field
   // types the widget has no control for fall back to a text input. Returns
   // the wrapper plus a setError(message) the submit check uses for the inline
@@ -400,6 +436,7 @@
     var describedBy = (help ? help.id + ' ' : '') + error.id;
     var control;
     var focusTarget;
+    var row;
 
     if ((type === 'select' || type === 'multi_select') && options.length) {
       control = el('select', 'agend-ev-reg__input');
@@ -458,6 +495,15 @@
         answers[key] = control.checked;
       });
       focusTarget = control;
+      var caption = typeof field.placeholder === 'string' ? field.placeholder : '';
+      if (caption.trim()) {
+        row = el('div', 'agend-ev-reg__check');
+        var captionLabel = el('label', 'agend-ev-reg__check-caption');
+        captionLabel.htmlFor = id;
+        appendCaption(captionLabel, caption);
+        row.appendChild(control);
+        row.appendChild(captionLabel);
+      }
     } else if (type === 'paragraph') {
       control = el('textarea', 'agend-ev-reg__input');
       control.id = id;
@@ -489,7 +535,7 @@
     }
     (control.tagName === 'DIV' ? control : focusTarget).setAttribute('aria-describedby', describedBy);
     wrap.appendChild(label);
-    wrap.appendChild(control);
+    wrap.appendChild(row || control);
     if (help) wrap.appendChild(help);
     wrap.appendChild(error);
 
@@ -1387,6 +1433,92 @@
     return { wrap: wrap, addOption: addOption };
   }
 
+  // The most pages of in-scope events read to build the City options, at the
+  // gateway's largest page size: the first 1000 events. This bounds the
+  // requests one catalogue makes; a city first seen beyond them is not offered.
+  var MAX_CITY_SCOPE_PAGES = 10;
+  var CITY_SCOPE_PAGE_SIZE = 100;
+
+  // The Agend Filter registry's source for the event City filter
+  // (includes/records/filters.php).
+  var CITY_FILTER_SOURCE = '/events/venues';
+
+  // The catalogue's fixed scope: its timeframe and the editor's exclusions,
+  // without any visitor filter. reloadCatalogue() sends the same values.
+  function catalogueScope(cfg) {
+    var exclusions = cfg.exclusions || {};
+    return {
+      timeframe: cfg.timeframe || 'upcoming',
+      excludeCategories: exclusions.categories || [],
+      excludeVenueTypes: exclusions.venueTypes || [],
+      excludeCities: exclusions.cities || [],
+      excludeCategoriesMatch: exclusions.categoryMatch || 'any',
+    };
+  }
+
+  // Groups the venue cities of a list of events, ignoring case and surrounding
+  // spaces. Each option is labelled with the first spelling seen and keeps
+  // every raw spelling, because the gateway's `cities` filter matches exactly.
+  function cityOptionsFromEvents(events) {
+    var byKey = Object.create(null);
+    var options = [];
+    (events || []).forEach(function (event) {
+      var raw = event && typeof event.venue_city === 'string' ? event.venue_city : '';
+      var label = raw.trim();
+      if (!label) {
+        return;
+      }
+      var key = label.toLowerCase();
+      var option = byKey[key];
+      if (!option) {
+        option = byKey[key] = { label: label, values: [] };
+        options.push(option);
+      }
+      if (option.values.indexOf(raw) === -1) {
+        option.values.push(raw);
+      }
+    });
+    return options.sort(function (a, b) {
+      return a.label.localeCompare(b.label, undefined, { sensitivity: 'base' });
+    });
+  }
+
+  // The City options for a catalogue: the cities of the events it can show
+  // (its timeframe and exclusions applied), so every option matches at least
+  // one event. The saved venues list is not used: it holds venues no event in
+  // scope uses and misses one-off event venues.
+  function loadScopeCities(cfg) {
+    var scope = catalogueScope(cfg);
+    var fetchPage = function (page) {
+      var query = { page: page, perPage: CITY_SCOPE_PAGE_SIZE };
+      Object.keys(scope).forEach(function (key) {
+        query[key] = scope[key];
+      });
+      return apiGet('/events', query).then(unwrapList);
+    };
+    return fetchPage(1)
+      .then(function (first) {
+        var pages = Math.min((first.pagination && first.pagination.total_pages) || 1, MAX_CITY_SCOPE_PAGES);
+        var rest = [];
+        for (var page = 2; page <= pages; page++) {
+          rest.push(
+            fetchPage(page).catch(function () {
+              return { items: [] };
+            }),
+          );
+        }
+        return Promise.all(rest).then(function (more) {
+          var events = more.reduce(function (all, result) {
+            return all.concat(result.items);
+          }, first.items);
+          return cityOptionsFromEvents(events);
+        });
+      })
+      .catch(function () {
+        return [];
+      });
+  }
+
   function buildFilterBar(root, cfg, state, reload) {
     if (!cfg.filters.search && !cfg.filters.category && !cfg.filters.type && !cfg.filters.city && !cfg.filters.date) {
       return;
@@ -1483,39 +1615,44 @@
     }
 
     if (cfg.filters.city) {
+      // Both controls filter with `cities`, the exact match, on every raw
+      // spelling an option stands for.
+      var citySpellings = Object.create(null);
+      var cityLoad = loadScopeCities(cfg).then(function (options) {
+        options.forEach(function (option) {
+          citySpellings[option.label] = option.values;
+        });
+        return options;
+      });
+      var citiesFor = function (labels) {
+        return labels.reduce(function (all, label) {
+          return all.concat(citySpellings[label] || [label]);
+        }, []);
+      };
       if (cfg.filters.cityMulti) {
         var cityMulti = buildCheckboxFilter('All Cities', function (values) {
-          state.cities = values;
+          state.cities = citiesFor(values);
           state.city = '';
           state.page = 1;
           reload();
         });
-        apiGet('/events/venues', { limit: 100 }).then(function (body) {
-          var seen = {};
-          unwrapList(body).items.forEach(function (venue) {
-            var name = venue.city || venue.venue_city;
-            if (name && !seen[name]) {
-              seen[name] = true;
-              cityMulti.addOption(name, name);
-            }
+        cityLoad.then(function (options) {
+          options.forEach(function (option) {
+            cityMulti.addOption(option.label, option.label);
           });
         });
         bar.appendChild(cityMulti.wrap);
       } else {
         var city = el('select', 'agend-ev-filter');
         city.appendChild(new Option('All Cities', ''));
-        apiGet('/events/venues', { limit: 100 }).then(function (body) {
-          var seen = {};
-          unwrapList(body).items.forEach(function (venue) {
-            var name = venue.city || venue.venue_city;
-            if (name && !seen[name]) {
-              seen[name] = true;
-              city.appendChild(new Option(name, name));
-            }
+        cityLoad.then(function (options) {
+          options.forEach(function (option) {
+            city.appendChild(new Option(option.label, option.label));
           });
         });
         city.addEventListener('change', function () {
-          state.city = city.value;
+          state.cities = city.value ? citiesFor([city.value]) : [];
+          state.city = '';
           state.page = 1;
           reload();
         });
@@ -2067,7 +2204,7 @@
     var submit = el('button', 'agend-ev-detail__cta agend-ev-reg__submit', cfg.cartEnabled ? 'Add to Cart' : 'Confirm Registration');
     form.appendChild(submit);
 
-    // ticketId -> { entry, qty, price, attendeeRows: [{name,email,answers}], questionControls }
+    // ticketId -> { entry, qty, price, attendeeRows: [{firstName,lastName,email,answers}], questionControls }
     var lines = {};
     var attendeeFields = [];
     var resume = checkoutSignInState(event.slug);
@@ -2105,22 +2242,24 @@
       submit.disabled = !any;
     }
 
+    function attendeeInput(key, type, label, value) {
+      var input = textInput(type, label);
+      input.value = value[key] || '';
+      input.setAttribute('data-attendee-field', key);
+      input.addEventListener('input', function () { value[key] = input.value; });
+      return input;
+    }
+
     function buildAttendeeRows(line, container) {
       container.innerHTML = '';
       line.questionControls = [];
       for (var i = 0; i < line.qty; i++) {
-        var name = textInput('text', 'Attendee name');
-        var email = textInput('email', cfg.cartEnabled ? 'name@example.com' : 'Attendee email (optional)');
-        line.attendeeRows[i] = line.attendeeRows[i] || {};
-        (function (slot, nameInput, emailInput) {
-          nameInput.value = slot.name || '';
-          emailInput.value = slot.email || '';
-          nameInput.addEventListener('input', function () { slot.name = nameInput.value; });
-          emailInput.addEventListener('input', function () { slot.email = emailInput.value; });
-        })(line.attendeeRows[i], name, email);
+        var slot = line.attendeeRows[i] = line.attendeeRows[i] || {};
         var rowWrap = el('div', 'agend-ev-reg__attendee');
         rowWrap.appendChild(el('span', 'agend-ev-reg__attendee-idx', 'Attendee ' + (i + 1)));
-        rowWrap.appendChild(labelledField('Attendee name', name));
+        rowWrap.appendChild(labelledField('First name', attendeeInput('firstName', 'text', 'First name', slot)));
+        rowWrap.appendChild(labelledField('Last name', attendeeInput('lastName', 'text', 'Last name', slot)));
+        var email = attendeeInput('email', 'email', cfg.cartEnabled ? 'name@example.com' : 'Attendee email (optional)', slot);
         rowWrap.appendChild(labelledField(cfg.cartEnabled ? 'Attendee email' : 'Attendee email (optional)', email));
         if (attendeeFields.length) {
           var seatAnswersObj = line.attendeeRows[i].answers = line.attendeeRows[i].answers || {};
@@ -2370,6 +2509,17 @@
         }
       }
 
+      function recheckEligibility() {
+        if (!document.contains(wrap) || !Object.keys(awaiting).length) return Promise.resolve();
+        return apiGet('/events/' + encodeURIComponent(event.slug) + '/tickets', {}).then(function (body) {
+          if (!document.contains(wrap)) return;
+          unwrapList(body).items.forEach(function (fresh) {
+            if (awaiting[(fresh.ticket || fresh).id] && ticketAccess(fresh) === 'eligible') unlockTicket(fresh);
+          });
+        }).catch(function () { /* a failed read is retried at the next interval */ });
+      }
+      document.addEventListener('agend:eligibility-confirmed', recheckEligibility);
+
       // Reads the tickets again while a ticket is locked for a member who is
       // not eligible yet. Stops once none is, at the limit, or when this view
       // has left the page.
@@ -2383,18 +2533,7 @@
             return;
           }
           rechecks += 1;
-          apiGet('/events/' + encodeURIComponent(event.slug) + '/tickets', {}).then(function (body) {
-            if (!document.contains(wrap)) {
-              return;
-            }
-            unwrapList(body).items.forEach(function (fresh) {
-              if (awaiting[(fresh.ticket || fresh).id] && ticketAccess(fresh) === 'eligible') {
-                unlockTicket(fresh);
-              }
-            });
-          }).catch(function () {
-            /* a failed read is retried at the next interval */
-          }).then(scheduleRecheck);
+          recheckEligibility().then(scheduleRecheck);
         }, ELIGIBILITY_RECHECK_MS);
       }
       scheduleRecheck();
@@ -2431,15 +2570,15 @@
           return;
         }
         var incomplete = Array.prototype.find.call(form.querySelectorAll('.agend-ev-reg__attendee'), function (row) {
-          var name = row.querySelector('input[type="text"]');
-          var email = row.querySelector('input[type="email"]');
-          return (name.value.trim() || email.value.trim()) &&
-            (!name.value.trim() || !email.value.trim() || !email.validity.valid);
+          var fields = Array.from(row.querySelectorAll('[data-attendee-field]'));
+          return fields.some(function (field) { return field.value.trim(); }) &&
+            fields.some(function (field) { return !field.value.trim() || !field.validity.valid; });
         });
         if (incomplete) {
-          showError('Enter a name and valid email for each named attendee, or leave both fields blank to assign the ticket to the buyer.');
-          var missingName = incomplete.querySelector('input[type="text"]');
-          (missingName.value.trim() ? incomplete.querySelector('input[type="email"]') : missingName).focus();
+          showError('Enter a first name, last name and valid email for each named attendee, or leave all three fields blank to assign the ticket to the buyer.');
+          Array.from(incomplete.querySelectorAll('[data-attendee-field]')).find(function (field) {
+            return !field.value.trim() || !field.validity.valid;
+          }).focus();
           return;
         }
         var unansweredInCart = firstUnansweredQuestion(cartSelected);
@@ -2493,13 +2632,13 @@
       var missingName = false;
       selected.forEach(function (id) {
         lines[id].attendeeRows.forEach(function (a) {
-          if (!a || !(a.name || '').trim()) {
+          if (!a || !(a.firstName || '').trim() || !(a.lastName || '').trim()) {
             missingName = true;
           }
         });
       });
       if (missingName) {
-        showError('Enter a name for every attendee.');
+        showError('Enter a first and last name for every attendee.');
         return;
       }
       var unanswered = firstUnansweredQuestion(selected);
@@ -2534,7 +2673,9 @@
             beneficiaries: line.attendeeRows.map(function (a) {
               return {
                 beneficiary_type: 'named',
-                beneficiary_name: (a.name || '').trim(),
+                beneficiary_name: a.firstName.trim() + ' ' + a.lastName.trim(),
+                beneficiary_first_name: a.firstName.trim(),
+                beneficiary_last_name: a.lastName.trim(),
                 beneficiary_email: (a.email || '').trim() || undefined,
                 custom_fields: seatAnswers(attendeeFields, a.answers),
               };
@@ -2733,6 +2874,67 @@
     });
   }
 
+  // Reveal every enclosing step, including nested Elementor accordions.
+  function revealFormStep(node) {
+    for (var parent = node && node.parentElement; parent; parent = parent.parentElement) {
+      if (parent.tagName === 'DETAILS') {
+        parent.open = true;
+        var summary = parent.querySelector('summary');
+        if (summary) summary.setAttribute('aria-expanded', 'true');
+      }
+      if (parent.classList.contains('elementor-tab-content')) {
+        var title = document.querySelector('[aria-controls="' + parent.id + '"]');
+        if (title && title.getAttribute('aria-expanded') !== 'true') title.click();
+      }
+    }
+  }
+
+  function wireGravityForms() {
+    var seen = new WeakSet();
+    function revealResults() {
+      document.querySelectorAll('.agend-events-catalogue .gform_validation_errors, .agend-events-catalogue .gform_validation_error, .agend-events-catalogue .gform_confirmation_wrapper, .agend-events-catalogue [id^="gform_confirmation_message_"]').forEach(function (node) {
+        revealFormStep(node);
+        var confirmation = node.closest('.gform_confirmation_wrapper') || node;
+        if ((node.classList.contains('gform_confirmation_wrapper') || node.id.indexOf('gform_confirmation_message_') === 0) && !seen.has(confirmation)) {
+          seen.add(confirmation);
+          document.dispatchEvent(new CustomEvent('agend:eligibility-confirmed'));
+        }
+      });
+    }
+    document.addEventListener('submit', function (event) {
+      if (event.target.matches('.agend-events-catalogue form[id^="gform_"]')) revealFormStep(event.target);
+    }, true);
+    // Legacy iframe AJAX emits the jQuery event. New AJAX and validation
+    // replace form markup; observing that replacement also covers both modes.
+    if (window.jQuery) {
+      window.jQuery(document).on('gform_confirmation_loaded gform_post_render', revealResults);
+    }
+    document.addEventListener('gform/post_render', revealResults);
+    document.addEventListener('gform/ajax/post_ajax_submission', revealResults);
+    document.querySelectorAll('.agend-events-catalogue').forEach(function (root) {
+      new MutationObserver(revealResults).observe(root, { childList: true, subtree: true });
+    });
+    revealResults();
+  }
+
+  function refreshDetailTicketAudience(root, slug) {
+    return apiGet('/events/' + encodeURIComponent(slug) + '/tickets', {}).then(function (body) {
+      unwrapList(body).items.forEach(function (entry) {
+        var ticket = entry.ticket || entry;
+        root.querySelectorAll('[data-agend-ticket-id]').forEach(function (row) {
+          if (row.getAttribute('data-agend-ticket-id') !== String(ticket.id)) return;
+          row.querySelectorAll('.agend-ev-audience, .agend-ev-reg__ticket-desc').forEach(function (node) { node.remove(); });
+          var access = ticketAccess(entry);
+          if (ticketAudience(entry)) {
+            row.appendChild(audienceNote(entry, access));
+            var description = ticketDescription(entry);
+            if (description) row.appendChild(description);
+          }
+        });
+      });
+    }).catch(function () { /* keep the current panel if the read fails */ });
+  }
+
   function hydrateSsrDetail(root, cfg, bindsUrl) {
     var detailEl = root.querySelector('.agend-ev-detail');
     if (!detailEl) {
@@ -2743,6 +2945,9 @@
     if (!slug) {
       return;
     }
+    document.addEventListener('agend:eligibility-confirmed', function () {
+      if (document.contains(root)) refreshDetailTicketAudience(root, slug);
+    });
     var memberSignIn = detailEl.querySelector('[data-agend-event-member-signin]');
     if (memberSignIn && checkoutSignInDestination(cfg)) {
       signInAndResume(memberSignIn, slug, {});
@@ -2905,10 +3110,24 @@
         if (!target.contains(serverFilters)) {
           target.appendChild(serverFilters);
         }
+        var scopeCities = null;
         window.agendFilters.build(serverFilters, {
           state: state,
           reload: reloadCatalogue,
           apiGet: apiGet,
+          // The City filter's registry source is the saved venues list; answer
+          // it with the cities of the events in this catalogue's scope.
+          sourceValues: function (path) {
+            if (path !== CITY_FILTER_SOURCE) {
+              return null;
+            }
+            scopeCities = scopeCities || loadScopeCities(cfg).then(function (options) {
+              return options.map(function (option) {
+                return { label: option.label, value: option.values.slice() };
+              });
+            });
+            return scopeCities;
+          },
         });
         return;
       }
@@ -3079,7 +3298,7 @@
         grid.innerHTML = '';
         appendGridSkeletons(grid, cfg);
       }
-      var exclusions = cfg.exclusions || {};
+      var scope = catalogueScope(cfg);
       var params = {
         page: state.page,
         limit: cfg.pagination.perPage,
@@ -3091,13 +3310,13 @@
         types: state.types,
         cities: state.cities,
         categoriesMatch: (cfg.filters && cfg.filters.categoryMatch) || 'any',
-        timeframe: cfg.timeframe || 'upcoming',
+        timeframe: scope.timeframe,
         startAfter: state.startAfter,
         startBefore: state.startBefore,
-        excludeCategories: exclusions.categories || [],
-        excludeVenueTypes: exclusions.venueTypes || [],
-        excludeCities: exclusions.cities || [],
-        excludeCategoriesMatch: exclusions.categoryMatch || 'any',
+        excludeCategories: scope.excludeCategories,
+        excludeVenueTypes: scope.excludeVenueTypes,
+        excludeCities: scope.excludeCities,
+        excludeCategoriesMatch: scope.excludeCategoriesMatch,
       };
       (templated ? fragmentGet(params) : apiGet('/events', params)).then(function (body) {
         var result = templated
@@ -3198,6 +3417,7 @@
     Array.prototype.forEach.call(nodes, function (root, index) {
       initWidget(root, index === 0);
     });
+    wireGravityForms();
   }
 
   if (document.readyState === 'loading') {

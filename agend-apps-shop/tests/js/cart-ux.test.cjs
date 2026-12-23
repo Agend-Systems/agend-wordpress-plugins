@@ -9,12 +9,12 @@ const tick = () => new Promise((resolve) => setImmediate(resolve));
 
 async function setup(t, {
   member = false, query = '', amount = 2000, attendees = [], browseUrl = 'https://shop.example/events/',
-  signIn = false, payOnInvoice = '1', invoice = null, invoiceReply = null, portalHomeUrl = '',
-  quantity = 1, productType = 'event_tickets', mutationStatus = 200,
+  signIn = false, registerLabel = '', payOnInvoice = '1', invoice = null, invoiceReply = null, portalHomeUrl = '',
+  quantity = 1, productType = 'event_tickets', mutationStatus = 200, offer = null,
 } = {}) {
-  let buyer = member ? '<div class="agend-shop-cart-payment" hidden></div>' : '<input class="agend-shop-buyer-name"><input class="agend-shop-buyer-email">';
+  let buyer = member ? '<div class="agend-shop-cart-payment" hidden></div>' : '<input class="agend-shop-buyer-first-name"><input class="agend-shop-buyer-last-name"><input class="agend-shop-buyer-email">';
   if (signIn) {
-    buyer = '<div class="agend-shop-cart-signin"><a class="agend-shop-cart-signin-link" href="https://shop.example/login/?agend_cart_signin=1">Sign in to check out</a></div>';
+    buyer = '<div class="agend-shop-cart-signin"><a class="agend-shop-cart-signin-link" href="https://shop.example/login/?agend_cart_signin=1">Sign in to check out</a><button class="agend-shop-cart-register" hidden>Create an account to check out</button></div>';
   }
   const checkoutButton = signIn ? '' : '<button class="agend-shop-btn-proceed-checkout">Proceed to Checkout</button>';
   const confirmation = member ? '<div class="agend-shop-invoice-confirmation" tabindex="-1" hidden></div>' : '';
@@ -29,6 +29,7 @@ async function setup(t, {
           <tfoot><tr><td class="agend-shop-cart-total-amount"></td></tr></tfoot>
         </table>
         ${buyer}
+        ${offer ? '<template class="agend-shop-membership-account"><div class="agend-member-login" data-agend-member-login-config="{}"></div></template><section class="agend-shop-membership-offer" hidden></section>' : ''}
         ${checkoutButton}
         <div class="agend-shop-cart-message"></div><a class="agend-shop-keep-browsing" href="/members/">Keep browsing</a>
       </div>
@@ -42,6 +43,8 @@ async function setup(t, {
   t.after(() => window.close());
 
   let saved;
+  let registration;
+  window.document.addEventListener('agend:cart:register', (event) => { registration = event.detail; });
   const calls = [];
   const item = {
     id: '1',
@@ -58,6 +61,11 @@ async function setup(t, {
   window.fetch = async (url, options = {}) => {
     calls.push({ url, options });
     let payload = { data: { items: [item], total_amount: amount, currency: 'AUD' } };
+    if (url.includes('/login/?agend_cart_signin')) {
+      const config = JSON.stringify({ messages: { register: registerLabel } });
+      return { ok: true, text: async () => `<div class="agend-member-login" data-agend-member-login-config='${config}'></div>` };
+    }
+    if (url.endsWith('/cart/membership-offer')) return { ok: true, status: 200, json: async () => ({ data: offer }) };
     if (url.endsWith('/cart/checkout-options')) {
       const option = typeof invoice === 'function' ? await invoice() : invoice;
       return { ok: true, status: 200, json: async () => ({ data: { invoice: option, membershipInstalments: null } }) };
@@ -92,30 +100,71 @@ async function setup(t, {
     window.document.dispatchEvent(new window.Event('DOMContentLoaded'));
   }
   await tick();
-  return { window, dom: window.document, getSaved: () => saved, calls };
+  return { window, dom: window.document, getSaved: () => saved, getRegistration: () => registration, calls };
 }
 
 const namedAttendee = {
   beneficiary_type: 'named',
-  beneficiary_name: 'Alex',
+  beneficiary_name: 'Alex Taylor', beneficiary_first_name: 'Alex', beneficiary_last_name: 'Taylor',
   beneficiary_email: 'alex@example.test',
 };
 
-test('guest buyer details copy only on request and offsite continuation falls back', async (t) => {
+test('single attendee receipt details are prefilled and independently editable and offsite continuation falls back', async (t) => {
   const { dom } = await setup(t, {
     query: '?continue=https%3A%2F%2Fevil.example%2F',
     attendees: [namedAttendee],
   });
-  const buyer = dom.querySelector('.agend-shop-buyer-name');
-  assert.equal(buyer.value, '');
+  const buyer = dom.querySelector('.agend-shop-buyer-first-name');
+  assert.equal(buyer.value, 'Alex');
+  assert.equal(dom.querySelector('.agend-shop-buyer-last-name').value, 'Taylor');
   assert.match(dom.querySelector('.agend-shop-btn-proceed-checkout').textContent, /20\.00/);
   assert.equal(dom.querySelector('.agend-shop-keep-browsing').href, 'https://shop.example/events/');
   dom.querySelector('.agend-shop-btn-attendees').click();
   await tick();
   dom.querySelector('.agend-shop-use-for-buyer').click();
   assert.equal(buyer.value, 'Alex');
+  assert.equal(dom.querySelector('.agend-shop-buyer-last-name').value, 'Taylor');
   buyer.value = 'Different buyer';
-  assert.equal(dom.querySelector('.agend-shop-attendee-name').value, 'Alex');
+  assert.equal(dom.querySelector('.agend-shop-attendee-first-name').value, 'Alex');
+});
+
+test('multiple seats require an explicit receipt recipient', async (t) => {
+  const { dom } = await setup(t, { quantity: 2, attendees: [namedAttendee, namedAttendee] });
+  assert.equal(dom.querySelector('.agend-shop-buyer-email').value, '');
+  dom.querySelector('.agend-shop-btn-attendees').click();
+  await tick();
+  dom.querySelectorAll('.agend-shop-use-for-buyer')[1].click();
+  assert.equal(dom.querySelector('.agend-shop-buyer-email').value, namedAttendee.beneficiary_email);
+});
+
+test('legacy display names remain readable and are never split on spaces', async (t) => {
+  const { dom, getSaved } = await setup(t, {
+    attendees: [{ beneficiary_type: 'named', beneficiary_name: 'Anne Marie de León', beneficiary_email: 'buyer@example.test' }],
+  });
+  dom.querySelector('.agend-shop-btn-attendees').click();
+  await tick();
+  assert.match(dom.querySelector('.agend-shop-attendee-seat').textContent, /Saved attendee: Anne Marie de León/);
+  const first = dom.querySelector('.agend-shop-attendee-first-name');
+  const last = dom.querySelector('.agend-shop-attendee-last-name');
+  assert.equal(first.value, '');
+  assert.equal(last.value, '');
+  first.value = 'Anne Marie'; last.value = 'de León';
+  dom.querySelector('.agend-shop-btn-attendees-save').click();
+  await tick();
+  assert.deepEqual(getSaved().attendees[0], {
+    beneficiary_type: 'named', beneficiary_first_name: 'Anne Marie', beneficiary_last_name: 'de León',
+    beneficiary_name: 'Anne Marie de León', beneficiary_email: 'buyer@example.test',
+  });
+});
+
+test('a free course cart labels the final action as a free order', async (t) => {
+  const { dom } = await setup(t, { amount: 0, productType: 'courses' });
+  assert.equal(dom.querySelector('.agend-shop-btn-proceed-checkout').textContent, 'Confirm free order');
+});
+
+test('a cart with something to pay keeps the checkout amount on its final action', async (t) => {
+  const { dom } = await setup(t, { amount: 8900, productType: 'courses' });
+  assert.match(dom.querySelector('.agend-shop-btn-proceed-checkout').textContent, /^Proceed to Checkout — .*89\.00$/);
 });
 
 test('a free ticket explains the default attendee and labels the final action', async (t) => {
@@ -131,7 +180,7 @@ test('member self-assignment saves the beneficiary and preserves other attendee 
   const choice = dom.querySelector('.agend-shop-attendee-beneficiary');
   choice.value = 'self';
   choice.dispatchEvent(new window.Event('change'));
-  dom.querySelectorAll('.agend-shop-attendee-field input')[2].value = 'Vegetarian';
+  dom.querySelectorAll('.agend-shop-attendee-field input')[3].value = 'Vegetarian';
   dom.querySelector('.agend-shop-btn-attendees-save').click();
   await tick();
   assert.deepEqual(getSaved().attendees, [{
@@ -142,7 +191,7 @@ test('member self-assignment saves the beneficiary and preserves other attendee 
 
   choice.value = 'named';
   choice.dispatchEvent(new window.Event('change'));
-  assert.equal(dom.querySelector('.agend-shop-attendee-name').value, 'Alex');
+  assert.equal(dom.querySelector('.agend-shop-attendee-first-name').value, 'Alex');
 });
 
 
@@ -354,7 +403,7 @@ test('card stays the default and checks out by card', async (t) => {
 
 test('a signed-out visitor who must sign in gets no buyer fields and returns to the cart', async (t) => {
   const { window, dom, calls } = await setup(t, { signIn: true, query: '?continue=%2Fevents%2F' });
-  assert.equal(dom.querySelector('.agend-shop-buyer-name'), null);
+  assert.equal(dom.querySelector('.agend-shop-buyer-first-name'), null);
   assert.equal(dom.querySelector('.agend-shop-btn-proceed-checkout'), null);
   assert.equal(dom.querySelector('.agend-shop-cart-content').hidden, false, 'the cart itself still shows');
   assert.equal(calls.some((call) => call.url.endsWith('/cart/checkout-options')), false);
@@ -404,7 +453,7 @@ test('ticket quantity changes refresh a stale invoice refusal without replacing 
   dom.querySelector('.agend-shop-btn-attendees').click();
   await tick();
   // The decrement removes the first unset seat; edit the seat being retained.
-  const input = dom.querySelectorAll('.agend-shop-attendee-name')[1];
+  const input = dom.querySelectorAll('.agend-shop-attendee-first-name')[1];
   input.value = 'Unsaved name';
   option = invoiceOption();
   dom.querySelector('.agend-shop-qty-decrement').click();
@@ -413,7 +462,7 @@ test('ticket quantity changes refresh a stale invoice refusal without replacing 
   assert.equal(optionsCalls(calls).length, 2);
   assert.equal(dom.querySelector('.agend-shop-invoice-unavailable'), null);
   assert.ok(dom.querySelector('.agend-shop-payment-method[value="invoice"]'));
-  assert.equal(dom.querySelector('.agend-shop-attendee-name'), input);
+  assert.equal(dom.querySelector('.agend-shop-attendee-first-name'), input);
   assert.equal(input.value, 'Unsaved name');
   assert.equal(dom.querySelector('.agend-shop-payment-method[value="card"]').checked, true);
 });
@@ -430,7 +479,7 @@ test('successful attendee saves and ticket increases debounce refreshes and reta
   company.dispatchEvent(new window.Event('change'));
   dom.querySelector('.agend-shop-btn-attendees').click();
   await tick();
-  const input = dom.querySelector('.agend-shop-attendee-name');
+  const input = dom.querySelector('.agend-shop-attendee-first-name');
   dom.querySelector('.agend-shop-btn-attendees-save').click();
   await tick();
   dom.querySelector('.agend-shop-qty-increment').click();
@@ -439,7 +488,7 @@ test('successful attendee saves and ticket increases debounce refreshes and reta
   assert.equal(optionsCalls(calls).length, 1, 'refresh waits for the mutation burst');
   await refreshPayment();
   assert.equal(optionsCalls(calls).length, 2, 'one refresh for both mutations');
-  assert.equal(dom.querySelector('.agend-shop-attendee-name'), input);
+  assert.equal(dom.querySelector('.agend-shop-attendee-first-name'), input);
   assert.equal(input.value, 'Still editing');
   assert.equal(dom.querySelector('.agend-shop-invoice-po').value, 'PO-retained');
   assert.equal(dom.querySelector('.agend-shop-invoice-company').value, companies[1]);
@@ -535,11 +584,72 @@ test('an older checkout-options reply cannot overwrite a changed cart', async (t
 
 test('an allowed guest still checks out by card with buyer details', async (t) => {
   const { dom, calls } = await setup(t);
-  dom.querySelector('.agend-shop-buyer-name').value = 'Guest Buyer';
+  dom.querySelector('.agend-shop-buyer-first-name').value = 'Guest';
+  dom.querySelector('.agend-shop-buyer-last-name').value = 'Buyer';
   dom.querySelector('.agend-shop-buyer-email').value = 'guest@example.test';
   dom.querySelector('.agend-shop-btn-proceed-checkout').click();
   await tick();
   const call = calls.find((entry) => entry.url.endsWith('/cart/checkout'));
-  assert.deepEqual(JSON.parse(call.options.body).guest_buyer, { name: 'Guest Buyer', email: 'guest@example.test' });
+  assert.deepEqual(JSON.parse(call.options.body).guest_buyer, { name: 'Guest Buyer', first_name: 'Guest', last_name: 'Buyer', email: 'guest@example.test' });
   assert.equal(optionsCalls(calls).length, 0);
+});
+
+const membershipOffer = {
+  name: 'Individual', tier_id: 'aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa', billing_period: 'annual',
+  currency: 'AUD', fee_cents: 10000, standard_ticket_cents: 2200, member_ticket_cents: 1000,
+  saving_cents: 1200, combined_total_cents: 11000, terms_url: 'https://shop.example/terms/', version: 'accepted-version',
+};
+
+test('a self-booked guest can start inline account creation with existing details', async (t) => {
+  const { window, dom } = await setup(t, { offer: membershipOffer, attendees: [namedAttendee] });
+  const panel = dom.querySelector('.agend-shop-membership-offer');
+  assert.equal(panel.hidden, false);
+  assert.match(panel.textContent, /Total: .*110.00/);
+  const email = dom.querySelector('.agend-shop-buyer-email');
+  email.value = 'colleague@example.test';
+  email.dispatchEvent(new window.Event('input'));
+  assert.equal(panel.hidden, true);
+  email.value = namedAttendee.beneficiary_email;
+  email.dispatchEvent(new window.Event('input'));
+  let details;
+  panel.addEventListener('agend:cart:register', event => { details = event.detail; });
+  panel.querySelector('button').click();
+  assert.equal(details.email, namedAttendee.beneficiary_email);
+  assert.equal(details.firstName, 'Alex');
+  assert.equal(details.lastName, 'Taylor');
+});
+
+test('only an accepted membership quote is added to the authenticated cart', async (t) => {
+  const { window, dom, calls } = await setup(t, { member: true, offer: membershipOffer });
+  const add = dom.querySelector('.agend-shop-offer-add');
+  assert.equal(add.disabled, true);
+  const consent = dom.querySelector('.agend-shop-membership-offer input[type=checkbox]');
+  consent.checked = true;
+  consent.dispatchEvent(new window.Event('change'));
+  add.click();
+  await tick();
+  const post = calls.find(entry => entry.url.endsWith('/cart/membership-offer') && entry.options.method === 'POST');
+  assert.deepEqual(JSON.parse(post.options.body), { accepted_terms: true, version: membershipOffer.version });
+});
+
+test('required sign-in cart opens the configured account form with the single attendee', async (t) => {
+  const attendee = { ...namedAttendee, beneficiary_first_name: 'Sam', beneficiary_last_name: 'Ng' };
+  const { dom } = await setup(t, { signIn: true, registerLabel: 'Create an account', attendees: [attendee] });
+  let details;
+  dom.addEventListener('agend:cart:register', (event) => { details = event.detail; });
+  const create = dom.querySelector('.agend-shop-cart-register');
+  assert.equal(create.hidden, false);
+  create.click();
+  assert.equal(dom.querySelector('.agend-shop-cart-signin-link'), null);
+  const widget = dom.querySelector('.agend-shop-checkout-account');
+  assert.equal(JSON.parse(widget.dataset.agendMemberLoginConfig).messages.registerTitle, 'Create an account to check out');
+  assert.deepEqual({ ...details }, { firstName: 'Sam', lastName: 'Ng', email: attendee.beneficiary_email, resume: false });
+});
+
+test('required sign-in cart respects disabled registration and resumes verification on the cart', async (t) => {
+  const disabled = await setup(t, { signIn: true });
+  assert.equal(disabled.dom.querySelector('.agend-shop-cart-register').hidden, true);
+  const verified = await setup(t, { signIn: true, query: '?resume_membership=1', registerLabel: 'Create an account' });
+  assert.ok(verified.dom.querySelector('.agend-shop-cart-signin .agend-member-login'));
+  assert.equal(verified.getRegistration().resume, true);
 });

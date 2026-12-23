@@ -32,6 +32,7 @@ if ( ! defined( 'ABSPATH' ) ) {
  * | `agend_membership`   | `Agend_Content_Access_Viewer_Facts`, cached    |
  * | `agend_segments`     | `Agend_Content_Access_Viewer_Facts`, on demand |
  * | `agend_entitlements` | `Agend_Content_Access_Viewer_Facts`, cached    |
+ * | `agend_event_ticket` | Core's current event tickets, per request     |
  *
  * Membership facts come from `Agend_Content_Access_Viewer_Facts`, the one
  * source every rule shares, so a page asks `GET /v1/crm/me/entitlements` once
@@ -48,6 +49,8 @@ if ( ! defined( 'ABSPATH' ) ) {
  * and denies on while naming the provider. The one case that answers
  * definitively is a visitor with no bearer, who certainly holds no membership,
  * belongs to no segments and holds no entitlements; that needs no network.
+ * Event-ticket eligibility also answers false on an outage, as its two rules
+ * explicitly distinguish eligible members from everyone who still needs the form.
  */
 class Agend_Content_Access_Condition_Runtime {
 
@@ -63,6 +66,7 @@ class Agend_Content_Access_Condition_Runtime {
 				Agend_Content_Access_Condition_Providers::MEMBERSHIP   => array( __CLASS__, 'member_facts' ),
 				Agend_Content_Access_Condition_Providers::SEGMENTS     => array( __CLASS__, 'segment_sets' ),
 				Agend_Content_Access_Condition_Providers::ENTITLEMENTS => array( __CLASS__, 'entitlement_facts' ),
+				Agend_Content_Access_Condition_Providers::EVENT_TICKET => array( 'Agend_Content_Access_Event_Ticket', 'facts' ),
 			)
 		);
 	}
@@ -89,6 +93,9 @@ class Agend_Content_Access_Condition_Runtime {
 			array(
 				Agend_Content_Access_Condition_Providers::WORDPRESS    => static function (): array {
 					return array( 'logged_in' => false, 'roles' => array() );
+				},
+				Agend_Content_Access_Condition_Providers::EVENT_TICKET => static function (): array {
+					return Agend_Content_Access_Event_Ticket::facts( true );
 				},
 				Agend_Content_Access_Condition_Providers::MEMBERSHIP   => static function (): array {
 					return array( 'is_member' => false, 'tier_ids' => array(), 'tier_slugs' => array() );

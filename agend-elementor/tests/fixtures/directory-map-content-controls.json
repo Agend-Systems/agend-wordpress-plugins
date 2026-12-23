@@ -15,12 +15,26 @@
                     }
                 },
                 {
+                    "id": "show",
+                    "args": {
+                        "label": "Show",
+                        "type": "select",
+                        "default": "catalogue",
+                        "options": {
+                            "catalogue": "Matching the catalogue",
+                            "listing": "This listing"
+                        },
+                        "description": "This listing is for a listing detail template: it pins only the offices of the listing the page is about, and shows nothing when none of them has a map location. Place it above the address."
+                    }
+                },
+                {
                     "id": "height",
                     "args": {
                         "label": "Height",
                         "type": "select",
                         "default": "480",
                         "options": {
+                            "220": "220px",
                             "280": "280px",
                             "320": "320px",
                             "360": "360px",
@@ -40,6 +54,7 @@
                         "type": "select",
                         "default": "360",
                         "options": {
+                            "220": "220px",
                             "280": "280px",
                             "320": "320px",
                             "360": "360px",
@@ -58,7 +73,10 @@
                         "label": "Show only in Map view",
                         "type": "switcher",
                         "default": "",
-                        "description": "Hides the map until a visitor picks Map on the catalogue's List / Map switch, and hides the results list while it shows. Place the map just below the catalogue. Leave off to show the map beside or below the list all the time."
+                        "description": "Hides the map until a visitor picks Map on the catalogue's List / Map switch, and hides the results list while it shows. Place the map just below the catalogue. Leave off to show the map beside or below the list all the time.",
+                        "condition": {
+                            "show": "catalogue"
+                        }
                     }
                 },
                 {
@@ -67,7 +85,10 @@
                         "label": "Group nearby pins",
                         "type": "switcher",
                         "default": "yes",
-                        "description": "Pins that would overlap are grouped into a numbered circle. A map with more than 2,000 pins always groups them."
+                        "description": "Pins that would overlap are grouped into a numbered circle. A map with more than 2,000 pins always groups them.",
+                        "condition": {
+                            "show": "catalogue"
+                        }
                     }
                 },
                 {
@@ -76,7 +97,10 @@
                         "label": "Update results as the map moves",
                         "type": "switcher",
                         "default": "",
-                        "description": "Dragging or zooming the map narrows the catalogue to the area shown. Not applied during a location search, which already sets the area."
+                        "description": "Dragging or zooming the map narrows the catalogue to the area shown. Not applied during a location search, which already sets the area.",
+                        "condition": {
+                            "show": "catalogue"
+                        }
                     }
                 },
                 {
@@ -93,7 +117,10 @@
                     "args": {
                         "label": "Show the search radius",
                         "type": "switcher",
-                        "default": "yes"
+                        "default": "yes",
+                        "condition": {
+                            "show": "catalogue"
+                        }
                     }
                 },
                 {
@@ -125,7 +152,10 @@
                             "1000": "1,000 listings",
                             "2000": "2,000 listings"
                         },
-                        "description": "When this many listings match or fewer, every pin's details load with the map, so opening a pin is instant. When more match, a pin's details load when it is opened. The map always shows every matching listing."
+                        "description": "When this many listings match or fewer, every pin's details load with the map, so opening a pin is instant. When more match, a pin's details load when it is opened. The map always shows every matching listing.",
+                        "condition": {
+                            "show": "catalogue"
+                        }
                     }
                 },
                 {
@@ -134,7 +164,10 @@
                         "label": "No results text",
                         "type": "text",
                         "default": "",
-                        "placeholder": "No listings with a map location match these filters."
+                        "placeholder": "No listings with a map location match these filters.",
+                        "condition": {
+                            "show": "catalogue"
+                        }
                     }
                 }
             ]
@@ -151,7 +184,10 @@
                     "args": {
                         "label": "Show logo",
                         "type": "switcher",
-                        "default": "yes"
+                        "default": "yes",
+                        "condition": {
+                            "show": "catalogue"
+                        }
                     }
                 },
                 {
@@ -159,7 +195,10 @@
                     "args": {
                         "label": "Show category",
                         "type": "switcher",
-                        "default": "yes"
+                        "default": "yes",
+                        "condition": {
+                            "show": "catalogue"
+                        }
                     }
                 },
                 {
@@ -184,7 +223,10 @@
                     "args": {
                         "label": "Show distance",
                         "type": "switcher",
-                        "default": "yes"
+                        "default": "yes",
+                        "condition": {
+                            "show": "catalogue"
+                        }
                     }
                 },
                 {
@@ -192,7 +234,10 @@
                     "args": {
                         "label": "Show rating",
                         "type": "switcher",
-                        "default": ""
+                        "default": "",
+                        "condition": {
+                            "show": "catalogue"
+                        }
                     }
                 },
                 {
@@ -201,7 +246,10 @@
                         "label": "Link text",
                         "type": "text",
                         "default": "",
-                        "placeholder": "View details"
+                        "placeholder": "View details",
+                        "condition": {
+                            "show": "catalogue"
+                        }
                     }
                 },
                 {

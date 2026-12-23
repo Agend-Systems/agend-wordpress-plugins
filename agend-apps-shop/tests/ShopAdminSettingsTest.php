@@ -34,7 +34,7 @@ final class ShopAdminSettingsTest extends TestCase {
 	public function should_add_both_checkout_fields_to_the_checkout_section(): void {
 		( new Agend_Apps_Shop_Admin() )->register_settings();
 		$fields = Agend_Test_WP::$settings_sections[ Agend_Apps_Shop_Admin::PAGE_SLUG ]['agend_apps_shop_checkout_section']['fields'];
-		self::assertSame( array( 'agend_apps_shop_guest_checkout', 'agend_apps_shop_pay_on_invoice' ), array_keys( $fields ) );
+		self::assertSame( array( 'agend_apps_shop_guest_checkout', 'agend_apps_shop_ticket_membership_tier', 'agend_apps_shop_ticket_membership_terms', 'agend_apps_shop_pay_on_invoice' ), array_keys( $fields ) );
 		self::assertSame( 'Guest checkout', $fields['agend_apps_shop_guest_checkout']['title'] );
 		self::assertSame( 'Pay on Invoice', $fields['agend_apps_shop_pay_on_invoice']['title'] );
 	}

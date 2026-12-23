@@ -250,6 +250,10 @@ function agend_apps_records_directory_map_style( array $s ): string {
  * @return string
  */
 function agend_apps_records_render_directory_map( array $settings, array $opts = array() ): string {
+	if ( 'listing' === ( $settings['show'] ?? 'catalogue' ) ) {
+		return agend_apps_records_render_directory_map_listing( $settings, $opts );
+	}
+
 	// A map inside a card template would draw once per card.
 	if ( Agend_Apps_Records_Record_Context::has() ) {
 		return '';
@@ -265,6 +269,97 @@ function agend_apps_records_render_directory_map( array $settings, array $opts =
 	return sprintf(
 		'<div class="%1$s" style="%2$s" data-agend-map-config="%3$s"><div class="agend-map__canvas" role="region" aria-label="%4$s"></div><p class="agend-map__notice" role="status" aria-live="polite" hidden></p></div>',
 		esc_attr( $classes ),
+		esc_attr( agend_apps_records_directory_map_style( $settings ) ),
+		esc_attr( (string) wp_json_encode( $config ) ),
+		esc_attr( $config['text']['region'] )
+	);
+}
+
+/**
+ * The located offices of a listing record, as the map script reads them.
+ *
+ * A location with no coordinates cannot be pinned, so it is left out.
+ *
+ * @param array $record A listing record (its `locations` list).
+ * @return array<int, array<string, mixed>>
+ */
+function agend_apps_records_directory_map_listing_locations( array $record ): array {
+	$pins = array();
+	foreach ( is_array( $record['locations'] ?? null ) ? $record['locations'] : array() as $location ) {
+		if ( ! is_array( $location ) || ! is_numeric( $location['latitude'] ?? null ) || ! is_numeric( $location['longitude'] ?? null ) ) {
+			continue;
+		}
+		$latitude  = (float) $location['latitude'];
+		$longitude = (float) $location['longitude'];
+		// The script drops a point off the globe, so a map drawn for one
+		// would be left with nothing to show.
+		if ( abs( $latitude ) > 90 || abs( $longitude ) > 180 ) {
+			continue;
+		}
+		$pin = array(
+			'latitude'  => $latitude,
+			'longitude' => $longitude,
+		);
+		foreach ( array( 'name', 'address_line_1', 'address_line_2', 'city', 'state', 'postcode' ) as $key ) {
+			$pin[ $key ] = isset( $location[ $key ] ) && is_scalar( $location[ $key ] ) ? (string) $location[ $key ] : '';
+		}
+		$pins[] = $pin;
+	}
+	return $pins;
+}
+
+/**
+ * Renders a map of the one listing a listing detail template is about.
+ *
+ * The pins come from the record the template already holds, so there is no
+ * gateway call, and the script does not follow a catalogue. A listing with no
+ * located office renders nothing, so a template can place the map above the
+ * address and fall back cleanly. In an editor preview the map always shows,
+ * over the preview listing's offices when it has any.
+ *
+ * @param array $settings Surface settings.
+ * @param array $opts     'preview' (bool) and 'preview_type', as for
+ *                        agend_apps_records_resolve_record_context().
+ * @return string
+ */
+function agend_apps_records_render_directory_map_listing( array $settings, array $opts = array() ): string {
+	$preview = ! empty( $opts['preview'] );
+	$ctx     = function_exists( 'agend_apps_records_resolve_record_context' )
+		? agend_apps_records_resolve_record_context(
+			array(
+				'preview'      => $preview,
+				'preview_type' => 'listing',
+			)
+		)
+		: array(
+			'type'       => Agend_Apps_Records_Record_Context::type(),
+			'record'     => Agend_Apps_Records_Record_Context::record(),
+			'extra'      => array( 'is_detail' => Agend_Apps_Records_Record_Context::extra( 'is_detail', false ) ),
+			'is_preview' => false,
+		);
+
+	// Only a listing's own page: a card template would draw a map per card.
+	if ( 'listing' !== $ctx['type'] || ( ! $ctx['is_preview'] && true !== ( $ctx['extra']['is_detail'] ?? false ) ) ) {
+		return '';
+	}
+
+	$pins = agend_apps_records_directory_map_listing_locations( $ctx['record'] );
+	if ( array() === $pins && ! $preview ) {
+		return '';
+	}
+
+	$config                 = agend_apps_records_directory_map_build_config( $settings );
+	$config['followView']   = false;
+	$config['cluster']      = false;
+	// A stored "update results as the map moves" must not reach a catalogue.
+	$config['updateOnMove'] = false;
+	$config['thisListing']  = array(
+		'name' => (string) ( $ctx['record']['name'] ?? '' ),
+		'pins' => $pins,
+	);
+
+	return sprintf(
+		'<div class="agend-directory-map" style="%1$s" data-agend-map-config="%2$s"><div class="agend-map__canvas" role="region" aria-label="%3$s"></div><p class="agend-map__notice" role="status" aria-live="polite" hidden></p></div>',
 		esc_attr( agend_apps_records_directory_map_style( $settings ) ),
 		esc_attr( (string) wp_json_encode( $config ) ),
 		esc_attr( $config['text']['region'] )

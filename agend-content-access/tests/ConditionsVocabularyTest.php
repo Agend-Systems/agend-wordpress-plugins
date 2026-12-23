@@ -113,11 +113,11 @@ final class ConditionsVocabularyTest extends TestCase {
 
 		$this->assertSame( array( 'groups', 'fallbacks', 'errors' ), array_keys( $payload ) );
 		$this->assertSame(
-			array( Providers::MEMBERSHIP, Providers::SEGMENTS, Providers::ENTITLEMENTS, Providers::WORDPRESS ),
+			array( Providers::MEMBERSHIP, Providers::SEGMENTS, Providers::ENTITLEMENTS, Providers::WORDPRESS, Providers::EVENT_TICKET ),
 			array_column( $payload['groups'], 'key' )
 		);
-		$this->assertSame( array( 'Membership', 'Segments', 'Entitlements', 'WordPress' ), array_column( $payload['groups'], 'label' ) );
-		$this->assertSame( array( false, false, false, false ), array_column( $payload['groups'], 'stale' ) );
+		$this->assertSame( array( 'Membership', 'Segments', 'Entitlements', 'WordPress', 'This event' ), array_column( $payload['groups'], 'label' ) );
+		$this->assertSame( array( false, false, false, false, false ), array_column( $payload['groups'], 'stale' ) );
 		$this->assertSame( array(), $payload['errors'] );
 	}
 
@@ -294,7 +294,7 @@ final class ConditionsVocabularyTest extends TestCase {
 		$groups = $this->groupsByKey();
 
 		$this->assertSame(
-			array( Providers::MEMBERSHIP, Providers::SEGMENTS, Providers::ENTITLEMENTS, Providers::WORDPRESS, 'acme_crm', 'bare' ),
+			array( Providers::MEMBERSHIP, Providers::SEGMENTS, Providers::ENTITLEMENTS, Providers::WORDPRESS, Providers::EVENT_TICKET, 'acme_crm', 'bare' ),
 			array_keys( $groups )
 		);
 		$this->assertSame(
@@ -424,6 +424,8 @@ final class ConditionsVocabularyTest extends TestCase {
 				'agend_wordpress:role_author'           => 'Role: Author',
 				'agend_wordpress:role_contributor'      => 'Role: Contributor',
 				'agend_wordpress:role_subscriber'       => 'Role: Subscriber',
+				'agend_event_ticket:eligible' => "This event: Eligible for this event's restricted ticket",
+				'agend_event_ticket:not_eligible' => "This event: Not yet eligible for this event's restricted ticket",
 			),
 			Sets::rule_options()
 		);

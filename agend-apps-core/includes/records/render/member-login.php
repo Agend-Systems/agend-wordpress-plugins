@@ -87,6 +87,7 @@ function agend_apps_records_member_login_build_config( array $s, array $colours 
 			'lastName'         => __( 'Last name', 'agend-apps-core' ),
 			'registerSubmit'   => __( 'Create account', 'agend-apps-core' ),
 			'registerWorking'  => __( 'Creating…', 'agend-apps-core' ),
+			'registerExpired'  => __( 'Refresh this page and try again. Your cart will be kept.', 'agend-apps-core' ),
 			'registerError'    => __( 'Could not create the account. Check your details and try again.', 'agend-apps-core' ),
 			// Email ownership verification (SPEC-CORE-20260907 US-4.3).
 			'resend'              => __( 'Send another link', 'agend-apps-core' ),

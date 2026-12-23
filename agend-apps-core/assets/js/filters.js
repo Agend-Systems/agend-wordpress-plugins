@@ -1206,6 +1206,13 @@
     if (!cfg.source || !cfg.source.path) {
       return Promise.resolve(cfg.values || []);
     }
+    // A catalogue can answer an endpoint-backed source itself, already as
+    // { label, value[] } entries: the Events widget offers the cities of the
+    // events in its scope rather than every saved venue's city.
+    var own = typeof ctx.sourceValues === 'function' ? ctx.sourceValues(cfg.source.path) : null;
+    if (own) {
+      return own;
+    }
     return loadItems(cfg, ctx).then(function (items) {
       var seen = {};
       var values = [];

@@ -60,6 +60,10 @@ class Agend_Content_Access_Condition_Sets {
 				'label'      => __( 'Entitlements', 'agend-content-access' ),
 				'conditions' => self::entitlement_conditions(),
 			),
+			Agend_Content_Access_Condition_Providers::EVENT_TICKET => array(
+				'label' => __( 'This event', 'agend-content-access' ),
+				'conditions' => Agend_Content_Access_Event_Ticket::conditions(),
+			),
 		);
 
 		/**
@@ -427,12 +431,19 @@ class Agend_Content_Access_Condition_Sets {
 			$wordpress
 		);
 
+		$event_items = array();
+		foreach ( Agend_Content_Access_Event_Ticket::conditions() as $value => $label ) {
+			$event_items[] = array( 'value' => Agend_Content_Access_Condition_Providers::EVENT_TICKET . ':' . $value, 'label' => $label, 'kind' => 'other' );
+		}
+		$groups[] = self::vocabulary_group( Agend_Content_Access_Condition_Providers::EVENT_TICKET, __( 'This event', 'agend-content-access' ), $event_items );
+
 		// Anything a site added through the filter.
 		$built_in = array(
 			Agend_Content_Access_Condition_Providers::WORDPRESS,
 			Agend_Content_Access_Condition_Providers::MEMBERSHIP,
 			Agend_Content_Access_Condition_Providers::SEGMENTS,
 			Agend_Content_Access_Condition_Providers::ENTITLEMENTS,
+			Agend_Content_Access_Condition_Providers::EVENT_TICKET,
 		);
 
 		foreach ( self::all() as $provider => $set ) {

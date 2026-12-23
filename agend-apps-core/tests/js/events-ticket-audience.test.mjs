@@ -283,8 +283,11 @@ test('should name the ticket when registration is refused as AUDIENCE_RESTRICTED
   try {
     const reg = await openRegistration(window, root);
     ticketRow(reg, 'Course Place').querySelectorAll('.agend-ev-reg__step')[1].click();
-    reg.querySelector('.agend-ev-reg__attendee input[type="text"]').value = 'Alex Placeholder';
-    reg.querySelector('.agend-ev-reg__attendee input[type="text"]').dispatchEvent(new window.Event('input'));
+    for (const [field, value] of [['firstName', 'Alex'], ['lastName', 'Placeholder']]) {
+      const input = reg.querySelector('[data-attendee-field="' + field + '"]');
+      input.value = value;
+      input.dispatchEvent(new window.Event('input'));
+    }
     reg.querySelector('.agend-ev-reg__submit').click();
     await settle(window);
     assert.deepEqual(sent, ['/wp-json/agend-apps/v1/events/' + SLUG + '/register']);
@@ -640,8 +643,9 @@ test('should bring the booking controls back when the only ticket unlocks', asyn
   }
 });
 
-test('should stop re-checking after twelve reads', async () => {
-  const { window, root, reads } = await boot({ detail: memberEvent, tickets: [restricted({ label: LABEL, eligible: false })], page: member });
+test('should stop polling after twelve reads and recheck on a later Gravity Forms confirmation', async () => {
+  const tickets = [restricted({ label: LABEL, eligible: false }, SPLIT)];
+  const { window, root, reads } = await boot({ detail: memberEvent, tickets, page: member });
   try {
     const rechecks = holdRechecks(window);
     const reg = await openRegistration(window, root);
@@ -653,6 +657,16 @@ test('should stop re-checking after twelve reads', async () => {
     assert.equal(rechecks.pending(), 0);
     assert.equal(ticketReads(reads) - before, 12);
     assert.ok(ticketRow(reg, 'Course Place').classList.contains('agend-ev-reg__ticket--locked'));
+    tickets[0] = restricted({ label: LABEL, eligible: true }, SPLIT);
+    const confirmation = window.document.createElement('div');
+    confirmation.className = 'gform_confirmation_wrapper';
+    confirmation.textContent = 'Thank you';
+    reg.appendChild(confirmation);
+    await settle(window);
+    assert.equal(ticketReads(reads) - before, 13, 'confirmation reuses the fetch after polling has stopped');
+    assert.ok(!ticketRow(reg, 'Course Place').classList.contains('agend-ev-reg__ticket--locked'));
+    assert.equal(ticketRow(reg, 'Course Place').querySelector('.agend-ev-reg__ticket-desc').textContent, AFTER);
+
   } finally {
     window.close();
   }

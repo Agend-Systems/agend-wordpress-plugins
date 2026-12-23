@@ -261,6 +261,103 @@
     return '$' + num.toFixed(2);
   }
 
+  // A price field as a number, or null when the course does not carry it.
+  function priceAmount(value) {
+    var num = typeof value === 'string' ? parseFloat(value) : value;
+    return typeof num === 'number' && !isNaN(num) ? num : null;
+  }
+
+  function priceCents(num) {
+    return Math.round(num * 100);
+  }
+
+  // An amount as "$60.00", or "Free" for 0.
+  function amountLabel(num) {
+    return num === 0 ? 'Free' : '$' + num.toFixed(2);
+  }
+
+  // The label beside the price everyone who is not a member pays: the site's
+  // own wording when it sets one (window.agendApps.pricingLabels.nonMember),
+  // otherwise "Non-Members", as the events widget shows it.
+  function nonMemberLabel() {
+    var labels = window.agendApps && window.agendApps.pricingLabels;
+    var label = labels && typeof labels.nonMember === 'string' ? labels.nonMember.trim() : '';
+    return label || 'Non-Members';
+  }
+
+  // The price rows a course shows, in order: { label, value, yours, other }.
+  //
+  // A course with no member price shows its one price, exactly as before. A
+  // member price (member_pricing `free` or `discounted`) adds a Members row,
+  // reading Free when it is 0, above the course price everyone else pays.
+  //
+  // The signed-in member's own price arrives as `viewer_price`, only when the
+  // request carried their bearer. It marks the row it matches as theirs
+  // (`yours`, the rest `other`); a price neither row shows, such as a
+  // membership tier price, gets a "Your price" row of its own. Without it no
+  // row is marked: the widget cannot tell a member from anyone else.
+  function coursePriceRows(course) {
+    var label = priceLabel(course);
+    if (label === 'Free') {
+      return [{ label: 'Price', value: label, yours: false, other: false }];
+    }
+    var base = priceAmount(course.base_price);
+    var member = course.member_pricing === 'none' ? null : priceAmount(course.member_price);
+    var rows = member === null
+      ? [{ label: 'Price', value: label, cents: priceCents(base) }]
+      : [
+        { label: 'Members', value: amountLabel(member), cents: priceCents(member) },
+        { label: nonMemberLabel(), value: label, cents: priceCents(base) },
+      ];
+
+    var viewer = priceAmount(course.viewer_price);
+    var yours = null;
+    if (viewer !== null && viewer >= 0) {
+      var viewerCents = priceCents(viewer);
+      for (var i = 0; i < rows.length; i += 1) {
+        if (rows[i].cents === viewerCents) {
+          yours = rows[i];
+          break;
+        }
+      }
+      if (!yours) {
+        yours = { label: 'Your price', value: amountLabel(viewer), cents: viewerCents };
+        rows.push(yours);
+      } else if (rows.length === 1) {
+        yours = null;
+      }
+    }
+
+    return rows.map(function (row) {
+      return { label: row.label, value: row.value, yours: row === yours, other: !!yours && row !== yours };
+    });
+  }
+
+  // Appends one row per course price to `parent`. Each row is a `rowClass`
+  // element holding a `labelClass` label and a `valueClass` value (`is-free`
+  // when it reads Free), marked `is-yours` or `is-other` as coursePriceRows()
+  // says.
+  function appendPriceRows(parent, course, rowClass, labelClass, valueClass) {
+    coursePriceRows(course).forEach(function (row) {
+      var node = el('div', rowClass + (row.yours ? ' is-yours' : '') + (row.other ? ' is-other' : ''));
+      node.appendChild(el('span', labelClass, row.label));
+      node.appendChild(el('span', valueClass + (row.value === 'Free' ? ' is-free' : ''), row.value));
+      parent.appendChild(node);
+    });
+  }
+
+  // The card footer price: the single price span a course has always shown,
+  // or a labelled row per price when there is more than one.
+  function cardPrice(course) {
+    var rows = coursePriceRows(course);
+    if (rows.length === 1) {
+      return el('span', 'agend-lms-card__price' + (rows[0].value === 'Free' ? ' is-free' : ''), rows[0].value);
+    }
+    var prices = el('div', 'agend-lms-card__prices');
+    appendPriceRows(prices, course, 'agend-lms-card__price-row', 'agend-lms-card__price-label', 'agend-lms-card__price');
+    return prices;
+  }
+
   function normaliseColour(value) {
     if (typeof value !== 'string' || !value) {
       return null;
@@ -434,8 +531,7 @@
       footer.appendChild(meta);
     }
     if (cfg.card.price) {
-      var price = priceLabel(course);
-      footer.appendChild(el('span', 'agend-lms-card__price' + (price === 'Free' ? ' is-free' : ''), price));
+      footer.appendChild(cardPrice(course));
     }
     body.appendChild(footer);
 
@@ -514,11 +610,7 @@
     } else {
       var pricing = el('div', 'agend-lms-detail__panel agend-lms-detail__panel--pricing');
       pricing.appendChild(el('h3', 'agend-lms-detail__panel-title', 'Course Pricing'));
-      var priceRow = el('div', 'agend-lms-detail__price-row');
-      priceRow.appendChild(el('span', 'agend-lms-detail__price-label', 'Price'));
-      var price = priceLabel(course);
-      priceRow.appendChild(el('span', 'agend-lms-detail__price-value' + (price === 'Free' ? ' is-free' : ''), price));
-      pricing.appendChild(priceRow);
+      appendPriceRows(pricing, course, 'agend-lms-detail__price-row', 'agend-lms-detail__price-label', 'agend-lms-detail__price-value');
 
       // Signed-in member, not yet enrolled: let them act in place instead of
       // the anonymous sign-in wall (SPEC-CORE-20260722 US-2.4).
@@ -761,11 +853,7 @@
     panel.appendChild(el('div', 'agend-lms-gate__icon', '🔒'));
     panel.appendChild(el('h2', 'agend-lms-gate__title', 'Enrol in ' + (course.title || 'this course')));
 
-    var price = priceLabel(course);
-    var priceRow = el('div', 'agend-lms-gate__price');
-    priceRow.appendChild(el('span', null, 'Price'));
-    priceRow.appendChild(el('span', 'agend-lms-gate__price-value' + (price === 'Free' ? ' is-free' : ''), price));
-    panel.appendChild(priceRow);
+    appendPriceRows(panel, course, 'agend-lms-gate__price', null, 'agend-lms-gate__price-value');
 
     panel.appendChild(el('p', 'agend-lms-gate__text', 'Enrolment is available to members. Sign in to enrol and track your progress in your learning portal.'));
 

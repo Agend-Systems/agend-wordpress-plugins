@@ -20,15 +20,26 @@
       return;
     }
 
-    document.addEventListener('agend:directory-results', function (event) {
-      var pagination = event.detail && event.detail.pagination;
+    function show(pagination) {
       var total = pagination ? parseInt(pagination.total, 10) : NaN;
       if (!isFinite(total) || total < 0) {
         return;
       }
       number.textContent = total.toLocaleString(document.documentElement.lang || undefined);
       label.textContent = total === 1 && cfg.one ? cfg.one : cfg.other;
+    }
+
+    document.addEventListener('agend:directory-results', function (event) {
+      show(event.detail && event.detail.pagination);
     });
+
+    // The catalogue may have started before this script and already announced
+    // its first page, for example a page opened from a search link with filters
+    // in the address; it keeps the pagination it announced.
+    var catalogue = window.agendCatalogues && window.agendCatalogues.listing;
+    if (catalogue && catalogue.lastPagination) {
+      show(catalogue.lastPagination);
+    }
   }
 
   function initAll() {

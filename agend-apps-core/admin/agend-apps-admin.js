@@ -78,3 +78,29 @@
 		} );
 	} );
 } )();
+
+( function() {
+	var button = document.getElementById( 'agend-apps-workflows-test' );
+	if ( ! button ) {
+		return;
+	}
+	button.addEventListener( 'click', function() {
+		var result = document.getElementById( 'agend-apps-workflows-result' );
+		button.disabled = true;
+		fetch( button.dataset.ajaxUrl, {
+			method: 'POST',
+			credentials: 'same-origin',
+			body: new URLSearchParams( {
+				action: 'agend_apps_workflows_test',
+				_ajax_nonce: button.dataset.nonce,
+			} ),
+		} )
+		.then( function( response ) { return response.json(); } )
+		.then( function( response ) {
+			result.textContent = response.data && response.data.message
+				? response.data.message : button.dataset.failure;
+		} )
+		.catch( function() { result.textContent = button.dataset.failure; } )
+		.finally( function() { button.disabled = false; } );
+	} );
+} )();
