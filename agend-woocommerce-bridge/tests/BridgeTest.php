@@ -140,7 +140,7 @@ final class BridgeTest extends TestCase {
 		$fingerprint = $item['fingerprint'];
 		unset( $item['fingerprint'] );
 		$this->assertSame( hash( 'sha256', wp_json_encode( $item ) ), $fingerprint );
-		$this->assertSame( array( 'type', 'external_id', 'wp_user_id', 'email', 'first_name', 'last_name', 'plan_id', 'membership_status', 'subscription_status', 'start_date', 'end_date', 'subscription_next_payment_date', 'subscription_end_date' ), array_keys( $item ) );
+		$this->assertSame( array( 'type', 'external_id', 'wp_user_id', 'email', 'first_name', 'last_name', 'plan_id', 'membership_status', 'subscription_status', 'start_date', 'end_date', 'installment_plan', 'subscription_next_payment_date', 'subscription_end_date' ), array_keys( $item ) );
 		$this->assertSame( 'wcm-active', $item['membership_status'] );
 		$this->assertNull( $item['subscription_status'] );
 		$this->assertSame( '2026-01-01T00:00:00+00:00', $item['start_date'] );
@@ -889,6 +889,22 @@ final class BridgeTest extends TestCase {
 		$tombstone = Collector::deleted( Collector::membership( 20 ) );
 		$this->assertNull( $tombstone['subscription_next_payment_date'] );
 		$this->assertNull( $tombstone['subscription_end_date'] );
+	}
+
+	#[Test]
+	public function a_date_only_renewal_is_captured_and_sent_with_the_new_schedule(): void {
+		$GLOBALS['agend_test_posts'][20]->post_type   = 'wc_user_membership';
+		$GLOBALS['agend_test_post_meta'][20]          = array(
+			'_subscription_id'      => 70,
+			'_has_installment_plan' => 9,
+		);
+		$subscription                                 = new \Agend_Test_WC_Bridge_Subscription( 'active', array( 'next_payment' => strtotime( '2028-01-12 UTC' ) ) );
+		$GLOBALS['agend_wc_bridge_subscriptions'][70] = $subscription;
+		Sync::subscription_date_changed( $subscription );
+		Sync::flush();
+		$items = array_column( $this->items(), null, 'external_id' );
+		$this->assertSame( '2028-01-12T00:00:00+00:00', $items['20']['subscription_next_payment_date'] );
+		$this->assertTrue( $items['20']['installment_plan'] );
 	}
 
 	#[Test]

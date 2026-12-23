@@ -72,6 +72,7 @@ final class Agend_WooCommerce_Bridge_Collector {
 			'subscription_status' => $subscription_status ?? ( $subscription ? $subscription->get_status() : null ),
 			'start_date'          => self::date( $membership->get_start_date( 'timestamp' ) ),
 			'end_date'            => self::date( $membership->get_end_date( 'timestamp' ) ),
+			'installment_plan'    => (int) get_post_meta( $id, '_has_installment_plan', true ) > 0,
 		) + self::subscription_dates( $subscription );
 	}
 
