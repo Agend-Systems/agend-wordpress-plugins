@@ -128,15 +128,16 @@ final class Agend_WP_Fusion_Store {
 		);
 	}
 
-	/** Checks for a later event of the same kind about the same person and membership. Agend numbers its events in order. */
+	/** Checks for a later event of the same kind about the same person and membership. Agend numbers each organisation's events in order. */
 	public static function overtaken( array $row ): bool {
 		global $wpdb;
 		return (bool) $wpdb->get_var(
 			$wpdb->prepare(
-				'SELECT 1 FROM ' . self::table() . " WHERE kind = 'event' AND contact_id = %s AND holding_id = %s AND occurrence LIKE %s AND sequence > %d LIMIT 1",
+				'SELECT 1 FROM ' . self::table() . " WHERE kind = 'event' AND contact_id = %s AND holding_id = %s AND occurrence LIKE %s AND detail LIKE %s AND sequence > %d LIMIT 1",
 				$row['contact_id'],
 				$row['holding_id'],
 				$wpdb->esc_like( $row['detail']['event'] . ':' ) . '%',
+				'%' . $wpdb->esc_like( '"account":' . wp_json_encode( $row['detail']['account'] ) ) . '%',
 				$row['sequence']
 			)
 		);

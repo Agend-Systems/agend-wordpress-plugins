@@ -336,7 +336,8 @@ final class Agend_WP_Fusion_Worker {
 			'retry' === $answer
 				? array(
 					'state'  => 'waiting',
-					'effect' => '',
+					// Staff decide about an uncertain announcement. One that is known to have gone out is never repeated.
+					'effect' => 'sent' === $row['effect'] ? 'sent' : '',
 					'due_at' => time(),
 				)
 				: array(

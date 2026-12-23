@@ -240,14 +240,25 @@ final class Agend_WP_Fusion_Gateway {
 		// Ownership is recorded first: after a crash, a tag this plugin added must still be one it may remove.
 		update_user_meta( $user_id, self::OWNED, array_values( array_unique( array_merge( self::owned( $user_id ), $change['tags']['owned'] ) ) ) );
 		if ( $change['fields'] ) {
-			// WP Fusion leaves a blank out unless the filter turns it into null, and the old value would stay.
-			$ours  = array_map( 'strval', array_column( array_intersect_key( self::mapped(), $change['fields'] ), 'crm_field' ) );
-			$blank = static fn( $value, $type = '', $target = '' ) => '' === $value && in_array( (string) $target, $ours, true ) ? null : $value;
-			add_filter( 'wpf_format_field_value', $blank, 1000, 3 );
+			// WP Fusion leaves a blank out, and the old value would stay, unless the filter returns null. A one-time word marks our blanks, so another write in the same request is not changed.
+			$word  = 'blank-' . wp_generate_password( 20, false );
+			$found = false;
+			$start = static function ( $value ) use ( $word, &$found ) {
+				$found = $word === $value;
+				return $found ? '' : $value;
+			};
+			$end   = static function ( $value ) use ( &$found ) {
+				$was   = $found;
+				$found = false;
+				return $was ? null : $value;
+			};
+			add_filter( 'wpf_format_field_value', $start, PHP_INT_MIN );
+			add_filter( 'wpf_format_field_value', $end, PHP_INT_MAX );
 			try {
-				wp_fusion()->user->push_user_meta( $user_id, array_map( static fn( array $pair ): string => $pair[1], $change['fields'] ) );
+				wp_fusion()->user->push_user_meta( $user_id, array_map( static fn( array $pair ): string => '' === $pair[1] ? $word : $pair[1], $change['fields'] ) );
 			} finally {
-				remove_filter( 'wpf_format_field_value', $blank, 1000 );
+				remove_filter( 'wpf_format_field_value', $start, PHP_INT_MIN );
+				remove_filter( 'wpf_format_field_value', $end, PHP_INT_MAX );
 			}
 		}
 		if ( $change['tags']['remove'] ) {
@@ -280,10 +291,8 @@ final class Agend_WP_Fusion_Gateway {
 		if ( null === $held ) {
 			return new WP_Error( 'crm_read_failed' );
 		}
-		$marks = get_user_meta( $user_id, self::MARKS, true );
-		$marks = is_array( $marks ) ? array_map( 'strval', $marks ) : array();
-		$on    = array_values( array_intersect( $tags, $held ) );
-		if ( ! $adopt && array_diff( $on, $marks ) ) {
+		$on = array_values( array_intersect( $tags, $held ) );
+		if ( ! $adopt && array_diff( $on, self::marks( $user_id ) ) ) {
 			return new WP_Error( 'event_tag_not_ours' );
 		}
 		if ( $on ) {
@@ -294,7 +303,6 @@ final class Agend_WP_Fusion_Gateway {
 				return new WP_Error( 'crm_write_not_seen' );
 			}
 		}
-		update_user_meta( $user_id, self::MARKS, array_values( array_unique( array_merge( $marks, $tags ) ) ) );
 		return true;
 	}
 
@@ -303,7 +311,17 @@ final class Agend_WP_Fusion_Gateway {
 		wp_fusion()->user->get_tags( $user_id, true, false );
 		wp_fusion()->user->apply_tags( $tags, $user_id );
 		$held = self::held( $user_id );
-		return null !== $held && ! array_diff( $tags, $held );
+		if ( null === $held || array_diff( $tags, $held ) ) {
+			return false;
+		}
+		update_user_meta( $user_id, self::MARKS, array_values( array_unique( array_merge( self::marks( $user_id ), $tags ) ) ) );
+		return true;
+	}
+
+	/** Gets the event tags this plugin has put on a person. */
+	private static function marks( int $user_id ): array {
+		$marks = get_user_meta( $user_id, self::MARKS, true );
+		return is_array( $marks ) ? array_map( 'strval', $marks ) : array();
 	}
 
 	/** Reads a person's tags from the CRM, or null when it cannot. */
