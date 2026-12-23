@@ -99,6 +99,35 @@ final class WebhookReceiverLoggingTest extends TestCase {
 	}
 
 	#[Test]
+	public function should_ask_for_the_delivery_again_until_a_plugin_has_saved_it(): void {
+		$body  = (string) json_encode( array( 'type' => 'crm.membership.renewed' ) );
+		$tries = 0;
+		$seen  = 0;
+		add_filter(
+			'agend_apps_webhook_save',
+			static function ( $saved ) use ( &$tries ) {
+				return 1 === ++$tries ? new \WP_Error( 'not_saved' ) : $saved;
+			}
+		);
+		add_action(
+			'agend_apps_webhook_received',
+			static function () use ( &$seen ): void {
+				++$seen;
+			}
+		);
+		$controller = new Agend_Apps_Webhook_Receiver_REST_Controller();
+
+		$statuses = array();
+		foreach ( range( 1, 3 ) as $ignored ) {
+			$statuses[] = $controller->ingest( $this->delivery( $body, 'evt_5' ) )->get_status();
+		}
+
+		$this->assertSame( array( 503, 200, 200 ), $statuses );
+		$this->assertSame( 1, $seen );
+		$this->assertSame( array( 'not_saved', 'success', 'duplicate' ), array_column( agend_apps_logger()->pending(), 'outcome' ) );
+	}
+
+	#[Test]
 	public function should_record_an_unconfigured_receiver_as_not_configured(): void {
 		delete_option( 'agend_apps_webhook_secret' );
 

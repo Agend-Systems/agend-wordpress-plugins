@@ -43,9 +43,13 @@ Mirrors Upbeat entitlement grants into Agend CRM entitlement grants so directory
 
 Pushes WooCommerce Memberships and Subscriptions state to Agend through a signed webhook. Team seats are excluded from individual memberships; subscription changes fan out to individual memberships and corporate team holdings. Uses Core's configured API base, connection-scoped fingerprints, a durable failed-push queue, WP-Cron backoff and `wp agend woocommerce-bridge sweep` recovery. Team seat roster reconciliation is reserved for a later version. See `agend-woocommerce-bridge/README.md`.
 
+## Agend WP Fusion (`agend-wp-fusion/`)
+
+Keeps membership fields and tags in the CRM that WP Fusion is already connected to up to date from Agend. Agend's membership webhooks say that something changed; the plugin saves the change before acknowledging it, reads the person's current memberships from Agend, and writes only the difference. It starts off, has a preview that writes nothing, and never sends an email itself. See `agend-wp-fusion/README.md`.
+
 ## Testing
 
-A repo-level PHPUnit 10.5 harness (`composer test`) runs fast, WordPress-free unit tests against stubs in `tests/`. Test suites exist for agend-apps-core, agend-apps-shop, agend-content-access, agend-elementor, agend-entitlement-mirror, agend-directory-sync, agend-loop-sync and agend-woocommerce-bridge; the remaining plugins have no suites yet, and there is no integration suite against a real WordPress install.
+A repo-level PHPUnit 10.5 harness (`composer test`) runs fast, WordPress-free unit tests against stubs in `tests/`. Test suites exist for agend-apps-core, agend-apps-shop, agend-content-access, agend-elementor, agend-entitlement-mirror, agend-directory-sync, agend-loop-sync, agend-woocommerce-bridge and agend-wp-fusion; the remaining plugins have no suites yet, and there is no integration suite against a real WordPress install.
 
 Run the whole suite, not one testsuite at a time: `--testsuite agend-elementor` on its own fails, because those tests depend on function definitions that other suites load into the shared process. `./vendor/bin/phpunit` with no arguments is the authoritative check, and is what CI runs.
 

@@ -45,6 +45,9 @@
     <testsuite name="agend-elementor">
       <directory suffix="Test.php">agend-elementor/tests</directory>
     </testsuite>
+    <testsuite name="agend-wp-fusion">
+      <directory suffix="Test.php">agend-wp-fusion/tests</directory>
+    </testsuite>
   </testsuites>
   <source>
     <include>
@@ -55,6 +58,7 @@
       <directory suffix=".php">agend-directory-sync/includes</directory>
       <directory suffix=".php">agend-loop-sync/includes</directory>
       <directory suffix=".php">agend-woocommerce-bridge/includes</directory>
+      <directory suffix=".php">agend-wp-fusion/includes</directory>
       <directory suffix=".php">agend-elementor/includes</directory>
     </include>
   </source>

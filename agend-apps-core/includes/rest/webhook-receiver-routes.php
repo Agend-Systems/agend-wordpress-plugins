@@ -165,10 +165,46 @@ class Agend_Apps_Webhook_Receiver_REST_Controller extends Agend_Apps_REST_Contro
 			), 'signature_invalid' );
 		}
 
-		// At-least-once delivery: the delivery id is stable across retries, so
-		// a repeat within the window is acknowledged without re-processing.
+		$envelope = json_decode( $body, true );
+
+		if ( ! is_array( $envelope ) ) {
+			return array( new WP_REST_Response(
+				array(
+					'code'    => 'invalid_payload',
+					'message' => __( 'The webhook body is not valid JSON.', 'agend-apps-core' ),
+				),
+				400
+			), 'invalid_payload' );
+		}
+
+		$type     = isset( $envelope['type'] ) ? (string) $envelope['type'] : '';
 		$event_id = (string) $request->get_header( 'X-Agend-Event-Id' );
 
+		/**
+		 * Lets a plugin save a delivery it must not lose, before the delivery is
+		 * remembered or acknowledged. Return a WP_Error when it could not be
+		 * saved: Agend then sends the delivery again. A repeat can arrive here,
+		 * so saving must be safe to do twice.
+		 *
+		 * @param true|WP_Error $saved    Whether the delivery is safe so far.
+		 * @param string        $event_id Delivery id, stable across retries.
+		 * @param string        $type     Event type.
+		 * @param array         $envelope Full decoded delivery envelope.
+		 */
+		$saved = apply_filters( 'agend_apps_webhook_save', true, $event_id, $type, $envelope );
+
+		if ( is_wp_error( $saved ) ) {
+			return array( new WP_REST_Response(
+				array(
+					'code'    => $saved->get_error_code(),
+					'message' => __( 'The webhook could not be saved. Send it again.', 'agend-apps-core' ),
+				),
+				503
+			), 'not_saved' );
+		}
+
+		// At-least-once delivery: the delivery id is stable across retries, so
+		// a repeat within the window is acknowledged without re-processing.
 		if ( '' !== $event_id ) {
 			$dedupe_key = 'agend_apps_wh_' . md5( $event_id );
 
@@ -185,19 +221,6 @@ class Agend_Apps_Webhook_Receiver_REST_Controller extends Agend_Apps_REST_Contro
 			set_transient( $dedupe_key, 1, self::DEDUPE_TTL );
 		}
 
-		$envelope = json_decode( $body, true );
-
-		if ( ! is_array( $envelope ) ) {
-			return array( new WP_REST_Response(
-				array(
-					'code'    => 'invalid_payload',
-					'message' => __( 'The webhook body is not valid JSON.', 'agend-apps-core' ),
-				),
-				400
-			), 'invalid_payload' );
-		}
-
-		$type   = isset( $envelope['type'] ) ? (string) $envelope['type'] : '';
 		$synced = false;
 
 		// Membership lifecycle AND corporate-seat events both change a
