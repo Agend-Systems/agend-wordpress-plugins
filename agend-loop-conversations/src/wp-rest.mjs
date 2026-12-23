@@ -4,7 +4,13 @@ let opening;
 // Later sessions wait for it, so a page with several committees does not create several.
 export async function postSession(root, endpoint, signal) {
 	if (opening) {
-		await opening.catch(() => {});
+		// A stalled first session must not hold up the others for long.
+		await new Promise((resolve) => {
+			const timer = setTimeout(resolve, 5000);
+			const done = () => { clearTimeout(timer); resolve(); };
+			opening.then(done, done);
+			signal?.addEventListener('abort', done, { once: true });
+		});
 		return postWordPress(root, endpoint, undefined, signal);
 	}
 	const request = postWordPress(root, endpoint, undefined, signal);
@@ -12,7 +18,7 @@ export async function postSession(root, endpoint, signal) {
 	try {
 		return await request;
 	} finally {
-		opening = undefined;
+		if (opening === request) opening = undefined;
 	}
 }
 

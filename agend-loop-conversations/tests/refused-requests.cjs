@@ -15,6 +15,8 @@ const assets = {
 	'/conversation.js': readFileSync(process.env.WP_TEST_CONVERSATION_BUNDLE || join(__dirname, '../conversation.js')),
 };
 const post = { id: '5dce21eb-2f25-42d7-8d29-0ab13782a611', author_id: peer, parent_id: null, author: { display_name: 'Alex River' }, reactions: [], content: 'Minutes attached', created_at: '2026-12-07T01:00:00+00:00' };
+const sameTime = { id: '60000000-5edd-4ba1-a69f-d0be9202825a', parent_id: null, created_at: '2026-12-07T02:30:00+00:00' };
+const sameTimeOrphan = { id: '50000000-5edd-4ba1-a69f-d0be9202825a', parent_id: removedPost, created_at: sameTime.created_at };
 const orphan = { id: '47a05d63-5edd-4ba1-a69f-d0be9202825a', parent_id: removedPost, created_at: '2026-12-07T02:00:00+00:00' };
 
 let origin;
@@ -63,8 +65,8 @@ const server = createServer(async (request, response) => {
 	if (path === '/rest/v1/messages') {
 		const select = url.searchParams.get('select');
 		if (select === 'id,parent_id,created_at') {
-			const unread = Date.parse(orphan.created_at) > Date.parse(lastRead) ? [orphan] : [];
-			response.setHeader('Content-Range', unread.length ? '0-0/1' : '*/0');
+			const unread = [orphan, sameTimeOrphan, sameTime].filter((row) => Date.parse(row.created_at) > Date.parse(lastRead));
+			response.setHeader('Content-Range', unread.length ? `0-${unread.length - 1}/${unread.length}` : '*/0');
 			return send(unread);
 		}
 		return send(select.includes('reactions:') ? [post] : []);
@@ -74,6 +76,7 @@ const server = createServer(async (request, response) => {
 	const connection = `data-user="11" data-nonce="aaaaaaaaaa" data-nonce-url="${origin}/nonce"`;
 	response.writeHead(200, { 'Content-Type': 'text/html' }).end(`<!doctype html><script src="/react.js"></script><script src="/react-dom.js"></script>
 		<div class="agend-conversation" data-channel="${channel}" data-permalink="${origin}/" data-session-url="${origin}/loop/session" data-post-url="${origin}/loop/post" data-attachments-url="${origin}/loop/files" ${connection}></div>
+		<div data-loop-directory><p role="status"></p><div data-loop-entry data-channel="${channel}" data-url="${origin}/" data-session-url="${origin}/loop/session" ${connection}></div></div>
 		<div data-loop-attention data-catchup="0" data-placements="{}" data-session-url="${origin}/loop/session" ${connection}></div>
 		<script>window.wp = { element: { ...React, ...ReactDOM } };</script><script src="/conversation.js"></script>`);
 });
@@ -90,7 +93,8 @@ const server = createServer(async (request, response) => {
 		const field = committee.getByRole('textbox', { name: 'Write a message' });
 		await committee.getByText('Minutes attached', { exact: true }).waitFor();
 		assert.equal(Date.parse(lastRead), Date.parse(orphan.created_at), 'A reply to a removed post stops counting as unread.');
-		assert.equal(await committee.getByRole('button', { name: /Go to next unread/ }).count(), 0);
+		await page.getByRole('link', { name: 'Test Committee · 1 unread' }).waitFor();
+		assert.equal(Date.parse(lastRead), Date.parse(orphan.created_at), 'A readable message at the same time stays unread.');
 		while (sessions < 2) await page.waitForTimeout(50);
 
 		await field.fill('Reply to a thread that just closed');
@@ -114,6 +118,7 @@ const server = createServer(async (request, response) => {
 		Object.assign(drafts, { slot: 'member-b', key: Buffer.alloc(32, 2).toString('base64') });
 		await committee.getByRole('button', { name: 'Send', exact: true }).click();
 		await page.getByRole('alert').filter({ hasText: 'signed in as a different member' }).waitFor();
+		assert.equal(await page.getByText('Test Committee').count(), 0, 'The committee directory is cleared too.');
 		assert.equal(posts.length, 1, 'The first member\'s message is not posted as the second member.');
 		assert.equal(await page.getByRole('textbox').count(), 0);
 		assert.equal(await page.getByText('Minutes attached').count(), 0);

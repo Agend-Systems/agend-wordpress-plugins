@@ -13,6 +13,7 @@ export function startDirectories() {
 		...document.querySelectorAll('[data-loop-menu], [data-loop-directory]'),
 	];
 	const entries = new Map();
+	let memberChanged = false;
 	for (const shell of shells) {
 		for (const node of shell.querySelectorAll('[data-loop-entry]')) {
 			const id = node.dataset.channel;
@@ -45,7 +46,9 @@ export function startDirectories() {
 				}
 			} else {
 				const notice = shell.querySelector('[role=status]');
-				notice.textContent = models.some((m) => m.status === 'error')
+				notice.textContent = memberChanged
+					? 'You are signed in as a different member. Reload this page to continue.'
+					: models.some((m) => m.status === 'error')
 					? 'Some committees could not be loaded.'
 					: models.some((m) => m.status === 'loading')
 						? 'Loading committees…'
@@ -91,7 +94,7 @@ export function startDirectories() {
 			render();
 		}
 		async function update() {
-			if (document.hidden) return;
+			if (document.hidden || memberChanged) return;
 			if (fetching) {
 				again = true;
 				return;
@@ -111,7 +114,7 @@ export function startDirectories() {
 				}
 			} catch (e) {
 				if (e.status === 403) deny();
-				else m.status = 'error';
+				else if (!memberChanged) m.status = 'error';
 			} finally {
 				fetching = false;
 				render();
@@ -125,7 +128,13 @@ export function startDirectories() {
 		window.addEventListener('online', schedule);
 		document.addEventListener('visibilitychange', schedule);
 		document.addEventListener('loop-read', schedule);
-		setInterval(schedule, 60000);
+		const interval = setInterval(schedule, 60000);
+		document.addEventListener('loop-member-changed', () => {
+			memberChanged = true;
+			clearInterval(interval);
+			clearTimeout(timer);
+			deny();
+		});
 		update();
 	}
 	render();

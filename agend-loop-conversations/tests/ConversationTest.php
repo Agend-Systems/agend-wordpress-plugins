@@ -172,6 +172,8 @@ final class ConversationTest extends TestCase {
 	#[Test]
 	public function a_page_opened_by_one_member_is_refused_after_another_member_signs_in(): void {
 		$GLOBALS['agend_test_current_user_id'] = 12;
+		self::assertStringContainsString( "add_filter( 'rest_request_before_callbacks', 'agend_loop_require_page_member', 10, 3 );",
+			file_get_contents( AGEND_TESTS_ROOT . '/agend-loop-conversations/rest.php' ), 'WordPress must run the check on every request.' );
 		$request = new \WP_REST_Request( 'POST', '/agend-loop/v1/dms/send' );
 		self::assertSame( 403, agend_loop_require_page_member( null, array(), $request )->get_error_data()['status'] );
 		$request->set_header( 'X-Agend-Loop-User', '11' );

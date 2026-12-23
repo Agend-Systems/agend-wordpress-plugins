@@ -163,18 +163,20 @@ export function connect(root, notify, status, onDenied) {
 			.is('system_event', null)
 			.neq('author_id', session.member);
 		if (lastRead) unread = unread.gt('created_at', lastRead);
-		const result = await unread.order('created_at').order('id').limit(1);
-		const first = unwrap(result)[0] || null;
-		if (first?.parent_id) {
-			const parent = unwrap(await db.from('messages').select('id').eq('channel_id', id)
-				.eq('id', first.parent_id).eq('is_deleted', false).is('deleted_at', null).maybeSingle());
-			if (!parent) {
-				// Nobody can open a reply whose post was removed, so it cannot stay unread.
-				await read(first);
-				return firstUnread(first.created_at);
-			}
-		}
-		return { first, count: result.count || 0 };
+		const result = await unread.order('created_at').order('id').limit(50);
+		const rows = unwrap(result);
+		const parents = [...new Set(rows.map((row) => row.parent_id).filter(Boolean))];
+		const open = new Set(parents.length ? unwrap(await db.from('messages').select('id').eq('channel_id', id)
+			.in('id', parents).eq('is_deleted', false).is('deleted_at', null)).map((row) => row.id) : []);
+		const index = rows.findIndex((row) => !row.parent_id || open.has(row.parent_id));
+		const first = rows[index] || null;
+		// Nobody can open a reply whose post was removed, so it cannot stay unread.
+		// Never move the read position to the time of a message the member can still open.
+		const removed = (first ? rows.slice(0, index) : rows)
+			.filter((row) => !first || Date.parse(row.created_at) < Date.parse(first.created_at));
+		if (removed.length) await read(removed.at(-1));
+		if (!first && rows.length === 50) return firstUnread(rows.at(-1).created_at);
+		return { first, count: Math.max(0, (result.count || 0) - (first ? index : rows.length)) };
 	}
 	async function read(item) {
 		unwrap(
