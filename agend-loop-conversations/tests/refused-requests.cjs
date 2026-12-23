@@ -15,8 +15,6 @@ const assets = {
 	'/conversation.js': readFileSync(process.env.WP_TEST_CONVERSATION_BUNDLE || join(__dirname, '../conversation.js')),
 };
 const post = { id: '5dce21eb-2f25-42d7-8d29-0ab13782a611', author_id: peer, parent_id: null, author: { display_name: 'Alex River' }, reactions: [], content: 'Minutes attached', created_at: '2026-12-07T01:00:00+00:00' };
-const sameTime = { id: '60000000-5edd-4ba1-a69f-d0be9202825a', parent_id: null, created_at: '2026-12-07T02:30:00+00:00' };
-const sameTimeOrphan = { id: '50000000-5edd-4ba1-a69f-d0be9202825a', parent_id: removedPost, created_at: sameTime.created_at };
 const orphan = { id: '47a05d63-5edd-4ba1-a69f-d0be9202825a', parent_id: removedPost, created_at: '2026-12-07T02:00:00+00:00' };
 
 let origin;
@@ -64,8 +62,10 @@ const server = createServer(async (request, response) => {
 	if (path === '/rest/v1/channels') return send([{ name: 'Test Committee', is_locked: false, is_archived: false, channel_type: 'committee' }]);
 	if (path === '/rest/v1/messages') {
 		const select = url.searchParams.get('select');
-		if (select === 'id,parent_id,created_at') {
-			const unread = [orphan, sameTimeOrphan, sameTime].filter((row) => Date.parse(row.created_at) > Date.parse(lastRead));
+		if (select.startsWith('id,parent_id,created_at')) {
+			const withoutOrphans = url.searchParams.get('or') === '(parent_id.is.null,parent.not.is.null)'
+				&& url.searchParams.get('parent.is_deleted') === 'eq.false';
+			const unread = withoutOrphans ? [] : [orphan];
 			response.setHeader('Content-Range', unread.length ? `0-${unread.length - 1}/${unread.length}` : '*/0');
 			return send(unread);
 		}
@@ -92,9 +92,8 @@ const server = createServer(async (request, response) => {
 		const committee = page.getByRole('region', { name: 'Committee conversation' });
 		const field = committee.getByRole('textbox', { name: 'Write a message' });
 		await committee.getByText('Minutes attached', { exact: true }).waitFor();
-		assert.equal(Date.parse(lastRead), Date.parse(orphan.created_at), 'A reply to a removed post stops counting as unread.');
-		await page.getByRole('link', { name: 'Test Committee · 1 unread' }).waitFor();
-		assert.equal(Date.parse(lastRead), Date.parse(orphan.created_at), 'A readable message at the same time stays unread.');
+		await page.getByRole('link', { name: 'Test Committee', exact: true }).waitFor();
+		assert.equal(await committee.getByRole('button', { name: /Go to next unread/ }).count(), 0, 'A reply to a removed post is not unread.');
 		while (sessions < 2) await page.waitForTimeout(50);
 
 		await field.fill('Reply to a thread that just closed');

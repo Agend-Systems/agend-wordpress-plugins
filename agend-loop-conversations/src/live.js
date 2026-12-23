@@ -146,47 +146,25 @@ export function connect(root, notify, status, onDenied) {
 				.maybeSingle()
 		);
 		if (!channel || channel.is_archived) throw denied();
-		const { first, count } = await firstUnread(member.last_read_at);
-		return {
-			channel,
-			canEditOlderMessages: ['owner', 'admin', 'moderator'].includes(member.role),
-			first,
-			count,
-		};
-	}
-	async function firstUnread(lastRead) {
 		let unread = db
 			.from('messages')
-			.select('id,parent_id,created_at', { count: 'exact' })
+			.select('id,parent_id,created_at,parent:parent_id(id)', { count: 'exact' })
 			.eq('channel_id', id)
 			.eq('is_deleted', false).is('deleted_at', null)
 			.is('system_event', null)
-			.neq('author_id', session.member);
-		if (lastRead) unread = unread.gt('created_at', lastRead);
-		const result = await unread.order('created_at').order('id').limit(50);
-		const rows = unwrap(result);
-		const parents = [...new Set(rows.map((row) => row.parent_id).filter(Boolean))];
-		const open = new Set(parents.length ? unwrap(await db.from('messages').select('id').eq('channel_id', id)
-			.in('id', parents).eq('is_deleted', false).is('deleted_at', null)).map((row) => row.id) : []);
-		const index = rows.findIndex((row) => !row.parent_id || open.has(row.parent_id));
-		const first = rows[index] || null;
-		// Nobody can open a reply whose post was removed, so it cannot stay unread.
-		// Never move the read position to the time of a message the member can still open.
-		const removed = (first ? rows.slice(0, index) : rows)
-			.filter((row) => !first || Date.parse(row.created_at) < Date.parse(first.created_at));
-		if (removed.length) await read(removed.at(-1));
-		if (!first && rows.length === 50) return firstUnread(rows.at(-1).created_at);
-		return { first, count: Math.max(0, (result.count || 0) - (first ? index : rows.length)) };
-	}
-	async function read(item) {
-		unwrap(
-			await db
-				.from('channel_memberships')
-				.update({ last_read_at: item.created_at })
-				.eq('channel_id', id)
-				.eq('user_id', session.member)
-				.or('last_read_at.is.null,last_read_at.lt.' + item.created_at)
-		);
+			.neq('author_id', session.member)
+			// Nobody can open a reply whose post was removed, so it is not unread.
+			.eq('parent.is_deleted', false).is('parent.deleted_at', null)
+			.or('parent_id.is.null,parent.not.is.null');
+		if (member.last_read_at)
+			unread = unread.gt('created_at', member.last_read_at);
+		const result = await unread.order('created_at').order('id').limit(1);
+		return {
+			channel,
+			canEditOlderMessages: ['owner', 'admin', 'moderator'].includes(member.role),
+			first: unwrap(result)[0] || null,
+			count: result.count || 0,
+		};
 	}
 	async function snapshot(parent, anchor, summary, current, direction) {
 		const { channel, canEditOlderMessages } = summary;
@@ -268,7 +246,16 @@ export function connect(root, notify, status, onDenied) {
 				),
 			};
 		},
-		read,
+		async read(item) {
+			unwrap(
+				await db
+					.from('channel_memberships')
+					.update({ last_read_at: item.created_at })
+					.eq('channel_id', id)
+					.eq('user_id', session.member)
+					.or('last_read_at.is.null,last_read_at.lt.' + item.created_at)
+			);
+		},
 		react,
 		correct: (row, change) => correctMessage(db, 'loop_wp_correct_committee_message', { p_channel_id: id }, row.id, change),
 		post: (content, parent, attachments, requestId) => request('post', { content, parent, attachments, request_id: requestId }),
