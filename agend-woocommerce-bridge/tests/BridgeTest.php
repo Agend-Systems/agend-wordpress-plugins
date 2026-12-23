@@ -900,7 +900,9 @@ final class BridgeTest extends TestCase {
 		);
 		$subscription                                 = new \Agend_Test_WC_Bridge_Subscription( 'active', array( 'next_payment' => strtotime( '2028-01-12 UTC' ) ) );
 		$GLOBALS['agend_wc_bridge_subscriptions'][70] = $subscription;
-		Sync::subscription_date_changed( $subscription );
+		Sync::subscription_date_changed( $subscription, 'last_order_date_paid' );
+		$this->assertCount( 0, $this->jobs( Sync::FANOUT_PREFIX ) );
+		Sync::subscription_date_changed( $subscription, 'next_payment' );
 		Sync::flush();
 		$items = array_column( $this->items(), null, 'external_id' );
 		$this->assertSame( '2028-01-12T00:00:00+00:00', $items['20']['subscription_next_payment_date'] );

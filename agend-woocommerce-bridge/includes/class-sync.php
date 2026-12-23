@@ -31,7 +31,8 @@ final class Agend_WooCommerce_Bridge_Sync {
 		add_action( 'wc_memberships_for_teams_add_team_member', array( __CLASS__, 'seat_added' ), 20, 3 );
 		add_action( 'wc_memberships_for_teams_after_remove_team_member', array( __CLASS__, 'seat_removed' ), 20, 3 );
 		add_action( 'woocommerce_subscription_status_updated', array( __CLASS__, 'subscription_changed' ), 20, 3 );
-		add_action( 'woocommerce_subscription_date_updated', array( __CLASS__, 'subscription_date_changed' ), 20, 1 );
+		add_action( 'woocommerce_subscription_date_updated', array( __CLASS__, 'subscription_date_changed' ), 20, 2 );
+		add_action( 'woocommerce_subscription_date_deleted', array( __CLASS__, 'subscription_date_changed' ), 20, 2 );
 		add_action( 'woocommerce_subscription_deleted', array( __CLASS__, 'subscription_deleted' ), 20, 1 );
 		add_action( 'woocommerce_subscription_trashed', array( __CLASS__, 'subscription_deleted' ), 20, 1 );
 		add_action( 'before_delete_post', array( __CLASS__, 'before_delete' ), 20, 2 );
@@ -287,9 +288,12 @@ final class Agend_WooCommerce_Bridge_Sync {
 	 * Captures a renewal or edit that moves the schedule without changing the status.
 	 *
 	 * @param int|object $subscription Subscription id or object.
+	 * @param string     $date_type Schedule date that was set or removed.
 	 */
-	public static function subscription_date_changed( $subscription ): void {
-		self::queue_subscription( $subscription );
+	public static function subscription_date_changed( $subscription, string $date_type ): void {
+		if ( in_array( $date_type, array( 'next_payment', 'end' ), true ) ) {
+			self::queue_subscription( $subscription );
+		}
 	}
 
 	/**
