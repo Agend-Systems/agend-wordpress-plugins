@@ -2,7 +2,7 @@ import { enableLocalDrafts } from './local-drafts.mjs';
 import { PostgrestClient } from '@supabase/postgrest-js';
 import { correctMessage } from './message-corrections.mjs';
 import { RealtimeClient } from '@supabase/realtime-js';
-import { postWordPress } from './wp-rest.mjs';
+import { postSession, postWordPress } from './wp-rest.mjs';
 import { dmUuid } from './dm-data.mjs';
 
 export function directMessageClient(root, onChange) {
@@ -11,6 +11,7 @@ export function directMessageClient(root, onChange) {
 	let renew;
 	let expiry;
 	let closed = false;
+	let live = false;
 	const lifetime = new AbortController();
 
 	function request(operation, body, signal = lifetime.signal) {
@@ -20,6 +21,7 @@ export function directMessageClient(root, onChange) {
 		} else {
 			url.pathname = url.pathname.replace(/\/?$/, '/') + operation;
 		}
+		if (operation === 'session') return postSession(root, url, signal);
 		return postWordPress(root, url, body, signal);
 	}
 
@@ -37,6 +39,7 @@ export function directMessageClient(root, onChange) {
 
 	return {
 		request,
+		isLive: () => live,
 		async correct(conversation, row, change) {
 			const token = await accessToken();
 			if (closed || !session) throw new Error('This private conversation is no longer available.');
@@ -65,7 +68,8 @@ export function directMessageClient(root, onChange) {
 				.on('postgres_changes', { ...invalidations, event: 'INSERT' }, onChange)
 				.on('postgres_changes', { ...invalidations, event: 'UPDATE' }, onChange)
 				.subscribe((state) => {
-					if (state === 'SUBSCRIBED') onChange();
+					live = state === 'SUBSCRIBED';
+					if (live) onChange();
 				});
 			return session.member;
 		},
@@ -73,6 +77,7 @@ export function directMessageClient(root, onChange) {
 			if (!socket) return;
 			const previous = socket;
 			socket = null;
+			live = false;
 			void previous.removeAllChannels().finally(() => previous.disconnect());
 			session = null;
 			expiry = 0;

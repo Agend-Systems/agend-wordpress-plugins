@@ -11,17 +11,18 @@ export function LiveAnnouncement({ rows, view, ready, quiet, member, privateName
 			return;
 		}
 		const before = previous.current;
-		previous.current = { view, last: rows.at(-1)?.id };
+		previous.current = { view, seen: new Set(rows.map((row) => row.id)) };
 		if (!before || before.view !== view) {
 			setAnnouncement(null);
 			return;
 		}
 		if (quiet || document.hidden || !rows.length) return;
-		const offset = before.last ? rows.findIndex((row) => row.id === before.last) : -1;
-		if (before.last && offset < 0) return;
+		// Rows above the oldest known one are history, not new messages.
+		const known = rows.findIndex((row) => before.seen.has(row.id));
+		if (before.seen.size && known < 0) return;
 		const incoming = rows
-			.slice(offset + 1)
-			.filter((row) => (row.author_id || row.sender_id) !== member);
+			.slice(known + 1)
+			.filter((row) => !before.seen.has(row.id) && (row.author_id || row.sender_id) !== member);
 		if (!incoming.length) return;
 		const row = incoming.at(-1);
 		const name = privateName || row.author?.display_name || 'a member';

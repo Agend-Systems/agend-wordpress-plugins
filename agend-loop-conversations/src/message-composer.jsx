@@ -67,7 +67,7 @@ export function MessageComposer({ root, targetKind, targetId, draftKey, field, v
 			if (mounted.current) onSaved(saved);
 		} catch (err) {
 			attempts.finish(draftKey, attempt, false);
-			if (mounted.current) setError(err.message || 'Message could not be sent. Try again.');
+			if (mounted.current && !err.shown) setError(err.message || 'Message could not be sent. Try again.');
 		}
 	}
 	return <form className={'loop-compose' + (privateMessage ? ' loop-dm-compose' : '')} onSubmit={submit} {...files.dragProps}>

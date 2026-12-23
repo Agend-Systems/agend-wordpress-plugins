@@ -10,6 +10,7 @@ import { MessageCorrections } from './message-corrections';
 import { MessageContent } from './message-content';
 import { DmBlockControl, ReportLoopMessage, useDmSafety } from './loop-safety';
 import { displayName } from './profile-data.mjs';
+import { mountLoop } from './member-page';
 
 const React = window.wp.element;
 const { useCallback, useEffect, useLayoutEffect, useRef, useState } = React;
@@ -118,7 +119,11 @@ function DirectMessages({ roots }) {
 		document.addEventListener('visibilitychange', schedule);
 		window.addEventListener('online', schedule);
 		window.addEventListener('popstate', restoreLocation);
-		const interval = setInterval(schedule, 20000);
+		// Change notices keep a live inbox current. Poll it only as a fallback.
+		let ticks = 0;
+		const interval = setInterval(() => {
+			if (!api.isLive() || ++ticks % 3 === 0) schedule();
+		}, 20000);
 		refresh();
 		return () => {
 			active = false;
@@ -203,7 +208,10 @@ function DirectMessages({ roots }) {
 			Private messages {count > 0 && <span className="loop-dm-count" aria-label={`${count} unread`}>{count}</span>}
 		</a>), placement, index))}
 		{compose && React.createPortal(
-			<dialog ref={dialog} className="agend-loop-dm loop-dm-dialog" aria-label={`Private message to ${compose.name}`} onClose={close}>
+			<dialog ref={dialog} className="agend-loop-dm loop-dm-dialog" aria-label={`Private message to ${compose.name}`} onClose={(event) => {
+				// React also reports the Report and Block dialogs opened inside this one.
+				if (event.target === event.currentTarget) close();
+			}}>
 				<button type="button" className="loop-dm-close" aria-label="Close private messages" onClick={() => dialog.current.close()}>×</button>
 				{opened ? <>
 					<Transcript root={root} key={opened.conversation_id} conversation={opened.conversation_id} name={compose.name}
@@ -505,5 +513,5 @@ export function startDirectMessages() {
 	if (!roots.length) return;
 	const container = document.createElement('div');
 	document.body.append(container);
-	React.createRoot(container).render(<DirectMessages roots={roots} />);
+	mountLoop(container, <DirectMessages roots={roots} />, roots.filter((root) => root.dataset.loopDm === 'inbox'));
 }

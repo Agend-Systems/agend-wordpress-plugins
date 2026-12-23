@@ -1,3 +1,21 @@
+let opening;
+
+// The first session of a page load creates the browser token and the site caches it.
+// Later sessions wait for it, so a page with several committees does not create several.
+export async function postSession(root, endpoint, signal) {
+	if (opening) {
+		await opening.catch(() => {});
+		return postWordPress(root, endpoint, undefined, signal);
+	}
+	const request = postWordPress(root, endpoint, undefined, signal);
+	opening = request;
+	try {
+		return await request;
+	} finally {
+		opening = undefined;
+	}
+}
+
 export async function postWordPress(root, endpoint, body, signal, retryNonce = true) {
 	const response = await fetch(endpoint, {
 		method: 'POST',
@@ -6,6 +24,7 @@ export async function postWordPress(root, endpoint, body, signal, retryNonce = t
 		headers: {
 			'Content-Type': 'application/json',
 			'X-WP-Nonce': root.dataset.nonce,
+			'X-Agend-Loop-User': root.dataset.user ?? '',
 		},
 		body: JSON.stringify(body ?? {}),
 		signal,
@@ -25,6 +44,9 @@ export async function postWordPress(root, endpoint, body, signal, retryNonce = t
 		}
 		if (nonce !== '0' && nonce !== '-1')
 			throw new Error('Your session could not be refreshed. Please try again.');
+	}
+	if (response.status === 403 && data?.code === 'loop_member_changed') {
+		document.dispatchEvent(new Event('loop-member-changed'));
 	}
 	if (!response.ok || data === null) {
 		throw Object.assign(new Error('Loop could not complete the request. Please try again.'), {

@@ -1,5 +1,5 @@
 import { PostgrestClient } from '@supabase/postgrest-js';
-import { postWordPress } from './wp-rest.mjs';
+import { postSession } from './wp-rest.mjs';
 
 const clients = new WeakMap();
 
@@ -8,7 +8,7 @@ export function committeeAttention(root) {
 	let session, expiry, pending;
 	async function token() {
 		if (session && Date.now() < expiry) return session;
-		pending ??= postWordPress(root, root.dataset.sessionUrl)
+		pending ??= postSession(root, root.dataset.sessionUrl)
 			.then((data) => {
 				expiry = Date.now() + Math.max(0, data.expires_in - 60) * 1000;
 				session = data;

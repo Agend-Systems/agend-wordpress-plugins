@@ -14,10 +14,10 @@ function agend_loop_reader_url( $url ) {
 
 function agend_loop_connection_attributes( $id ) {
 	return sprintf(
-		'data-saved-url="%s" data-attachments-url="%s" data-safety-url="%s" data-channel="%s" data-session-url="%s" data-post-url="%s" data-profile-url="%s" data-nonce-url="%s" data-nonce="%s"',
+		'data-saved-url="%s" data-attachments-url="%s" data-safety-url="%s" data-channel="%s" data-session-url="%s" data-post-url="%s" data-profile-url="%s" %s',
 		esc_url( rest_url( 'agend-loop/v1/saved-items' ) ), esc_url( rest_url( 'agend-loop/v1/attachments' ) ), esc_url( rest_url( 'agend-loop/v1/safety' ) ), esc_attr( $id ), esc_url( rest_url( 'agend-loop/v1/channels/' . $id . '/session' ) ),
 		esc_url( rest_url( 'agend-loop/v1/channels/' . $id . '/post' ) ), esc_url( rest_url( 'agend-loop/v1/channels/' . $id . '/profile' ) ),
-		esc_url( admin_url( 'admin-ajax.php?action=rest-nonce' ) ), esc_attr( wp_create_nonce( 'wp_rest' ) )
+		agend_loop_member_attributes()
 	);
 }
 

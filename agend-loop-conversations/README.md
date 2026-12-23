@@ -10,6 +10,10 @@ Activate Agend Apps Core and connect it to the organisation. Enable member login
 
 Activate Loop Conversations and enter the matching Supabase project URL and publishable key under **Settings → Loop Conversations**. A deployment can supply both values as `AGEND_LOOP_SUPABASE_URL` and `AGEND_LOOP_PUBLISHABLE_KEY` in wp-config.php. Signed-in pages must bypass shared page caching, as for the site's other member pages.
 
+Every member's Loop requests share the site key's per-minute allowance. An open private conversation makes about three requests a minute while live updates are connected, and about nine while they are not. Set the key's allowance for the number of members you expect online together, including the site's other Agend features.
+
+If a different member signs in on the same browser, pages left open by the previous member clear their messages and drafts and ask for a reload.
+
 Insert **Loop Conversation** in the block editor and select a private channel. For an Elementor or classic page, use a Shortcode widget containing `[agend_loop_conversation channel="CHANNEL-UUID"]`.
 
 ## My Committees and thread links
@@ -87,4 +91,4 @@ Use Tab to reach the conversation controls and the message composer. The convers
 
 ### Browser regressions
 
-After building the bundle, run `node tests/saved-items.cjs` for opening an older saved private message and downloading its PDF, including when the message’s paging cursor becomes unavailable. The test uses a simulated gateway and no site credentials. Run `node tests/accessibility-and-drafts.cjs` for the browser accessibility tree, keyboard entry and encrypted draft recovery. Both commands use the same `WP_TEST_REACT_ROOT` setting as `test:dm`. Set `CHROME_CHANNEL=chrome` to use a locally installed Google Chrome.
+After building the bundle, run `node tests/saved-items.cjs` for opening an older saved private message and downloading its PDF, including when the message’s paging cursor becomes unavailable. The test uses a simulated gateway and no site credentials. Run `node tests/accessibility-and-drafts.cjs` for the browser accessibility tree, keyboard entry and encrypted draft recovery. Run `node tests/refused-requests.cjs` for a change of member in the same browser, refused posts and files, and replies to a removed post. These commands use the same `WP_TEST_REACT_ROOT` setting as `test:dm`. Set `CHROME_CHANNEL=chrome` to use a locally installed Google Chrome.

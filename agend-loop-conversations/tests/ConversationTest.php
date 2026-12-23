@@ -116,15 +116,73 @@ final class ConversationTest extends TestCase {
 		self::assertSame( 403, $rejected->get_error_data()['status'] );
 		self::assertCount( 2, Agend_Test_WP::$requests );
 
-		$this->queue_rows( $health, array( 'success' => true, 'data' => array( 'access_token' => $scoped ) ) );
+		$this->queue_rows( array( 'success' => true, 'data' => array( 'access_token' => $scoped ) ) );
 		$session = agend_loop_wordpress_session();
 		self::assertSame( $scoped, $session['token'] );
-		self::assertSame( array( 'account_id' => self::ACCOUNT, 'purpose' => 'wordpress_loop' ), json_decode( Agend_Test_WP::$requests[3]['body'], true ) );
+		self::assertSame( array( 'account_id' => self::ACCOUNT, 'purpose' => 'wordpress_loop' ), json_decode( Agend_Test_WP::$requests[2]['body'], true ) );
 		self::assertSame( $scoped, get_transient( 'agend_loop_wp_' . $cache_hash ) );
 
-		$this->queue_rows( $health );
 		self::assertSame( $scoped, agend_loop_wordpress_session()['token'] );
-		self::assertCount( 5, Agend_Test_WP::$requests );
+		self::assertCount( 3, Agend_Test_WP::$requests, 'The organisation and the browser token are both cached.' );
+
+		// A token minted for an ended Agend session must not serve its replacement.
+		add_filter( 'agend_apps_bearer_token', static fn() => $jwt( array( 'sub' => self::AUTHOR, 'session_id' => 'replacement' ) ), 20 );
+		$this->queue_rows( array( 'success' => true, 'data' => array( 'access_token' => $scoped ) ) );
+		self::assertSame( $scoped, agend_loop_wordpress_session()['token'] );
+		self::assertCount( 4, Agend_Test_WP::$requests );
+	}
+
+	#[Test]
+	#[RunInSeparateProcess]
+	#[PreserveGlobalState( false )]
+	public function an_exhausted_loop_allowance_does_not_pause_the_sites_other_agend_calls(): void {
+		define( 'AGEND_APPS_CORE_VERSION', '1.106.0' );
+		Agend_Test_WP::$canned_responses[] = array( 'status' => 200, 'body' => '{"success":true,"data":[]}', 'headers' => array( 'x-ratelimit-remaining' => '0' ) );
+		self::assertIsArray( agend_loop_conversation_request( 'GET', '/loop/me/channels', array( 'bearer_token' => 'member' ) ) );
+		self::assertFalse( get_transient( 'agend_apps_rate_limit_remaining' ) );
+	}
+
+	#[Test]
+	#[RunInSeparateProcess]
+	#[PreserveGlobalState( false )]
+	public function a_rejected_member_session_is_replaced_and_the_request_repeated_once(): void {
+		define( 'AGEND_APPS_CORE_VERSION', '1.106.0' );
+		$bearer = 'ended';
+		$replacement = 'current';
+		add_action( 'agend_apps_bearer_rejected', static function ( $token ) use ( &$bearer, &$replacement ) {
+			self::assertSame( 'ended', $token );
+			$bearer = $replacement;
+		} );
+		add_filter( 'agend_apps_bearer_token', static function () use ( &$bearer ) { return $bearer; } );
+		Agend_Test_WP::$canned_responses[] = array( 'status' => 401, 'body' => '{"error":{"message":"Session ended"}}' );
+		$this->queue_rows( array( 'success' => true, 'data' => array( 'id' => self::MESSAGE ) ) );
+		$result = agend_loop_conversation_request( 'POST', '/loop/me/dms', array( 'bearer_token' => 'ended', 'body' => array( 'content' => 'Hello' ) ) );
+		self::assertSame( self::MESSAGE, $result['data']['id'] );
+		self::assertSame( array( 'Bearer ended', 'Bearer current' ), array_map( static fn( $sent ) => $sent['headers']['Authorization'], Agend_Test_WP::$requests ) );
+
+		Agend_Test_WP::$requests = array();
+		$bearer = 'ended';
+		$replacement = 'ended';
+		Agend_Test_WP::$canned_responses[] = array( 'status' => 401, 'body' => '{"error":{"message":"Session ended"}}' );
+		$refused = agend_loop_conversation_request( 'POST', '/loop/me/dms', array( 'bearer_token' => 'ended', 'body' => array() ) );
+		self::assertSame( 403, $refused->get_error_data()['status'] );
+		self::assertCount( 1, Agend_Test_WP::$requests );
+	}
+
+	#[Test]
+	public function a_page_opened_by_one_member_is_refused_after_another_member_signs_in(): void {
+		$GLOBALS['agend_test_current_user_id'] = 12;
+		$request = new \WP_REST_Request( 'POST', '/agend-loop/v1/dms/send' );
+		self::assertSame( 403, agend_loop_require_page_member( null, array(), $request )->get_error_data()['status'] );
+		$request->set_header( 'X-Agend-Loop-User', '11' );
+		$refused = agend_loop_require_page_member( null, array(), $request );
+		self::assertSame( 'loop_member_changed', $refused->get_error_code() );
+		$request->set_header( 'X-Agend-Loop-User', '12' );
+		self::assertNull( agend_loop_require_page_member( null, array(), $request ) );
+		self::assertStringContainsString( 'data-user="12"', agend_loop_member_attributes() );
+
+		self::assertNull( agend_loop_require_page_member( null, array(), new \WP_REST_Request( 'GET', '/agend-loop/v1/channels' ) ) );
+		self::assertNull( agend_loop_require_page_member( null, array(), new \WP_REST_Request( 'POST', '/wp/v2/posts' ) ) );
 	}
 
 	#[Test]

@@ -1,5 +1,6 @@
 import { SaveActions, startSavedItems } from './saved-items';
 import { LiveAnnouncement } from './live-announcement';
+import { mountLoop } from './member-page';
 import { createComposerState } from './composer-state.mjs';
 import { AttentionInbox, ThreadFollow, ThreadMute, useMessageAttention } from './attention';
 import { CommitteeCatchup } from './committee-catchup.jsx';
@@ -628,11 +629,11 @@ function Conversation({ root }) {
 document
 	.querySelectorAll('.agend-conversation[data-channel]')
 	.forEach((root) =>
-		React.createRoot(root).render(<Conversation root={root} />)
+		mountLoop(root, <Conversation root={root} />)
 	);
 
 document.querySelectorAll('[data-loop-attention]').forEach((root) => {
-	React.createRoot(root).render(<>
+	mountLoop(root, <>
 		<AttentionInbox root={root} />
 		{root.dataset.catchup === '1' && <CommitteeCatchup root={root} />}
 	</>);

@@ -11,6 +11,7 @@ export function MessageCorrections({ row, onCorrect, removePrompt, canEdit = tru
 	const edit = useRef(null);
 	const remove = useRef(null);
 	const control = useRef(null);
+	const restore = useRef(null);
 
 	useLayoutEffect(() => {
 		if (mode === 'edit' && !canEdit) {
@@ -21,6 +22,13 @@ export function MessageCorrections({ row, onCorrect, removePrompt, canEdit = tru
 		if (mode) control.current?.focus({ preventScroll: true });
 	}, [mode, canEdit]);
 
+	// A disabled button cannot take focus, so wait until saving has finished.
+	useLayoutEffect(() => {
+		if (mode || pending || !restore.current) return;
+		restore.current.current?.focus({ preventScroll: true });
+		restore.current = null;
+	}, [mode, pending]);
+
 	function open(next) {
 		expected.current = row.content;
 		setText(row.content);
@@ -29,8 +37,7 @@ export function MessageCorrections({ row, onCorrect, removePrompt, canEdit = tru
 	}
 
 	function close() {
-		if (mode === 'remove') remove.current?.focus({ preventScroll: true });
-		else edit.current?.focus({ preventScroll: true });
+		restore.current = mode === 'remove' ? remove : edit;
 		setMode(null);
 	}
 

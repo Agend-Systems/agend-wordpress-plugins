@@ -105,6 +105,12 @@ async function checkAccessibility(page) {
 	await setHistory(page, [current, own, incoming], 'thread');
 	assert.equal(await status.textContent(), 'New reply from Alex. Please read the latest minutes');
 
+	const afterRemoval = row('m4b', 'Posted as another message was removed');
+	await setHistory(page, [current, own, afterRemoval], 'thread');
+	assert.equal(await status.textContent(), 'New reply from Alex. Posted as another message was removed');
+	await setHistory(page, [current, row('m3b', 'Arrived late'), own, afterRemoval], 'thread');
+	assert.equal(await status.textContent(), 'New reply from Alex. Arrived late');
+
 	const session = await page.context().newCDPSession(page);
 	try {
 		const { root: dom } = await session.send('DOM.getDocument');

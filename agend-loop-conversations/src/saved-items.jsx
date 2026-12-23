@@ -1,5 +1,6 @@
 import { ActionIcon } from './action-icon';
 import { postWordPress } from './wp-rest.mjs';
+import { mountLoop } from './member-page';
 import { resolveLoopAttachment } from './attachments';
 import { attentionMessageUrl } from './attention-data.mjs';
 
@@ -235,5 +236,5 @@ function SavedList({ root }) {
 export function startSavedItems() {
 	document
 		.querySelectorAll('[data-loop-saved]')
-		.forEach((root) => React.createRoot(root).render(<SavedList root={root} />));
+		.forEach((root) => mountLoop(root, <SavedList root={root} />));
 }

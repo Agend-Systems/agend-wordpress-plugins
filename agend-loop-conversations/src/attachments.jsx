@@ -94,12 +94,17 @@ export function useAttachments(upload, scope, disabled, store) {
 		preparing.current = (async () => {
 			try {
 				for (const item of items) {
-					if (!item.ref) item.ref = await upload(item.file, item.key);
+					if (item.ref) continue;
+					try {
+						item.ref = await upload(item.file, item.key);
+					} catch (error) {
+						setNotice(error.status === 400
+							? `${item.file.name} was not accepted. Its contents must match its file type. Remove it to send your message.`
+							: `${item.file.name} could not be uploaded. Your files are still here. Try sending again.`);
+						throw Object.assign(error, { shown: true });
+					}
 				}
 				return items.map((item) => item.ref);
-			} catch (error) {
-				setNotice('The attachment upload failed. Your files are still here. Try sending again.');
-				throw error;
 			} finally {
 				preparing.current = null;
 				setUploading(false);

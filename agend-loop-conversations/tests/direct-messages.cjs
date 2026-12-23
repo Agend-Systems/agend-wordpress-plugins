@@ -214,6 +214,10 @@ const server = createServer(async (request, response) => {
 		assert.equal(attempts[0].requestId, attempts[1].requestId);
 		assert.equal(await dialog.locator('article strong', { hasText: 'hello' }).count(), 1);
 		assert.equal(await discussion.inputValue(), 'Keep my committee draft');
+		await dialog.getByRole('button', { name: 'Block member' }).click();
+		await page.getByRole('dialog', { name: 'Block Alex River?' }).getByRole('button', { name: 'Cancel' }).click();
+		await page.getByRole('dialog', { name: 'Block Alex River?' }).waitFor({ state: 'detached' });
+		assert.equal(await dialog.count(), 1, 'Cancelling a block keeps the private message open.');
 		await dialog.getByRole('button', { name: 'Close private messages' }).press('Escape');
 		await dialog.waitFor({ state: 'detached' });
 		await author.and(page.locator(':focus')).waitFor();
@@ -303,6 +307,7 @@ const server = createServer(async (request, response) => {
 		await own.getByRole('button', { name: 'Save changes' }).click();
 		await own.getByText('Corrected private hello', { exact: true }).waitFor();
 		await own.getByText('Edited', { exact: true }).waitFor();
+		await own.getByRole('button', { name: 'Edit message' }).and(page.locator(':focus')).waitFor({ timeout: 5000 });
 		await own.getByRole('button', { name: 'Remove message' }).click();
 		await own.getByRole('button', { name: 'Cancel' }).click();
 		assert.equal(corrections.length, 1);

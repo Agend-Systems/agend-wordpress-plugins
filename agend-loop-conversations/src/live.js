@@ -4,7 +4,7 @@ import { correctMessage } from './message-corrections.mjs';
 import { committeeFindDecide } from './committee-find-decide.mjs';
 import { PostgrestClient } from '@supabase/postgrest-js';
 import { RealtimeClient } from '@supabase/realtime-js';
-import { postWordPress } from './wp-rest.mjs';
+import { postSession, postWordPress } from './wp-rest.mjs';
 import {
 	hideEmailDisplayNames,
 	readProfileEnrichment,
@@ -40,10 +40,16 @@ export function connect(root, notify, status, onDenied) {
 	let visibleMessages = new Set();
 	async function request(path, body, signal) {
 		try {
+			if (path === 'session') return await postSession(root, endpoints.session);
 			return await postWordPress(root, endpoints[path], body, signal);
 		} catch (error) {
 			if (![401, 403].includes(error.status)) throw error;
-			if (path !== 'profile') onDenied();
+			if (path === 'post') {
+				// The thread may have closed. The refresh decides whether membership has ended.
+				notify();
+				throw new Error('Your message was not posted. This conversation may have changed.');
+			}
+			if (path === 'session') onDenied();
 			throw denied();
 		}
 	}
@@ -140,6 +146,15 @@ export function connect(root, notify, status, onDenied) {
 				.maybeSingle()
 		);
 		if (!channel || channel.is_archived) throw denied();
+		const { first, count } = await firstUnread(member.last_read_at);
+		return {
+			channel,
+			canEditOlderMessages: ['owner', 'admin', 'moderator'].includes(member.role),
+			first,
+			count,
+		};
+	}
+	async function firstUnread(lastRead) {
 		let unread = db
 			.from('messages')
 			.select('id,parent_id,created_at', { count: 'exact' })
@@ -147,15 +162,29 @@ export function connect(root, notify, status, onDenied) {
 			.eq('is_deleted', false).is('deleted_at', null)
 			.is('system_event', null)
 			.neq('author_id', session.member);
-		if (member.last_read_at)
-			unread = unread.gt('created_at', member.last_read_at);
+		if (lastRead) unread = unread.gt('created_at', lastRead);
 		const result = await unread.order('created_at').order('id').limit(1);
-		return {
-			channel,
-			canEditOlderMessages: ['owner', 'admin', 'moderator'].includes(member.role),
-			first: unwrap(result)[0] || null,
-			count: result.count || 0,
-		};
+		const first = unwrap(result)[0] || null;
+		if (first?.parent_id) {
+			const parent = unwrap(await db.from('messages').select('id').eq('channel_id', id)
+				.eq('id', first.parent_id).eq('is_deleted', false).is('deleted_at', null).maybeSingle());
+			if (!parent) {
+				// Nobody can open a reply whose post was removed, so it cannot stay unread.
+				await read(first);
+				return firstUnread(first.created_at);
+			}
+		}
+		return { first, count: result.count || 0 };
+	}
+	async function read(item) {
+		unwrap(
+			await db
+				.from('channel_memberships')
+				.update({ last_read_at: item.created_at })
+				.eq('channel_id', id)
+				.eq('user_id', session.member)
+				.or('last_read_at.is.null,last_read_at.lt.' + item.created_at)
+		);
 	}
 	async function snapshot(parent, anchor, summary, current, direction) {
 		const { channel, canEditOlderMessages } = summary;
@@ -237,16 +266,7 @@ export function connect(root, notify, status, onDenied) {
 				),
 			};
 		},
-		async read(item) {
-			unwrap(
-				await db
-					.from('channel_memberships')
-					.update({ last_read_at: item.created_at })
-					.eq('channel_id', id)
-					.eq('user_id', session.member)
-					.or('last_read_at.is.null,last_read_at.lt.' + item.created_at)
-			);
-		},
+		read,
 		react,
 		correct: (row, change) => correctMessage(db, 'loop_wp_correct_committee_message', { p_channel_id: id }, row.id, change),
 		post: (content, parent, attachments, requestId) => request('post', { content, parent, attachments, request_id: requestId }),

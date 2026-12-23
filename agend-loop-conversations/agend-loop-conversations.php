@@ -2,13 +2,15 @@
 /**
  * Plugin Name: Agend Loop Conversations
  * Description: A live, member-only Loop conversation on a WordPress page.
- * Version: 0.7.3
+ * Version: 0.7.4
+ * Requires at least: 6.2
+ * Requires PHP: 7.4
  * Requires Plugins: agend-apps-core
  * Text Domain: agend-loop-conversations
  */
 defined( 'ABSPATH' ) || exit;
 
-define( 'AGEND_LOOP_CONVERSATIONS_VERSION', '0.7.3' );
+define( 'AGEND_LOOP_CONVERSATIONS_VERSION', '0.7.4' );
 
 require_once __DIR__ . '/attachments.php';
 require_once __DIR__ . '/attention.php';

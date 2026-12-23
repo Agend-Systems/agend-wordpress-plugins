@@ -127,9 +127,9 @@ function agend_loop_dm_mount( $mode ): string {
 	wp_enqueue_style( 'agend-loop-conversation' );
 	wp_enqueue_script( 'agend-loop-conversation' );
 	return sprintf(
-		'<div class="agend-loop-dm" data-loop-dm="%s" data-saved-url="%s" data-attachments-url="%s" data-safety-url="%s" data-endpoint="%s" data-inbox-url="%s" data-nonce-url="%s" data-nonce="%s"></div>',
+		'<div class="agend-loop-dm" data-loop-dm="%s" data-saved-url="%s" data-attachments-url="%s" data-safety-url="%s" data-endpoint="%s" data-inbox-url="%s" %s></div>',
 		esc_attr( $mode ), esc_url( rest_url( 'agend-loop/v1/saved-items' ) ), esc_url( rest_url( 'agend-loop/v1/attachments' ) ), esc_url( rest_url( 'agend-loop/v1/safety' ) ), esc_url( rest_url( 'agend-loop/v1/dms/' ) ), esc_url( agend_loop_dm_url() ),
-		esc_url( admin_url( 'admin-ajax.php?action=rest-nonce' ) ), esc_attr( wp_create_nonce( 'wp_rest' ) )
+		agend_loop_member_attributes()
 	);
 }
 

@@ -23,7 +23,7 @@ function agend_loop_attachment_post( $channel, $parent, $content, array $body, a
 	if ( ! is_string( $request_id ) || ! wp_is_uuid( $request_id ) || ! agend_loop_attachment_ids( $attachments ) || ( ! $attachments && '' === $content ) ) {
 		return agend_loop_attachment_invalid();
 	}
-	$result = agend_loop_conversation_request( 'POST', '/loop/me/attachments/post', $auth + array( 'body' => array(
+	$result = agend_loop_conversation_request( 'POST', '/loop/me/attachments/post', $auth + array( 'timeout' => 35, 'body' => array(
 		'channel_id' => $channel,
 		'parent_id' => $parent,
 		'content' => $content,
@@ -65,8 +65,12 @@ function agend_loop_attachment_request( $request ) {
 	}
 	$result = agend_loop_conversation_request( 'POST', '/loop/me/attachments/' . $operation, array(
 		'bearer_token' => $bearer,
+		'timeout' => 35,
 		'body' => $payload,
 	) );
+	if ( 400 === agend_loop_conversation_error_status( $result ) ) {
+		return agend_loop_attachment_invalid();
+	}
 	return is_wp_error( $result ) ? $result : ( $result['data'] ?? agend_loop_attachment_invalid() );
 }
 

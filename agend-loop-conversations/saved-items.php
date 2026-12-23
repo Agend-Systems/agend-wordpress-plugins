@@ -22,8 +22,8 @@ add_action( 'rest_api_init', static function () {
 } );
 
 function agend_loop_saved_mount( $pages ): string {
-	return sprintf( '<div class="agend-conversation-saved" data-loop-saved data-saved-url="%s" data-inbox-url="%s" data-attachments-url="%s" data-placements="%s" data-nonce-url="%s" data-nonce="%s"></div>',
+	return sprintf( '<div class="agend-conversation-saved" data-loop-saved data-saved-url="%s" data-inbox-url="%s" data-attachments-url="%s" data-placements="%s" %s></div>',
 		esc_url( rest_url( 'agend-loop/v1/saved-items' ) ), esc_url( agend_loop_dm_url() ),
 		esc_url( rest_url( 'agend-loop/v1/attachments' ) ), esc_attr( wp_json_encode( (object) agend_loop_committee_placements( $pages ) ) ),
-		esc_url( admin_url( 'admin-ajax.php?action=rest-nonce' ) ), esc_attr( wp_create_nonce( 'wp_rest' ) ) );
+		agend_loop_member_attributes() );
 }
