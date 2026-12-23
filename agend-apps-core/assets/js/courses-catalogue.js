@@ -605,7 +605,8 @@
     // enrolled member gets their progress panel and never sees "Enrol Now"
     // (Decision 2.9); everyone else gets the pricing panel with the CTA
     // immediately (no loading placeholder needed).
-    if (course.my_enrollment) {
+    var soldByShop = course.checkout && course.checkout.action;
+    if (course.my_enrollment && (!soldByShop || soldByShop === 'continue')) {
       side.appendChild(renderEnrollmentPanel(course.my_enrollment));
     } else {
       var pricing = el('div', 'agend-lms-detail__panel agend-lms-detail__panel--pricing');
@@ -614,7 +615,9 @@
 
       // Signed-in member, not yet enrolled: let them act in place instead of
       // the anonymous sign-in wall (SPEC-CORE-20260722 US-2.4).
-      if (memberSignedIn()) {
+      if (soldByShop) {
+        renderShopCta(pricing, course, cfg, onEnrol);
+      } else if (memberSignedIn()) {
         renderMemberEnrolCta(pricing, course, cfg);
       } else {
         var cta = el('button', 'agend-lms-detail__cta', 'Enrol Now');
@@ -701,6 +704,60 @@
     panel.appendChild(meta);
     panel.appendChild(el('p', 'agend-lms-detail__note', 'Continue learning in your member portal.'));
     return panel;
+  }
+
+  // The one button or message for a course sold through the organisation's
+  // shop. Agend decides the action; this words it the way
+  // agend_apps_records_course_checkout_cta() does on the server.
+  function renderShopCta(panel, course, cfg, onEnrol) {
+    var checkout = course.checkout;
+    var learnUrl = memberSignedIn() && cfg.memberCourseUrl
+      ? cfg.memberCourseUrl.replace(COURSE_SLUG_TOKEN, encodeURIComponent(course.slug))
+      : '';
+    var notes = {
+      members_only: 'This course is for members only.',
+      preparing: 'Your order has been received. We are preparing your access, and you do not need to pay again.',
+      unconfirmed: 'We could not confirm your price for this course. Please try again soon.',
+    };
+    var label = '';
+    var url = '';
+
+    if (checkout.action === 'sign_in' && !learnUrl) {
+      var signIn = el('button', 'agend-lms-detail__cta', 'Sign in to enrol');
+      signIn.setAttribute('data-agend-course-slug', course.slug);
+      signIn.addEventListener('click', function () {
+        if (typeof onEnrol === 'function') {
+          onEnrol(course);
+        }
+      });
+      panel.appendChild(signIn);
+      return;
+    }
+
+    if (checkout.action === 'sign_in') {
+      label = 'Connect your learning account';
+      url = learnUrl;
+    } else if (checkout.action === 'continue') {
+      label = 'Open course';
+      url = learnUrl;
+    } else if (checkout.action === 'enrol_free') {
+      label = 'Enrol free';
+      url = learnUrl;
+    } else if (checkout.action === 'buy' && cfg.shopCartUrl && /^[1-9]\d*$/.test(String(checkout.product_id))) {
+      label = 'Buy course';
+      url = cfg.shopCartUrl + checkout.product_id;
+      if (/^[1-9]\d*$/.test(String(checkout.variation_id))) {
+        url += '&variation_id=' + checkout.variation_id;
+      }
+    }
+
+    if (url) {
+      var link = el('a', 'agend-lms-detail__cta', label);
+      link.href = url;
+      panel.appendChild(link);
+      return;
+    }
+    panel.appendChild(el('p', 'agend-lms-detail__note', notes[checkout.action] || 'This course cannot be bought online right now. Please contact us.'));
   }
 
   // Builds the signed-in, not-yet-enrolled CTA in place (SPEC-CORE-20260722

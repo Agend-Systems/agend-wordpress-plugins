@@ -43,6 +43,10 @@ Mirrors Upbeat entitlement grants into Agend CRM entitlement grants so directory
 
 Pushes WooCommerce Memberships and Subscriptions state to Agend through a signed webhook. Team seats are excluded from individual memberships; subscription changes fan out to individual memberships and corporate team holdings. Uses Core's configured API base, connection-scoped fingerprints, a durable failed-push queue, WP-Cron backoff and `wp agend woocommerce-bridge sweep` recovery. Team seat roster reconciliation is reserved for a later version. See `agend-woocommerce-bridge/README.md`.
 
+## Agend Course Shop (`agend-course-shop/`)
+
+Sells Agend Learn courses through WooCommerce, using the bridge's saved connection. Collects the product-to-course list from Agend, allows payment only when Agend says the signed-in person may buy, and delivers each course order as a signed snapshot from a durable queue that never expires. See `agend-course-shop/README.md`.
+
 ## Testing
 
 A repo-level PHPUnit 10.5 harness (`composer test`) runs fast, WordPress-free unit tests against stubs in `tests/`. Test suites exist for agend-apps-core, agend-apps-shop, agend-content-access, agend-elementor, agend-entitlement-mirror, agend-directory-sync, agend-loop-sync and agend-woocommerce-bridge; the remaining plugins have no suites yet, and there is no integration suite against a real WordPress install.

@@ -138,4 +138,44 @@ final class CourseEnrolmentLinkTest extends TestCase {
 		self::assertStringContainsString( 'Sign in to enrol', $html );
 		self::assertStringNotContainsString( 'data-agend-course-cart', $html );
 	}
+
+	private function render_shop( string $action, array $item = array() ): string {
+		return agend_apps_records_fragment_course_enrolment(
+			array_merge(
+				array(
+					'id'         => 'c0ffee00-0000-4000-8000-000000000001',
+					'title'      => 'First Aid Basics',
+					'is_free'    => false,
+					'base_price' => 275,
+					'checkout'   => array(
+						'provider'     => 'woocommerce',
+						'product_id'   => '101',
+						'variation_id' => null,
+						'action'       => $action,
+					),
+				),
+				$item
+			),
+			'first-aid-basics'
+		);
+	}
+
+	#[Test]
+	public function should_open_the_shop_cart_only_when_agend_says_buy(): void {
+		$this->site( 'wordpress' );
+
+		self::assertStringContainsString( '?add-to-cart=101', $this->render_shop( 'buy' ) );
+		foreach ( array( 'sign_in', 'continue', 'members_only', 'enrol_free', 'preparing', 'contact_us', 'unconfirmed', 'something_new' ) as $action ) {
+			self::assertStringNotContainsString( 'add-to-cart', $this->render_shop( $action ), $action );
+		}
+	}
+
+	#[Test]
+	public function should_let_a_learner_whose_access_has_ended_buy_again(): void {
+		$this->site( 'wordpress' );
+		$enrolment = array( 'my_enrollment' => array( 'progress' => array( 'completed' => false ) ) );
+
+		self::assertStringContainsString( 'Buy course', $this->render_shop( 'buy', $enrolment ) );
+		self::assertStringNotContainsString( 'Course Pricing', $this->render_shop( 'continue', $enrolment ) );
+	}
 }

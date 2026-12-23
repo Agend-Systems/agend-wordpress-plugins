@@ -142,6 +142,10 @@ function agend_apps_records_render_courses_catalogue( array $settings ): string 
 	// Without the shop cart, a signed-in member in WordPress sign-in mode
 	// enrols in Learn through the course link. The script puts the slug in.
 	$config['memberCourseUrl'] = agend_apps_lms_member_course_link( '__AGEND_COURSE_SLUG__' );
+	// A course sold through the organisation's shop opens its cart here.
+	if ( defined( 'AGEND_COURSE_SHOP_VERSION' ) ) {
+		$config['shopCartUrl'] = home_url( '/?add-to-cart=' );
+	}
 
 	$style   = agend_apps_records_courses_catalogue_inline_style( $config );
 	$columns = max( 1, (int) $config['layout']['desktop'] );

@@ -507,6 +507,65 @@ function agend_apps_records_fragment_course_outcomes( array $item ): string {
 }
 
 /**
+ * The one button or message for a course sold through the organisation's shop.
+ *
+ * Agend decides the action; this only words it and gives it an address.
+ *
+ * @param array  $checkout   The course's `checkout` value.
+ * @param string $slug       Course slug.
+ * @param string $detail_url The course page to come back to.
+ * @return array{label: string, url: string, note: string}
+ */
+function agend_apps_records_course_checkout_cta( array $checkout, string $slug, string $detail_url ): array {
+	$action = isset( $checkout['action'] ) && is_string( $checkout['action'] ) ? $checkout['action'] : '';
+	$learn  = is_user_logged_in() ? agend_apps_lms_member_course_link( $slug ) : '';
+	$cta    = array(
+		'label' => '',
+		'url'   => '',
+		'note'  => '',
+	);
+
+	switch ( $action ) {
+		case 'sign_in':
+			$cta['label'] = '' === $learn ? __( 'Sign in to enrol', 'agend-apps-core' ) : __( 'Connect your learning account', 'agend-apps-core' );
+			$cta['url']   = '' === $learn ? wp_login_url( $detail_url ) : $learn;
+			break;
+		case 'continue':
+			$cta['label'] = __( 'Open course', 'agend-apps-core' );
+			$cta['url']   = $learn;
+			break;
+		case 'enrol_free':
+			$cta['label'] = __( 'Enrol free', 'agend-apps-core' );
+			$cta['url']   = $learn;
+			break;
+		case 'buy':
+			$product   = isset( $checkout['product_id'] ) ? absint( $checkout['product_id'] ) : 0;
+			$variation = isset( $checkout['variation_id'] ) ? absint( $checkout['variation_id'] ) : 0;
+			if ( $product > 0 ) {
+				$cta['label'] = __( 'Buy course', 'agend-apps-core' );
+				$cta['url']   = home_url( '/?add-to-cart=' . $product . ( $variation > 0 ? '&variation_id=' . $variation : '' ) );
+			}
+			break;
+		case 'members_only':
+			$cta['note'] = __( 'This course is for members only.', 'agend-apps-core' );
+			break;
+		case 'preparing':
+			$cta['note'] = __( 'Your order has been received. We are preparing your access, and you do not need to pay again.', 'agend-apps-core' );
+			break;
+		case 'unconfirmed':
+			$cta['note'] = __( 'We could not confirm your price for this course. Please try again soon.', 'agend-apps-core' );
+			break;
+	}
+
+	if ( '' === $cta['url'] && '' === $cta['note'] ) {
+		$cta['label'] = '';
+		$cta['note']  = __( 'This course cannot be bought online right now. Please contact us.', 'agend-apps-core' );
+	}
+
+	return $cta;
+}
+
+/**
  * Renders the Courses detail sidebar enrolment/pricing panel: a signed-in
  * member's progress panel when enrolled, otherwise the anonymous pricing
  * panel with a member sign-in CTA (SPEC-CORE-20260722 US-2.4, Decision 2.9).
@@ -534,6 +593,13 @@ function agend_apps_records_fragment_course_enrolment( array $item, string $slug
 	$member_url = ( $signed_in && ! $cart_on ) ? agend_apps_lms_member_course_link( $slug ) : '';
 	$enrol_url  = '' !== $member_url ? $member_url : $sign_in_url;
 
+	// A course sold through the organisation's shop has one action, and the
+	// shop cart never sells it. Someone whose access has ended still has an
+	// enrolment record, so only `continue` shows the progress panel.
+	$checkout = ( ! empty( $item['checkout'] ) && is_array( $item['checkout'] ) ) ? $item['checkout'] : null;
+	$shop_cta = null !== $checkout ? agend_apps_records_course_checkout_cta( $checkout, $slug, $detail_url ) : null;
+	$cart_cta = $cart_cta && null === $shop_cta;
+
 	if ( $cart_cta && function_exists( 'wp_enqueue_script' ) ) {
 		wp_enqueue_script( 'agend-apps-records-courses-catalogue' );
 	}
@@ -551,6 +617,9 @@ function agend_apps_records_fragment_course_enrolment( array $item, string $slug
 					$enrollment = ( ! empty( $item['my_enrollment'] ) && is_array( $item['my_enrollment'] ) )
 						? $item['my_enrollment']
 						: null;
+					if ( null !== $checkout && 'continue' !== ( $checkout['action'] ?? '' ) ) {
+						$enrollment = null;
+					}
 					if ( null !== $enrollment ) {
 						echo agend_apps_records_ssr_lms_enrollment_panel( $enrollment ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Panel escapes internally.
 					} else {
@@ -558,12 +627,18 @@ function agend_apps_records_fragment_course_enrolment( array $item, string $slug
 						<div class="agend-lms-detail__panel agend-lms-detail__panel--pricing">
 							<h2 class="agend-lms-detail__panel-title"><?php esc_html_e( 'Course Pricing', 'agend-apps-core' ); ?></h2>
 							<?php echo agend_apps_records_ssr_lms_price_rows_html( $item ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Rows escape internally. ?>
-							<?php if ( $cart_cta ) : ?>
+							<?php if ( null !== $shop_cta ) : ?>
+								<?php if ( '' !== $shop_cta['url'] ) : ?>
+									<a class="agend-lms-detail__cta" href="<?php echo esc_url( $shop_cta['url'] ); ?>"><?php echo esc_html( $shop_cta['label'] ); ?></a>
+								<?php else : ?>
+									<p class="agend-lms-detail__note"><?php echo esc_html( $shop_cta['note'] ); ?></p>
+								<?php endif; ?>
+							<?php elseif ( $cart_cta ) : ?>
 								<button type="button" class="agend-lms-detail__cta" data-agend-course-cart="<?php echo esc_attr( $course_id ); ?>"><?php esc_html_e( 'Add to Cart', 'agend-apps-core' ); ?></button>
 							<?php else : ?>
 								<a class="agend-lms-detail__cta" href="<?php echo esc_url( $enrol_url ); ?>"><?php esc_html_e( 'Enrol Now', 'agend-apps-core' ); ?></a>
 							<?php endif; ?>
-							<?php if ( ! $signed_in ) : ?>
+							<?php if ( ! $signed_in && null === $shop_cta ) : ?>
 								<p class="agend-lms-detail__note"><?php esc_html_e( 'Sign in to enrol and track your progress.', 'agend-apps-core' ); ?></p>
 							<?php endif; ?>
 						</div>

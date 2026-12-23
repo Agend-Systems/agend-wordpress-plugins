@@ -42,6 +42,9 @@
     <testsuite name="agend-woocommerce-bridge">
       <directory suffix="Test.php">agend-woocommerce-bridge/tests</directory>
     </testsuite>
+    <testsuite name="agend-course-shop">
+      <directory suffix="Test.php">agend-course-shop/tests</directory>
+    </testsuite>
     <testsuite name="agend-elementor">
       <directory suffix="Test.php">agend-elementor/tests</directory>
     </testsuite>
@@ -55,6 +58,7 @@
       <directory suffix=".php">agend-directory-sync/includes</directory>
       <directory suffix=".php">agend-loop-sync/includes</directory>
       <directory suffix=".php">agend-woocommerce-bridge/includes</directory>
+      <directory suffix=".php">agend-course-shop/includes</directory>
       <directory suffix=".php">agend-elementor/includes</directory>
     </include>
   </source>
