@@ -25,9 +25,10 @@ final class Agend_WP_Fusion_Facts {
 		if ( ( $contact['id'] ?? '' ) !== $contact_id || empty( $contact['account_id'] ) ) {
 			return new WP_Error( 'unexpected_answer' );
 		}
-		$rows = self::data( self::get( '/crm/memberships', array( 'contactId' => $contact_id ) ) );
+		$rows = self::data( self::get( '/crm/contacts/' . rawurlencode( $contact_id ) . '/memberships', array() ) );
 		if ( is_wp_error( $rows ) ) {
-			return $rows;
+			// The person was found a moment ago, so this means Agend cannot answer the question yet.
+			return new WP_Error( 404 === self::status( $rows ) ? 'agend_needs_update' : $rows->get_error_code() );
 		}
 		$tiers = self::tiers();
 		if ( is_wp_error( $tiers ) ) {
@@ -81,6 +82,12 @@ final class Agend_WP_Fusion_Facts {
 		$tiers = array_column( $rows, null, 'id' );
 		set_transient( 'agend_wp_fusion_tiers', $tiers, 5 * MINUTE_IN_SECONDS );
 		return $tiers;
+	}
+
+	/** Gets the HTTP status behind an error, or 0. */
+	public static function status( WP_Error $error ): int {
+		$data = $error->get_error_data();
+		return is_array( $data ) ? (int) ( $data['status_code'] ?? $data['status'] ?? 0 ) : 0;
 	}
 
 	/** Reads with the site key only, never a member's session. */

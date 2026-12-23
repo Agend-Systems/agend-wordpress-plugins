@@ -12,6 +12,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 /** Reads and writes one person's CRM record. */
 final class Agend_WP_Fusion_Gateway {
 	const OWNED = '_agend_wp_fusion_tags';
+	const MARKS = '_agend_wp_fusion_events';
 
 	/** Lists the Agend fields in WP Fusion's own Contact Fields screen. */
 	public static function register(): void {
@@ -239,7 +240,15 @@ final class Agend_WP_Fusion_Gateway {
 		// Ownership is recorded first: after a crash, a tag this plugin added must still be one it may remove.
 		update_user_meta( $user_id, self::OWNED, array_values( array_unique( array_merge( self::owned( $user_id ), $change['tags']['owned'] ) ) ) );
 		if ( $change['fields'] ) {
-			wp_fusion()->user->push_user_meta( $user_id, array_map( static fn( array $pair ): string => $pair[1], $change['fields'] ) );
+			// WP Fusion leaves a blank out unless the filter turns it into null, and the old value would stay.
+			$ours  = array_map( 'strval', array_column( array_intersect_key( self::mapped(), $change['fields'] ), 'crm_field' ) );
+			$blank = static fn( $value, $type = '', $target = '' ) => '' === $value && in_array( (string) $target, $ours, true ) ? null : $value;
+			add_filter( 'wpf_format_field_value', $blank, 1000, 3 );
+			try {
+				wp_fusion()->user->push_user_meta( $user_id, array_map( static fn( array $pair ): string => $pair[1], $change['fields'] ) );
+			} finally {
+				remove_filter( 'wpf_format_field_value', $blank, 1000 );
+			}
 		}
 		if ( $change['tags']['remove'] ) {
 			wp_fusion()->user->remove_tags( $change['tags']['remove'], $user_id );
@@ -259,17 +268,48 @@ final class Agend_WP_Fusion_Gateway {
 	}
 
 	/**
-	 * Marks that something happened. The tag is taken off and put back, so the same event next year starts the automation again.
+	 * Takes event tags off, so putting them back starts the automation again.
 	 *
 	 * @param int      $user_id WordPress user.
 	 * @param string[] $tags    Event tags.
+	 * @param bool     $adopt   Whether to take over a tag someone else added.
+	 * @return true|WP_Error True once the CRM shows they are off.
 	 */
+	public static function clear( int $user_id, array $tags, bool $adopt ) {
+		$held = self::held( $user_id );
+		if ( null === $held ) {
+			return new WP_Error( 'crm_read_failed' );
+		}
+		$marks = get_user_meta( $user_id, self::MARKS, true );
+		$marks = is_array( $marks ) ? array_map( 'strval', $marks ) : array();
+		$on    = array_values( array_intersect( $tags, $held ) );
+		if ( ! $adopt && array_diff( $on, $marks ) ) {
+			return new WP_Error( 'event_tag_not_ours' );
+		}
+		if ( $on ) {
+			wp_fusion()->user->get_tags( $user_id, true, false );
+			wp_fusion()->user->remove_tags( $on, $user_id );
+			$held = self::held( $user_id );
+			if ( null === $held || array_intersect( $on, $held ) ) {
+				return new WP_Error( 'crm_write_not_seen' );
+			}
+		}
+		update_user_meta( $user_id, self::MARKS, array_values( array_unique( array_merge( $marks, $tags ) ) ) );
+		return true;
+	}
+
+	/** Puts cleared event tags on, and checks the CRM has them. */
 	public static function announce( int $user_id, array $tags ): bool {
 		wp_fusion()->user->get_tags( $user_id, true, false );
-		wp_fusion()->user->remove_tags( $tags, $user_id );
 		wp_fusion()->user->apply_tags( $tags, $user_id );
+		$held = self::held( $user_id );
+		return null !== $held && ! array_diff( $tags, $held );
+	}
+
+	/** Reads a person's tags from the CRM, or null when it cannot. */
+	private static function held( int $user_id ): ?array {
 		$held = wp_fusion()->crm->get_tags( wp_fusion()->user->get_contact_id( $user_id ) );
-		return is_array( $held ) && ! array_diff( $tags, array_map( 'strval', $held ) );
+		return is_array( $held ) ? array_map( 'strval', $held ) : null;
 	}
 
 	/** Gets the tags this plugin added to a person. */
@@ -285,10 +325,17 @@ final class Agend_WP_Fusion_Gateway {
 			wp_fusion()->user->get_tags( $user_id, true, false );
 			return true;
 		}
+		// Only Groundhogg takes a consent status here. Another CRM could subscribe a new person to its lists.
+		if ( 'groundhogg' !== wp_fusion()->crm->slug ) {
+			return new WP_Error( 'crm_contact_missing' );
+		}
 		$status = static fn(): int => $consent;
 		add_filter( 'wpf_get_setting_gh_default_status', $status );
-		$made = wp_fusion()->user->user_register( $user_id, null, true );
-		remove_filter( 'wpf_get_setting_gh_default_status', $status );
+		try {
+			$made = wp_fusion()->user->user_register( $user_id, null, true );
+		} finally {
+			remove_filter( 'wpf_get_setting_gh_default_status', $status );
+		}
 		return is_wp_error( $made ) || ! $made ? new WP_Error( 'crm_contact_not_created' ) : true;
 	}
 

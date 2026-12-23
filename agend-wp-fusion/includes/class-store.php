@@ -13,7 +13,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 
 /** The work table. */
 final class Agend_WP_Fusion_Store {
-	const VERSION = '1';
+	const VERSION = '2';
 
 	/** Names the table. */
 	public static function table(): string {
@@ -42,6 +42,7 @@ final class Agend_WP_Fusion_Store {
 			attempts int(10) unsigned NOT NULL DEFAULT 0,
 			due_at bigint(20) unsigned NOT NULL DEFAULT 0,
 			happened_at bigint(20) unsigned NOT NULL DEFAULT 0,
+			sequence bigint(20) unsigned NOT NULL DEFAULT 0,
 			note varchar(190) NOT NULL DEFAULT '',
 			result longtext,
 			created_at bigint(20) unsigned NOT NULL DEFAULT 0,
@@ -71,13 +72,14 @@ final class Agend_WP_Fusion_Store {
 			'contact_id'  => '',
 			'holding_id'  => '',
 			'happened_at' => time(),
+			'sequence'    => 0,
 			'due_at'      => time(),
 			'detail'      => array(),
 		);
 		$hidden = $wpdb->suppress_errors( true );
 		$done   = $wpdb->query(
 			$wpdb->prepare(
-				'INSERT INTO ' . self::table() . ' (event_id, occurrence, kind, contact_id, holding_id, detail, due_at, happened_at, created_at) VALUES (%s, NULLIF(%s, \'\'), %s, %s, %s, %s, %d, %d, %d) ON DUPLICATE KEY UPDATE id = id',
+				'INSERT INTO ' . self::table() . ' (event_id, occurrence, kind, contact_id, holding_id, detail, due_at, happened_at, sequence, created_at) VALUES (%s, NULLIF(%s, \'\'), %s, %s, %s, %s, %d, %d, %d, %d) ON DUPLICATE KEY UPDATE id = id',
 				$row['event_id'],
 				(string) $row['occurrence'],
 				$row['kind'],
@@ -86,6 +88,7 @@ final class Agend_WP_Fusion_Store {
 				(string) wp_json_encode( $row['detail'] ),
 				$row['due_at'],
 				$row['happened_at'],
+				$row['sequence'],
 				time()
 			)
 		);
@@ -122,6 +125,20 @@ final class Agend_WP_Fusion_Store {
 			'review'     => (int) ( $counts['review'] ?? 0 ),
 			'done'       => (int) ( $counts['done'] ?? 0 ),
 			'oldest_due' => (int) $wpdb->get_var( $wpdb->prepare( 'SELECT MIN(due_at) FROM ' . self::table() . " WHERE state = 'waiting' AND due_at <= %d", time() ) ),
+		);
+	}
+
+	/** Checks for a later event of the same kind about the same person and membership. Agend numbers its events in order. */
+	public static function overtaken( array $row ): bool {
+		global $wpdb;
+		return (bool) $wpdb->get_var(
+			$wpdb->prepare(
+				'SELECT 1 FROM ' . self::table() . " WHERE kind = 'event' AND contact_id = %s AND holding_id = %s AND occurrence LIKE %s AND sequence > %d LIMIT 1",
+				$row['contact_id'],
+				$row['holding_id'],
+				$wpdb->esc_like( $row['detail']['event'] . ':' ) . '%',
+				$row['sequence']
+			)
 		);
 	}
 

@@ -38,7 +38,9 @@ final class Agend_WP_Fusion_Admin {
 			foreach ( (array) ( $input['reminder_days'] ?? array() ) as $index => $value ) {
 				$days[ absint( $value ) ] = (array) ( $input['reminder_tags'][ $index ] ?? array() );
 			}
-			$done = Agend_WP_Fusion_Settings::publish( array( 'reminders' => $days ) + $input, get_current_user_id() );
+			// The plans were not on the form, so leaving them out does not mean clearing them.
+			$kept = isset( $input['plans_unread'] ) ? array( 'tiers' => Agend_WP_Fusion_Settings::get()['tiers'] ) : array();
+			$done = Agend_WP_Fusion_Settings::publish( array( 'reminders' => $days ) + $kept + $input, get_current_user_id() );
 			$said = is_wp_error( $done ) ? $done->get_error_message() : __( 'Saved.', 'agend-wp-fusion' );
 		} elseif ( 'restore' === $task ) {
 			$done = Agend_WP_Fusion_Settings::restore( absint( $input['revision'] ?? 0 ), get_current_user_id() );
@@ -146,6 +148,11 @@ final class Agend_WP_Fusion_Admin {
 			'two_site_accounts'       => __( 'Two accounts here are linked to this person', 'agend-wp-fusion' ),
 			'person_not_found'        => __( 'Agend no longer has this person. Nothing was changed', 'agend-wp-fusion' ),
 			'no_site_account'         => __( 'This person has no account here', 'agend-wp-fusion' ),
+			'agend_needs_update'      => __( 'Agend needs an update before company seats can be read', 'agend-wp-fusion' ),
+			'crm_contact_missing'     => __( 'Not in the CRM. Add the person there first, because this CRM may subscribe anyone the site adds', 'agend-wp-fusion' ),
+			'event_tag_not_ours'      => __( 'The person already has the event tag, and this site did not add it. Remove it in the CRM, then try again', 'agend-wp-fusion' ),
+			'crm_write_not_seen'      => __( 'The CRM did not keep a change', 'agend-wp-fusion' ),
+			'agend_api_error'         => __( 'Agend refused the request or could not be reached', 'agend-wp-fusion' ),
 			'wp_fusion_not_ready'     => __( 'Waiting for WP Fusion', 'agend-wp-fusion' ),
 			'closed_by_staff'         => __( 'Left as it was', 'agend-wp-fusion' ),
 		);
@@ -195,7 +202,7 @@ final class Agend_WP_Fusion_Admin {
 		}
 		echo '</select></td></tr>';
 		if ( is_wp_error( $tiers ) ) {
-			echo '<tr><td colspan="2">' . esc_html__( 'The plans could not be read from Agend. Do not save until they appear.', 'agend-wp-fusion' ) . '</td></tr>';
+			echo '<tr><td colspan="2">' . esc_html__( 'The plans could not be read from Agend. Saving keeps their tags as they are.', 'agend-wp-fusion' ) . '<input type="hidden" name="plans_unread" value="1" /></td></tr>';
 		} else {
 			foreach ( $tiers as $id => $tier ) {
 				/* translators: %s: plan name. */

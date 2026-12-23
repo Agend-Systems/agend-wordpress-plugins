@@ -76,6 +76,7 @@ final class Agend_WP_Fusion_Worker {
 			'contact_id'  => $contact,
 			'holding_id'  => $holding,
 			'happened_at' => $moment ? $moment : time(),
+			'sequence'    => max( 0, (int) ( $envelope['sequence'] ?? 0 ) ),
 			'detail'      => array(
 				'event'    => $event,
 				'account'  => (string) ( $envelope['account_id'] ?? $data['account_id'] ?? '' ),
@@ -218,8 +219,7 @@ final class Agend_WP_Fusion_Worker {
 		$user_id = (int) $users[0];
 		$facts   = Agend_WP_Fusion_Facts::read( $row['contact_id'] );
 		if ( is_wp_error( $facts ) ) {
-			$status = (int) ( ( (array) $facts->get_error_data() )['status'] ?? 0 );
-			return 404 === $status ? array( 'review', 'person_not_found' ) : array( 'retry', $facts->get_error_code() );
+			return 404 === Agend_WP_Fusion_Facts::status( $facts ) ? array( 'review', 'person_not_found' ) : array( 'retry', $facts->get_error_code() );
 		}
 		if ( self::is_foreign( $facts['account_id'] ) ) {
 			return array( 'review', 'wrong_organisation' );
@@ -235,22 +235,30 @@ final class Agend_WP_Fusion_Worker {
 		}
 		$change = Agend_WP_Fusion_Gateway::apply( $user_id, $plan, $settings );
 		if ( is_wp_error( $change ) ) {
-			return array( 'retry', $change->get_error_code() );
+			return array( 'crm_contact_missing' === $change->get_error_code() ? 'review' : 'retry', $change->get_error_code() );
 		}
 		$note = self::announce( $row, $user_id, $facts, $settings );
+		if ( is_wp_error( $note ) ) {
+			return array( 'event_tag_not_ours' === $note->get_error_code() ? 'review' : 'retry', $note->get_error_code(), $change );
+		}
 		if ( null === $note ) {
 			return array( 'review', 'may_have_been_announced', $change );
 		}
-		self::queue_reminders( $row['contact_id'], $facts, $settings );
+		if ( ! self::queue_reminders( $row['contact_id'], $facts, $settings ) ) {
+			return array( 'retry', 'not_saved' );
+		}
 		return array( 'done', $note, $change + array( 'revision' => $settings['revision'] ) );
 	}
 
 	/**
 	 * Announces an event or a reminder at most once.
 	 *
-	 * @return string|null What happened, or null when it cannot tell.
+	 * @return string|WP_Error|null What happened, an error when nothing was announced, or null when it cannot tell.
 	 */
-	private static function announce( array $row, int $user_id, array $facts, array $settings ): ?string {
+	private static function announce( array $row, int $user_id, array $facts, array $settings ) {
+		if ( 'sent' === $row['effect'] ) {
+			return 'announced';
+		}
 		if ( 'refresh' === $row['kind'] ) {
 			return 'updated';
 		}
@@ -261,7 +269,7 @@ final class Agend_WP_Fusion_Worker {
 		} else {
 			$tags   = $settings['events'][ $row['detail']['event'] ] ?? array();
 			$reason = $tags ? 'overtaken' : 'updated';
-			if ( $tags && ! Agend_WP_Fusion_Plan::still_true( $row['detail']['event'], $row['holding_id'], $facts ) ) {
+			if ( $tags && ( ! Agend_WP_Fusion_Plan::still_true( $row['detail']['event'], $row['holding_id'], $facts ) || Agend_WP_Fusion_Store::overtaken( $row ) ) ) {
 				$tags = array();
 			} elseif ( $tags && (int) $row['happened_at'] < time() - self::TOO_LATE ) {
 				$tags   = array();
@@ -271,8 +279,12 @@ final class Agend_WP_Fusion_Worker {
 		if ( ! $tags ) {
 			return $reason;
 		}
+		$cleared = Agend_WP_Fusion_Gateway::clear( $user_id, $tags, (bool) $settings['adopt'] );
+		if ( is_wp_error( $cleared ) ) {
+			return $cleared;
+		}
 		if ( ! Agend_WP_Fusion_Store::change( $row['id'], array( 'effect' => 'sending' ) ) ) {
-			throw new RuntimeException( 'not_saved' );
+			return new WP_Error( 'not_saved' );
 		}
 		if ( ! Agend_WP_Fusion_Gateway::announce( $user_id, $tags ) ) {
 			return null;
@@ -281,11 +293,11 @@ final class Agend_WP_Fusion_Worker {
 		return 'announced';
 	}
 
-	/** Saves the reminders due now, once for each membership, renewal date and offset. */
-	private static function queue_reminders( string $contact_id, array $facts, array $settings ): void {
+	/** Saves the reminders due now, once for each membership, renewal date and offset. False when one was not saved. */
+	private static function queue_reminders( string $contact_id, array $facts, array $settings ): bool {
 		foreach ( Agend_WP_Fusion_Plan::reminders( $facts, $settings, current_datetime() ) as $due ) {
 			$key = implode( ':', array( 'reminder', $due['holding'], $due['date'], $due['days'] ) );
-			Agend_WP_Fusion_Store::add(
+			$saved = Agend_WP_Fusion_Store::add(
 				array(
 					'event_id'   => $key,
 					'occurrence' => $key,
@@ -295,7 +307,11 @@ final class Agend_WP_Fusion_Worker {
 					'detail'     => $due,
 				)
 			);
+			if ( ! $saved ) {
+				return false;
+			}
 		}
+		return true;
 	}
 
 	/** Checks a change belongs to another organisation. */
