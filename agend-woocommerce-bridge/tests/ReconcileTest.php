@@ -64,15 +64,16 @@ final class ReconcileTest extends TestCase {
 		}
 	}
 
-	private function team(): void {
-		$GLOBALS['agend_test_posts'][42]     = new \WP_Post(
+	private function team( int $id = 42 ): void {
+		$GLOBALS['agend_wc_bridge_teams'][ $id ] = new \Agend_Test_WC_Bridge_Team();
+		$GLOBALS['agend_test_posts'][ $id ]      = new \WP_Post(
 			array(
-				'ID'          => 42,
+				'ID'          => $id,
 				'post_type'   => 'wc_memberships_team',
 				'post_status' => 'publish',
 			)
 		);
-		$GLOBALS['agend_test_post_meta'][42] = array( '_subscription_id' => 70 );
+		$GLOBALS['agend_test_post_meta'][ $id ]  = array( '_subscription_id' => 70 );
 	}
 
 	#[Test]
@@ -139,6 +140,37 @@ final class ReconcileTest extends TestCase {
 		$body = json_decode( Agend_Test_WP::$requests[0]['body'], true );
 		$this->assertTrue( $body['run']['final'] );
 		$this->assertSame( 100, $body['run']['total_items'] );
+	}
+
+	#[Test]
+	public function team_seats_count_towards_the_batch_limit_and_an_oversized_team_is_sent_alone(): void {
+		for ( $user_id = 1000; $user_id < 1120; ++$user_id ) {
+			$user                          = new \WP_User( $user_id );
+			$user->user_email              = "seat-$user_id@example.test";
+			$GLOBALS['agend_test_users'][] = $user;
+		}
+		foreach ( array(
+			42 => 49,
+			43 => 50,
+			44 => 120,
+			45 => 1,
+		) as $team => $seats ) {
+			$this->team( $team );
+			for ( $seat = 0; $seat < $seats; ++$seat ) {
+				$this->membership( $team * 1000 + $seat, 'wcm-active', $team, 1000 + $seat );
+			}
+		}
+		$this->membership( 20 );
+		$this->assertSame( 'completed', Reconcile::run()['outcome'] );
+		$bodies = array_map( static fn( $request ) => json_decode( $request['body'], true ), Agend_Test_WP::$requests );
+		$this->assertSame(
+			array( array( '20', 'team-42' ), array( 'team-43' ), array( 'team-44' ), array( 'team-45' ) ),
+			array_map( static fn( $body ) => array_column( $body['items'], 'external_id' ), $bodies )
+		);
+		$this->assertCount( 120, $bodies[2]['items'][0]['members'] );
+		$this->assertSame( array( 1, 2, 3, 4 ), array_map( static fn( $body ) => $body['run']['batch'], $bodies ) );
+		$this->assertSame( array( false, false, false, true ), array_map( static fn( $body ) => $body['run']['final'], $bodies ) );
+		$this->assertSame( array( null, null, null, 5 ), array_map( static fn( $body ) => $body['run']['total_items'], $bodies ) );
 	}
 
 	#[Test]
