@@ -7,10 +7,6 @@
 
 declare( strict_types=1 );
 
-function register_deactivation_hook( $file, $callback ): void {
-	add_action( 'deactivate_' . basename( dirname( $file ) ) . '/' . basename( $file ), $callback );
-}
-
 function get_post_stati(): array {
 	return array_merge(
 		array( 'publish', 'private', 'draft', 'pending', 'future', 'trash', 'auto-draft', 'inherit' ),

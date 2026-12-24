@@ -3729,6 +3729,12 @@ if ( ! function_exists( 'add_settings_field' ) ) {
 	}
 }
 
+if ( ! function_exists( 'register_deactivation_hook' ) ) {
+	function register_deactivation_hook( string $file, $callback ): void {
+		add_action( 'deactivate_' . basename( dirname( $file ) ) . '/' . basename( $file ), $callback );
+	}
+}
+
 if ( ! function_exists( 'register_setting' ) ) {
 	function register_setting( string $option_group, string $option_name, array $args = array() ): void {
 	}

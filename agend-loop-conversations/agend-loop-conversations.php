@@ -4,7 +4,7 @@
  * Plugin URI: https://agend.com.au
  * Update URI: https://agend-systems.github.io/agend-wordpress-plugins/agend-loop-conversations
  * Description: A live, member-only Loop conversation on a WordPress page.
- * Version: 0.7.4
+ * Version: 0.8.0
  * Requires at least: 6.2
  * Requires PHP: 7.4
  * Requires Plugins: agend-apps-core
@@ -14,7 +14,7 @@
  */
 defined( 'ABSPATH' ) || exit;
 
-define( 'AGEND_LOOP_CONVERSATIONS_VERSION', '0.7.4' );
+define( 'AGEND_LOOP_CONVERSATIONS_VERSION', '0.8.0' );
 
 require_once __DIR__ . '/attachments.php';
 require_once __DIR__ . '/attention.php';
@@ -24,6 +24,8 @@ require_once __DIR__ . '/rest.php';
 require_once __DIR__ . '/profile.php';
 require_once __DIR__ . '/directory.php';
 require_once __DIR__ . '/settings.php';
+require_once __DIR__ . '/fast-requests-loader.php';
+require_once __DIR__ . '/fast-requests.php';
 require_once __DIR__ . '/direct-messages.php';
 require_once __DIR__ . '/safety.php';
 

@@ -39,7 +39,8 @@ add_action( 'admin_menu', static function () {
 			<p><label>Project URL<br><input class="regular-text" required type="url" name="agend_loop_connection[url]" value="<?php echo esc_attr( $settings['url'] ); ?>"></label></p>
 			<p><label>Publishable key<br><input class="regular-text" required type="text" name="agend_loop_connection[key]" value="<?php echo esc_attr( $settings['key'] ); ?>"></label></p>
 			<?php submit_button(); ?></form>
-		<?php endif; ?></div>
+		<?php endif; ?>
+		<?php agend_loop_fast_form(); ?></div>
 		<?php
 	} );
 } );
