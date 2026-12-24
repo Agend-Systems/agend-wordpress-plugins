@@ -3731,6 +3731,7 @@ if ( ! function_exists( 'add_settings_field' ) ) {
 
 if ( ! function_exists( 'register_deactivation_hook' ) ) {
 	function register_deactivation_hook( string $file, $callback ): void {
+		add_action( 'deactivate_' . basename( dirname( $file ) ) . '/' . basename( $file ), $callback );
 	}
 }
 
