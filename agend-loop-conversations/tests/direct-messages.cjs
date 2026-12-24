@@ -147,6 +147,11 @@ const server = createServer(async (request, response) => {
 		const page = await browser.newPage({ viewport: { width: 390, height: 650 } });
 		page.on('pageerror', (error) => console.error(error));
 		const joins = new Map();
+		let holdUpdates = true;
+		const announceUpdates = (topic, status = 'ok') => {
+			const { socket, joinRef } = joins.get(topic);
+			socket.send(JSON.stringify([joinRef, null, topic, 'system', { extension: 'postgres_changes', status, message: 'Fixture', channel: topic }]));
+		};
 		await page.routeWebSocket('**/realtime/v1/websocket?**', (socket) => {
 			socket.onMessage((message) => {
 				const [joinRef, ref, topic, event, payload] = JSON.parse(message);
@@ -154,10 +159,43 @@ const server = createServer(async (request, response) => {
 				const filters = (payload.config?.postgres_changes ?? []).map((filter, index) => ({ ...filter, id: index + 1 }));
 				if (event === 'phx_join') joins.set(topic, { socket, joinRef, filters });
 				socket.send(JSON.stringify([joinRef, ref, topic, 'phx_reply', { status: 'ok', response: { postgres_changes: filters } }]));
+				if (event === 'phx_join' && filters.length && !holdUpdates) announceUpdates(topic);
 			});
 		});
 		await page.goto(origin);
 		const committee = page.getByRole('region', { name: 'Committee conversation' });
+		const committeeTopic = `realtime:wp-conversation:${channel}`;
+		const invalidationTopic = `realtime:wp-conversation-invalidations:${channel}`;
+		const privateTopic = `realtime:wp-dm:${channel}:${member}`;
+		await committee.locator('.loop-message-heading').first().waitFor();
+		for (let wait = 0; wait < 50 && ![committeeTopic, invalidationTopic, privateTopic].every((topic) => joins.has(topic)); wait++) await page.waitForTimeout(100);
+		await page.waitForTimeout(500);
+		assert.deepEqual([...joins.keys()].sort(), [committeeTopic, invalidationTopic, privateTopic].sort(), 'A channel the member may not join delays every other update.');
+		assert.equal(await committee.getByText('Live', { exact: true }).count(), 0, 'A joined channel is not live until database changes start.');
+		const early = { ...committeeRows[1], id: crypto.randomUUID(), content: 'Posted before updates started' };
+		const earlyPost = committee.getByText(early.content, { exact: true });
+		committeeRows.unshift(early);
+		await page.waitForTimeout(500);
+		assert.equal(await earlyPost.count(), 0, 'Nothing else refreshes the page before updates start.');
+		announceUpdates(committeeTopic);
+		await committee.getByText('Live', { exact: true }).waitFor({ timeout: 5000 });
+		await earlyPost.waitFor({ timeout: 5000 });
+		committeeRows.shift();
+		announceUpdates(invalidationTopic);
+		await earlyPost.waitFor({ state: 'detached', timeout: 5000 });
+		announceUpdates(committeeTopic, 'error');
+		await committee.getByText('Reconnecting…', { exact: true }).waitFor({ timeout: 5000 });
+		announceUpdates(committeeTopic);
+		const unreadBadge = page.getByLabel('1 unread');
+		messages = [reply];
+		unread = true;
+		announceUpdates(privateTopic);
+		await unreadBadge.waitFor({ timeout: 5000 });
+		messages = [];
+		unread = false;
+		announceUpdates(privateTopic);
+		await unreadBadge.waitFor({ state: 'detached', timeout: 5000 });
+		holdUpdates = false;
 		const discussion = committee.getByRole('textbox', { name: 'Write a message' });
 		await committee.getByRole('button', { name: 'Mention member' }).click();
 		const suggestion = committee.locator('[data-loop-mention-result]').first();
@@ -181,7 +219,6 @@ const server = createServer(async (request, response) => {
 		await saveMessage.click();
 		await actions.getByText('Saved', { exact: true }).waitFor();
 		assert.deepEqual(saves, [{ operation: 'save', kind: 'committee', message_id: source }]);
-		const committeeTopic = `realtime:wp-conversation:${channel}`;
 		const expected = {
 			messages: `channel_id=eq.${channel}`,
 			channels: `id=eq.${channel}`,
@@ -232,7 +269,6 @@ const server = createServer(async (request, response) => {
 
 		const reaction = committee.getByRole('button', { name: '👍 reaction' });
 		await reaction.waitFor();
-		const invalidationTopic = `realtime:wp-conversation-invalidations:${channel}`;
 		const invalidations = joins.get(invalidationTopic);
 		assert.deepEqual(invalidations.filters.map(({ id, ...filter }) => filter), ['INSERT', 'UPDATE'].map((event) => ({
 			schema: 'public', table: 'loop_committee_invalidations', event, filter: `channel_id=eq.${channel}`,
@@ -386,7 +422,7 @@ const server = createServer(async (request, response) => {
 		await page.evaluate(() => window.dispatchEvent(new Event('online')));
 		await page.getByText('This private conversation is unavailable.').waitFor();
 		assert.equal(await page.locator('.loop-dm-inbox li').count(), 0);
-		console.log('Passed committee reaction and post removal, mobile profile, focus, draft retry, 51-conversation inbox and unread badge, read reconciliation, reconnect, revocation, reporting and bidirectional block controls.');
+		console.log('Passed updates missed while live updates start, committee reaction and post removal, mobile profile, focus, draft retry, 51-conversation inbox and unread badge, read reconciliation, reconnect, revocation, reporting and bidirectional block controls.');
 	} finally {
 		await browser.close();
 	}

@@ -5,6 +5,7 @@ import { committeeFindDecide } from './committee-find-decide.mjs';
 import { PostgrestClient } from '@supabase/postgrest-js';
 import { RealtimeClient } from '@supabase/realtime-js';
 import { postSession, postWordPress } from './wp-rest.mjs';
+import { onLiveUpdates } from './live-updates.mjs';
 import {
 	hideEmailDisplayNames,
 	readProfileEnrichment,
@@ -100,10 +101,13 @@ export function connect(root, notify, status, onDenied) {
 				});
 			}
 		}
-		live.subscribe((state) => {
+		onLiveUpdates(live, (ready) => {
 			if (closed) return;
-			status(state === 'SUBSCRIBED' ? 'Live' : 'Reconnecting…');
-			if (state === 'SUBSCRIBED') notify();
+			status(ready ? 'Live' : 'Reconnecting…');
+			// Collect anything posted before changes started arriving.
+			if (ready) notify();
+		}).subscribe((state) => {
+			if (!closed && state !== 'SUBSCRIBED') status('Reconnecting…');
 		});
 		const invalidations = {
 			schema: 'public',
@@ -113,19 +117,11 @@ export function connect(root, notify, status, onDenied) {
 		const reconcile = () => {
 			if (!closed) notify();
 		};
-		socket
-			.channel('wp-conversation-invalidations:' + id)
+		onLiveUpdates(socket.channel('wp-conversation-invalidations:' + id), (ready) => {
+			if (ready) reconcile();
+		})
 			.on('postgres_changes', { ...invalidations, event: 'INSERT' }, reconcile)
 			.on('postgres_changes', { ...invalidations, event: 'UPDATE' }, reconcile)
-			.subscribe((state) => {
-				if (state === 'SUBSCRIBED') reconcile();
-			});
-		socket
-			.channel('user:' + session.member, { config: { private: true } })
-			.on('broadcast', { event: 'membership:revoked' }, ({ payload }) => {
-				if (payload.channelId === id && payload.userId === session.member)
-					onDenied();
-			})
 			.subscribe();
 	}
 	// Once a member's Agend session ends elsewhere, this token reads as someone with no

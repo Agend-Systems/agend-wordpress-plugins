@@ -4,6 +4,7 @@ import { correctMessage } from './message-corrections.mjs';
 import { RealtimeClient } from '@supabase/realtime-js';
 import { postSession, postWordPress } from './wp-rest.mjs';
 import { dmUuid } from './dm-data.mjs';
+import { onLiveUpdates } from './live-updates.mjs';
 
 export function directMessageClient(root, onChange) {
 	let socket;
@@ -64,12 +65,14 @@ export function directMessageClient(root, onChange) {
 				table: 'loop_dm_invalidations',
 				filter: `user_id=eq.${session.member}`,
 			};
-			socket.channel(`wp-dm:${session.account}:${session.member}`)
+			onLiveUpdates(socket.channel(`wp-dm:${session.account}:${session.member}`), (ready) => {
+				live = ready;
+				if (live) onChange();
+			})
 				.on('postgres_changes', { ...invalidations, event: 'INSERT' }, onChange)
 				.on('postgres_changes', { ...invalidations, event: 'UPDATE' }, onChange)
 				.subscribe((state) => {
-					live = state === 'SUBSCRIBED';
-					if (live) onChange();
+					if (state !== 'SUBSCRIBED') live = false;
 				});
 			return session.member;
 		},
