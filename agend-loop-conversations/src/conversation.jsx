@@ -229,7 +229,7 @@ function Conversation({ root }) {
 		};
 		window.addEventListener('online', wake);
 		document.addEventListener('visibilitychange', wake);
-		// Recheck access even during a quiet channel when a revocation broadcast is missed.
+		// Recheck access even during a quiet channel. Losing membership sends no live update.
 		const check = setInterval(wake, 60000);
 		return () => {
 			active = false;
