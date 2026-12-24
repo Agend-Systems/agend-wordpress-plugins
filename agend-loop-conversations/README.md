@@ -8,6 +8,8 @@ Places a live private committee channel on a WordPress page. The block offers th
 
 Activate Agend Apps Core and connect it to the organisation. Enable member login. The site key needs channel browse, thread browse and manage, and message create scopes. A WordPress-first installation also needs the organisation's approved identity connection and an already linked member.
 
+The organisation needs the Loop and mobile apps switched on in Agend. Each member needs an active or grace-period Agend membership, or a corporate seat. Without these, WordPress sign-in still succeeds, but Loop says the conversation is available only to committee members.
+
 Activate Loop Conversations and enter the matching Supabase project URL and publishable key under **Settings → Loop Conversations**. A deployment can supply both values as `AGEND_LOOP_SUPABASE_URL` and `AGEND_LOOP_PUBLISHABLE_KEY` in wp-config.php. Signed-in pages must bypass shared page caching, as for the site's other member pages.
 
 Every member's Loop requests share the site key's per-minute allowance. An open private conversation makes about three requests a minute while live updates are connected, and about nine while they are not. Set the key's allowance for the number of members you expect online together, including the site's other Agend features.
@@ -15,6 +17,14 @@ Every member's Loop requests share the site key's per-minute allowance. An open 
 If a different member signs in on the same browser, pages left open by the previous member clear their messages and drafts and ask for a reload.
 
 Insert **Loop Conversation** in the block editor and select a private channel. For an Elementor or classic page, use a Shortcode widget containing `[agend_loop_conversation channel="CHANNEL-UUID"]`.
+
+## Faster Loop requests
+
+WordPress starts every active plugin each time a member opens a conversation or sends a message. On a site with many plugins, that start-up can take longer than the request itself. **Settings → Loop Conversations → Faster Loop requests** starts only the plugins you keep. It is off by default and applies only to Loop's own REST requests, not to pages.
+
+Keep every plugin that controls security, sign-in or who can see content, because Loop requests skip the checks made by any other plugin. If a plugin you keep relies on another, keep both. Agend Apps Core and Loop Conversations always run, and a plugin you activate later keeps running until you save the form again. After saving, sign in as a member, open a conversation and send a message.
+
+Turning this on adds `agend-loop-fast-requests.php` to the site's must-use plugins folder. If WordPress cannot write there, the settings page shows the file for your host to add. Turning it off, or deactivating Loop Conversations, removes the file. Deleting the file by hand also turns the feature off. It is not available on multisite networks.
 
 ## My Committees and thread links
 
