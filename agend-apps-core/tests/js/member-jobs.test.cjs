@@ -124,13 +124,13 @@ test('jobs are grouped into Current then Past, each in the order Agend gave', as
   assert.ok(root.querySelector('table').classList.contains('at-table-reset'));
 });
 
-test('a row shows its Apply clicks, zero included, only when the site sends a number', async (t) => {
+test('a row shows its Apply clicks only when there are some', async (t) => {
   const job = (id, extra) => ({ id, title: id, status: 'published', submitted_at: '2026-11-12T00:00:00Z', ...extra });
   const root = await view(t, 3, [job('some', { apply_clicks: 12 }), job('zero', { apply_clicks: 0 }), job('unknown', {}), job('empty', { apply_clicks: null })]);
   const clicks = [...root.querySelectorAll('tr')]
     .filter((tr) => tr.querySelector('.agend-member-jobs__title'))
     .map((tr) => text(tr.querySelector('.agend-member-jobs__clicks')));
-  assert.deepEqual(clicks, ['Apply clicks: 12', 'Apply clicks: 0', '', '']);
+  assert.deepEqual(clicks, ['Apply clicks: 12', '', '', '']);
 });
 
 test('each row shows its place and type, and what has happened since it was submitted', async (t) => {

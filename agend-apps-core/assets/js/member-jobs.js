@@ -547,7 +547,7 @@
     if (dateNote) {
       dates.appendChild(el('span', 'agend-member-jobs__date-note agend-member-jobs__date-note--' + modifier, dateNote));
     }
-    if (typeof item.apply_clicks === 'number' && m.applyClicks) {
+    if (item.apply_clicks > 0 && m.applyClicks) {
       dates.appendChild(el('span', 'agend-member-jobs__date-line agend-member-jobs__clicks', format(m.applyClicks, item.apply_clicks)));
     }
     tr.appendChild(dates);
