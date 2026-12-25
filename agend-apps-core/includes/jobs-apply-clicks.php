@@ -36,9 +36,13 @@ if ( ! class_exists( 'Agend_Apps_Jobs_Apply_Clicks' ) ) {
 		const OPTION = 'agend_apps_jobs_apply_clicks';
 
 		/**
-		 * Transient present while clicks are dropped without calling Agend.
+		 * Transient present for a minute after a passing fault, while clicks are
+		 * dropped without calling Agend. Its name ends with the connection it is
+		 * about ({@see fault_key()}). The longer wait after a refusal is `retry_at`
+		 * in {@see OPTION}, so neither a lost transient nor a later fault can
+		 * shorten it.
 		 */
-		const PAUSE = 'agend_apps_jobs_apply_clicks_pause';
+		const FAULT_PAUSE = 'agend_apps_jobs_apply_clicks_pause_';
 
 		/**
 		 * Answers that mean the gateway will not count for this site for now: a
@@ -50,8 +54,8 @@ if ( ! class_exists( 'Agend_Apps_Jobs_Apply_Clicks' ) ) {
 		const REFUSALS = array( 401, 402, 403, 404, 405 );
 
 		/**
-		 * How long refusals must have lasted, with no click counted between,
-		 * before too many clicks were missed to keep the old start.
+		 * How far apart the first and latest refusals must be, with no click
+		 * counted between, before the old start is given up.
 		 */
 		const LOST_AFTER = DAY_IN_SECONDS;
 
@@ -78,7 +82,7 @@ if ( ! class_exists( 'Agend_Apps_Jobs_Apply_Clicks' ) ) {
 				! Agend_Apps_Jobs_Submissions::is_uuid( $job_id )
 				|| self::is_bot( $agent )
 				|| self::is_cross_site( $request )
-				|| false !== get_transient( self::PAUSE )
+				|| self::is_paused( $now )
 				|| agend_apps_public_throttle_take( self::counters( $job_id, $agent, agend_apps_visitor_ip( $request ) ), $now ) > 0
 			) {
 				return false;
@@ -162,6 +166,50 @@ if ( ! class_exists( 'Agend_Apps_Jobs_Apply_Clicks' ) ) {
 		}
 
 		/**
+		 * The state as stored now, not as this request first read it.
+		 *
+		 * WordPress remembers an option for the length of a request, and another
+		 * click may have been answered while this one waited on Agend.
+		 *
+		 * @return array{for: string, since: int, refused_from: int, refused_at: int, retry_at: int}
+		 */
+		private static function fresh_state(): array {
+			wp_cache_delete( 'notoptions', 'options' );
+			wp_cache_delete( self::OPTION, 'options' );
+
+			return self::state();
+		}
+
+		/**
+		 * Whether this connection is waiting before it asks Agend again.
+		 *
+		 * @param int $now Unix time.
+		 * @return bool
+		 */
+		private static function is_paused( int $now ): bool {
+			$state = self::state();
+
+			return $now < $state['retry_at'] || false !== get_transient( self::fault_key( $state['for'] ) );
+		}
+
+		/**
+		 * The name of a connection's {@see FAULT_PAUSE} transient.
+		 *
+		 * @param string $connection The state's `for`.
+		 * @return string
+		 */
+		private static function fault_key( string $connection ): string {
+			return self::FAULT_PAUSE . substr( $connection, 0, 16 );
+		}
+
+		/**
+		 * Waits out a passing fault for a minute.
+		 */
+		private static function faulted(): void {
+			set_transient( self::fault_key( self::identity() ), 1, MINUTE_IN_SECONDS );
+		}
+
+		/**
 		 * Reads Agend's answer to one click and remembers what it means.
 		 *
 		 * - Counted: counting works, from now if it was not known to before.
@@ -170,7 +218,7 @@ if ( ! class_exists( 'Agend_Apps_Jobs_Apply_Clicks' ) ) {
 		 *   counted again. The first refusal waits five minutes and each later
 		 *   one an hour, so a site on an older gateway makes about 24 calls a
 		 *   day. When counting works again it carries on from where it began,
-		 *   unless the refusals lasted {@see LOST_AFTER}.
+		 *   unless the first and latest refusals are {@see LOST_AFTER} apart.
 		 * - Anything else is a passing fault, waited out for a minute.
 		 *
 		 * @param array|WP_Error $response Gateway answer.
@@ -180,7 +228,7 @@ if ( ! class_exists( 'Agend_Apps_Jobs_Apply_Clicks' ) ) {
 		private static function settle( $response, int $now ): bool {
 			if ( ! is_wp_error( $response ) ) {
 				if ( 'recorded' !== ( $response['data']['status'] ?? '' ) ) {
-					set_transient( self::PAUSE, 1, MINUTE_IN_SECONDS );
+					self::faulted();
 					return false;
 				}
 
@@ -200,7 +248,7 @@ if ( ! class_exists( 'Agend_Apps_Jobs_Apply_Clicks' ) ) {
 			if ( in_array( $status, self::REFUSALS, true ) ) {
 				self::refused( $now );
 			} else {
-				set_transient( self::PAUSE, 1, MINUTE_IN_SECONDS );
+				self::faulted();
 			}
 
 			return false;
@@ -212,7 +260,7 @@ if ( ! class_exists( 'Agend_Apps_Jobs_Apply_Clicks' ) ) {
 		 * @param int $now Unix time at which the click arrived.
 		 */
 		private static function counted( int $now ): void {
-			$state = self::state();
+			$state = self::fresh_state();
 
 			if ( $state['since'] > 0 && $state['refused_from'] < 1 ) {
 				return;
@@ -226,7 +274,7 @@ if ( ! class_exists( 'Agend_Apps_Jobs_Apply_Clicks' ) ) {
 			$state['refused_at']   = 0;
 			$state['retry_at']     = 0;
 			update_option( self::OPTION, $state, false );
-			delete_transient( self::PAUSE );
+			delete_transient( self::fault_key( $state['for'] ) );
 		}
 
 		/**
@@ -238,7 +286,7 @@ if ( ! class_exists( 'Agend_Apps_Jobs_Apply_Clicks' ) ) {
 		 * @param int $now Unix time at which the click arrived.
 		 */
 		private static function refused( int $now ): void {
-			$state = self::state();
+			$state = self::fresh_state();
 
 			if ( $now < $state['retry_at'] ) {
 				return;
@@ -250,7 +298,6 @@ if ( ! class_exists( 'Agend_Apps_Jobs_Apply_Clicks' ) ) {
 			$state['refused_at']   = $now;
 			$state['retry_at']     = $now + $pause;
 			update_option( self::OPTION, $state, false );
-			set_transient( self::PAUSE, 1, $pause );
 		}
 
 		/**

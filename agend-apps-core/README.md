@@ -1651,10 +1651,15 @@ under `jobs.listings.browse`, which a key that shows the board already holds.
   outage or rate limit stops calls for a minute. A refusal (`401`, `402`, `403`,
   or an API without the route) stops them for five minutes, then an hour at a
   time, and hides the members' numbers until a click is counted again. Counting
-  then carries on from where it began, unless the refusals lasted a day or more,
-  in which case it starts afresh.
-- **To start counting on a site**, click Apply once on any live job. Moving the
-  site to another address, gateway or API key starts it again.
+  then carries on from where it began, unless the first and latest refusals were
+  a day or more apart with no click counted between, in which case it starts
+  afresh. Only refusals the site actually met count: two brief faults days apart
+  on a quiet site can restart it, and a long outage nobody clicked through does
+  not.
+- **To start counting on a site**, click Apply once on any live job and check
+  that the job's count went up. A click within an hour of a refusal may be
+  dropped; if so, try again later. Changing the site's address, gateway, API key
+  or WordPress salts starts counting again, and also ends any wait.
 - **Not counted**: links inside the "How to apply" text, as on the board Agend
   hosts, since they may lead anywhere; and "Open in new tab" from the browser's
   own menu, which a page cannot see.

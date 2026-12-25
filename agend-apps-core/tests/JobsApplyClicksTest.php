@@ -58,7 +58,8 @@ final class JobsApplyClicksTest extends TestCase {
 	}
 
 	protected function tearDown(): void {
-		unset( $_SERVER['REMOTE_ADDR'], $GLOBALS['agend_test_home_url'] );
+		unset( $_SERVER['REMOTE_ADDR'], $GLOBALS['agend_test_home_url'], $GLOBALS['agend_test_api_key'] );
+		Agend_Test_WP::$request_observer = null;
 		$GLOBALS['agend_test_users'] = array();
 		Agend_Apps_Logger::set_instance( null );
 		parent::tearDown();
@@ -104,8 +105,21 @@ final class JobsApplyClicksTest extends TestCase {
 		);
 	}
 
-	private function unpause(): void {
-		delete_transient( Agend_Apps_Jobs_Apply_Clicks::PAUSE );
+	private function retry_at(): int {
+		return Agend_Apps_Jobs_Apply_Clicks::state()['retry_at'];
+	}
+
+	/** Loses every transient, as flushing an object cache does. */
+	private function flush_transients(): void {
+		Agend_Test_WP::$transients = array();
+	}
+
+	/** Has another request store this state while the next click waits on Agend. */
+	private function meanwhile( array $changes ): void {
+		Agend_Test_WP::$request_observer = static function () use ( $changes ): void {
+			Agend_Test_WP::$options[ Agend_Apps_Jobs_Apply_Clicks::OPTION ] = $changes + Agend_Apps_Jobs_Apply_Clicks::state();
+			Agend_Test_WP::$request_observer                                = null;
+		};
 	}
 
 	private function calls(): int {
@@ -328,14 +342,13 @@ final class JobsApplyClicksTest extends TestCase {
 		$this->refused( 404, 'NOT_FOUND' );
 
 		$this->click();
-		self::assertSame( 300, Agend_Test_WP::$transient_ttls[ Agend_Apps_Jobs_Apply_Clicks::PAUSE ] );
-		$this->click( array(), self::OTHER_JOB );
+		self::assertSame( self::NOW + 300, $this->retry_at() );
+		$this->click( array(), self::OTHER_JOB, self::NOW + 299 );
 		self::assertSame( 1, $this->calls(), 'nothing is sent during the pause' );
 
-		$this->unpause();
 		$this->click( array(), self::OTHER_JOB, self::NOW + 300 );
 		self::assertSame( 2, $this->calls() );
-		self::assertSame( 3600, Agend_Test_WP::$transient_ttls[ Agend_Apps_Jobs_Apply_Clicks::PAUSE ] );
+		self::assertSame( self::NOW + 3900, $this->retry_at() );
 		self::assertSame( 0, $this->since() );
 	}
 
@@ -346,7 +359,10 @@ final class JobsApplyClicksTest extends TestCase {
 		Agend_Test_WP::queue_transport_error( 'http_request_failed', 'Timed out.' );
 
 		self::assertFalse( $this->click( array(), self::OTHER_JOB ) );
-		self::assertSame( 60, Agend_Test_WP::$transient_ttls[ Agend_Apps_Jobs_Apply_Clicks::PAUSE ] );
+		$pauses = array_filter( Agend_Test_WP::$transient_ttls, static fn ( string $key ): bool => 0 === strpos( $key, Agend_Apps_Jobs_Apply_Clicks::FAULT_PAUSE ), ARRAY_FILTER_USE_KEY );
+		self::assertSame( array( 60 ), array_values( $pauses ) );
+		$this->click( array( 'user-agent' => 'Another browser' ), self::OTHER_JOB );
+		self::assertSame( 2, $this->calls(), 'nothing is sent during the pause' );
 		self::assertSame( 12, Agend_Apps_Jobs_Apply_Clicks::count_for_member( $this->submission(), 'published' ) );
 	}
 
@@ -444,12 +460,9 @@ final class JobsApplyClicksTest extends TestCase {
 	/** Refuses one click at a time, the pause over each time, at these moments after NOW. */
 	private function refuse_at( array $offsets, int $status = 401, string $code = 'INVALID_KEY' ): void {
 		foreach ( $offsets as $offset ) {
-			$this->unpause();
 			$this->refused( $status, $code );
 			$this->click( array( 'user-agent' => 'Refused ' . $offset ), self::OTHER_JOB, self::NOW + $offset );
 		}
-
-		$this->unpause();
 	}
 
 	private function figure(): ?int {
@@ -464,7 +477,7 @@ final class JobsApplyClicksTest extends TestCase {
 		$this->refuse_at( array( 60, 360, 3960, DAY_IN_SECONDS ), $status, $code );
 
 		self::assertNull( $this->figure() );
-		self::assertSame( 3600, Agend_Test_WP::$transient_ttls[ Agend_Apps_Jobs_Apply_Clicks::PAUSE ] );
+		self::assertSame( self::NOW + DAY_IN_SECONDS + 3600, $this->retry_at() );
 
 		$this->counted();
 		$this->click( array(), self::JOB, self::NOW + DAY_IN_SECONDS + 3600 );
@@ -514,10 +527,90 @@ final class JobsApplyClicksTest extends TestCase {
 	public function should_treat_refusals_of_clicks_in_flight_together_as_one(): void {
 		$this->counted();
 		$this->click();
-		$this->refuse_at( array( 60, 61 ) );
+		$this->meanwhile(
+			array(
+				'refused_from' => self::NOW + 60,
+				'refused_at'   => self::NOW + 60,
+				'retry_at'     => self::NOW + 360,
+			)
+		);
+		$this->refuse_at( array( 61 ) );
 
-		self::assertSame( 300, Agend_Test_WP::$transient_ttls[ Agend_Apps_Jobs_Apply_Clicks::PAUSE ] );
+		self::assertSame( 2, $this->calls() );
+		self::assertSame( self::NOW + 360, $this->retry_at() );
 		self::assertSame( self::NOW + 60, Agend_Apps_Jobs_Apply_Clicks::state()['refused_at'] );
+	}
+
+	/** @return array<string, array{callable}> */
+	public static function new_connections(): array {
+		return array(
+			'a new key'     => array(
+				static function (): void {
+					$GLOBALS['agend_test_api_key'] = 'replacement-key';
+				},
+			),
+			'a new address' => array(
+				static function (): void {
+					$GLOBALS['agend_test_home_url'] = 'https://www.example.test';
+				},
+			),
+		);
+	}
+
+	#[Test]
+	#[DataProvider( 'new_connections' )]
+	public function should_count_at_once_when_a_refused_connection_is_replaced( callable $replace ): void {
+		$this->refuse_at( array( 0, 300 ) );
+		self::assertSame( self::NOW + 3900, $this->retry_at() );
+		$replace();
+		$this->counted();
+
+		self::assertTrue( $this->click( array(), self::JOB, self::NOW + 301 ) );
+		self::assertSame( self::NOW + 301, $this->since() );
+	}
+
+	#[Test]
+	#[DataProvider( 'new_connections' )]
+	public function should_count_at_once_when_a_faulty_connection_is_replaced( callable $replace ): void {
+		Agend_Test_WP::queue_response( 503, array( 'error' => array( 'code' => 'UNAVAILABLE' ) ) );
+		$this->click();
+		$replace();
+		$this->counted();
+
+		self::assertTrue( $this->click( array(), self::OTHER_JOB ) );
+	}
+
+	#[Test]
+	public function should_stay_paused_when_the_transients_are_lost(): void {
+		$this->refuse_at( array( 0, 300 ) );
+
+		for ( $i = 0; $i < 20; $i++ ) {
+			$this->flush_transients();
+			$this->refused( 401, 'INVALID_KEY' );
+			$this->click( array(), self::JOB, self::NOW + 301 + $i );
+		}
+
+		self::assertSame( 2, $this->calls() );
+		self::assertSame( self::NOW + 3900, $this->retry_at() );
+	}
+
+	#[Test]
+	public function should_keep_the_long_pause_when_a_late_fault_is_answered_after_a_refusal(): void {
+		$this->meanwhile(
+			array(
+				'refused_from' => self::NOW - 300,
+				'refused_at'   => self::NOW,
+				'retry_at'     => self::NOW + 3600,
+			)
+		);
+		Agend_Test_WP::queue_transport_error( 'http_request_failed', 'Timed out.' );
+		$this->click();
+		wp_cache_delete( Agend_Apps_Jobs_Apply_Clicks::OPTION, 'options' );
+		wp_cache_delete( 'notoptions', 'options' );
+		$this->flush_transients();
+		$this->click( array(), self::OTHER_JOB, self::NOW + 61 );
+
+		self::assertSame( 1, $this->calls(), 'the minute for the fault is over, the hour is not' );
 	}
 
 	#[Test]
@@ -543,14 +636,12 @@ final class JobsApplyClicksTest extends TestCase {
 	public function should_tie_the_start_to_the_key_without_storing_the_key(): void {
 		$this->counted();
 		$this->click();
-		$option = get_option( Agend_Apps_Jobs_Apply_Clicks::OPTION );
-		$mine   = static fn ( string $key ): string => hash_hmac( 'sha256', 'example.test|https://api.example.test/v1|' . $key, wp_salt() );
+		$option = (string) wp_json_encode( get_option( Agend_Apps_Jobs_Apply_Clicks::OPTION ) );
 
-		self::assertSame( $mine( 'test-api-key' ), $option['for'] );
-		self::assertStringNotContainsString( 'test-api-key', (string) wp_json_encode( $option ) );
+		self::assertSame( self::NOW, $this->since() );
+		self::assertStringNotContainsString( 'test-api-key', $option );
 
-		$option['for'] = $mine( 'another-key' );
-		update_option( Agend_Apps_Jobs_Apply_Clicks::OPTION, $option );
+		$GLOBALS['agend_test_api_key'] = 'another-key';
 		self::assertSame( 0, $this->since() );
 	}
 }

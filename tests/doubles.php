@@ -34,7 +34,8 @@ if ( ! class_exists( 'Agend_Apps_Settings' ) ) {
 		const IDP_PLUGIN_NONE       = 'none';
 
 		public static function get_api_key(): string {
-			return 'test-api-key';
+			// A test may replace the key by setting this global.
+			return (string) ( $GLOBALS['agend_test_api_key'] ?? 'test-api-key' );
 		}
 
 		public static function get_base_url(): string {
