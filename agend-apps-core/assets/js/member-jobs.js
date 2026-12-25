@@ -201,7 +201,7 @@
     return {
       credits: { available: 2 },
       items: [
-        { id: 'sample-1', title: 'Senior Auditor', status: 'published', submitted_at: now.toISOString(), expires_at: later.toISOString(), location_city: 'Melbourne', location_state: 'VIC', employment_type: 'full-time', location_type: 'hybrid' },
+        { id: 'sample-1', title: 'Senior Auditor', status: 'published', apply_clicks: 12, submitted_at: now.toISOString(), expires_at: later.toISOString(), location_city: 'Melbourne', location_state: 'VIC', employment_type: 'full-time', location_type: 'hybrid' },
         { id: 'sample-2', title: 'SMSF Accountant', status: 'pending', submitted_at: now.toISOString(), location_city: 'Brisbane', location_state: 'QLD', employment_type: 'full-time', location_type: 'on-site' },
         { id: 'sample-3', title: 'Paraplanner', status: 'rejected', submitted_at: now.toISOString(), location_type: 'remote', employment_type: 'contract', rejection_reason: m.sampleReason },
       ],
@@ -546,6 +546,9 @@
     var dateNote = self.dateNote(item, status);
     if (dateNote) {
       dates.appendChild(el('span', 'agend-member-jobs__date-note agend-member-jobs__date-note--' + modifier, dateNote));
+    }
+    if (typeof item.apply_clicks === 'number' && m.applyClicks) {
+      dates.appendChild(el('span', 'agend-member-jobs__date-line agend-member-jobs__clicks', format(m.applyClicks, item.apply_clicks)));
     }
     tr.appendChild(dates);
 
