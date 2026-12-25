@@ -128,7 +128,7 @@ if ( ! class_exists( 'Agend_Apps_Jobs_Apply_Clicks' ) ) {
 		 *   yet): no member count is shown until a click is counted again. The
 		 *   first refusal waits five minutes. A second in a row also forgets
 		 *   when counting began, because clicks have been missed, and waits an
-		 *   hour, so a site on an older gateway makes 24 calls a day at most.
+		 *   hour, so a site on an older gateway makes about 24 calls a day.
 		 * - Anything else is a passing fault, waited out for a minute.
 		 *
 		 * @param array|WP_Error $response Gateway answer.
