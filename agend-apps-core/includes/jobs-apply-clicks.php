@@ -7,8 +7,10 @@
  * route that anyone can call. This file stands between that route and the
  * gateway: it drops cross-site calls, declared bots and repeat clicks, caps
  * what the whole site may send, and stops calling for a while when the gateway
- * refuses or is down. Nothing about the visitor is sent to Agend, and what is
- * kept here is a salted hash and a count that expire within the hour.
+ * refuses or is down. Nothing about the visitor is sent to Agend. What is kept
+ * here is a salted hash of the address and browser with a count, which expires
+ * within the hour; the API log's row for the call leaves out the visitor's
+ * network and user.
  *
  * @package Agend_Apps_Core
  */
@@ -25,9 +27,11 @@ if ( ! class_exists( 'Agend_Apps_Jobs_Apply_Clicks' ) ) {
 	class Agend_Apps_Jobs_Apply_Clicks {
 
 		/**
-		 * Option holding when counting began: `api` (the gateway it began on),
-		 * `since` (Unix time of the first click the gateway confirmed, 0 when
-		 * counting is not known to work) and `refused` (refusals in a row).
+		 * Option holding when counting began: `for` (which site and key it is
+		 * about, hashed), `since` (Unix time of the first click the gateway
+		 * confirmed, or 0), and the current run of refusals: `refused_from` and
+		 * `refused_at` (the first and the latest, or 0) and `retry_at` (when the
+		 * gateway may be asked again).
 		 */
 		const OPTION = 'agend_apps_jobs_apply_clicks';
 
@@ -35,6 +39,21 @@ if ( ! class_exists( 'Agend_Apps_Jobs_Apply_Clicks' ) ) {
 		 * Transient present while clicks are dropped without calling Agend.
 		 */
 		const PAUSE = 'agend_apps_jobs_apply_clicks_pause';
+
+		/**
+		 * Answers that mean the gateway will not count for this site for now: a
+		 * key it does not accept (which is also its answer when its own key
+		 * lookup fails), a lapsed subscription, a missing scope, no such route.
+		 *
+		 * @var int[]
+		 */
+		const REFUSALS = array( 401, 402, 403, 404, 405 );
+
+		/**
+		 * How long refusals must have lasted, with no click counted between,
+		 * before too many clicks were missed to keep the old start.
+		 */
+		const LOST_AFTER = DAY_IN_SECONDS;
 
 		/**
 		 * Statuses, as the member sees them, of a job that has been live.
@@ -71,9 +90,11 @@ if ( ! class_exists( 'Agend_Apps_Jobs_Apply_Clicks' ) ) {
 		/**
 		 * The number to show a member on their own job, or null for none.
 		 *
-		 * Null unless the job has been live and was submitted after this site
-		 * began counting, so a job with uncounted clicks never shows a figure
-		 * that is too low, and null while Agend is refusing the clicks.
+		 * Null for a job that has not been live, one submitted before this site
+		 * began counting, and any job while Agend is refusing the clicks. Null
+		 * for none too: a click can fail to reach Agend, so nought is never
+		 * certain. A number can still be a little low for the same reason, and
+		 * because the limits drop some real clicks.
 		 *
 		 * @param array  $item   Gateway submission item.
 		 * @param string $status Status as the member sees it.
@@ -85,9 +106,9 @@ if ( ! class_exists( 'Agend_Apps_Jobs_Apply_Clicks' ) ) {
 
 			if (
 				! is_int( $count )
-				|| $count < 0
+				|| $count < 1
 				|| $state['since'] < 1
-				|| $state['refused'] > 0
+				|| $state['refused_from'] > 0
 				|| ! in_array( $status, self::LIVE_STATUSES, true )
 				|| empty( $item['published_at'] )
 			) {
@@ -100,23 +121,44 @@ if ( ! class_exists( 'Agend_Apps_Jobs_Apply_Clicks' ) ) {
 		}
 
 		/**
-		 * When counting began on the gateway this site is connected to.
+		 * When counting began for this site and key, and any refusals since.
 		 *
-		 * A site moved to another environment starts again: what one gateway
-		 * counted says nothing about the other.
+		 * A copy of the site at another address, a site pointed at another
+		 * gateway and a site given another key all start again: what was
+		 * counted before says nothing about them.
 		 *
-		 * @return array{api: string, since: int, refused: int}
+		 * @return array{for: string, since: int, refused_from: int, refused_at: int, retry_at: int}
 		 */
 		public static function state(): array {
-			$api    = Agend_Apps_Settings::get_base_url();
+			$for    = self::identity();
 			$stored = get_option( self::OPTION, array() );
-			$stored = is_array( $stored ) && ( $stored['api'] ?? '' ) === $api ? $stored : array();
+			$stored = is_array( $stored ) && ( $stored['for'] ?? '' ) === $for ? $stored : array();
 
 			return array(
-				'api'     => $api,
-				'since'   => (int) ( $stored['since'] ?? 0 ),
-				'refused' => (int) ( $stored['refused'] ?? 0 ),
+				'for'          => $for,
+				'since'        => (int) ( $stored['since'] ?? 0 ),
+				'refused_from' => (int) ( $stored['refused_from'] ?? 0 ),
+				'refused_at'   => (int) ( $stored['refused_at'] ?? 0 ),
+				'retry_at'     => (int) ( $stored['retry_at'] ?? 0 ),
 			);
+		}
+
+		/**
+		 * A salted hash of the site's address, its gateway and its key.
+		 *
+		 * Hashed so the key is not stored, and so a search and replace of the
+		 * address when a copy is pushed live cannot rewrite it into a match. The
+		 * stored `home` option is read because a language plugin may change
+		 * `home_url()` from page to page.
+		 *
+		 * @return string
+		 */
+		private static function identity(): string {
+			$home = (string) get_option( 'home', '' );
+			$home = '' !== $home ? $home : home_url();
+			$home = strtolower( untrailingslashit( (string) preg_replace( '#^https?://#i', '', $home ) ) );
+
+			return hash_hmac( 'sha256', $home . '|' . Agend_Apps_Settings::get_base_url() . '|' . Agend_Apps_Settings::get_api_key(), wp_salt() );
 		}
 
 		/**
@@ -124,31 +166,25 @@ if ( ! class_exists( 'Agend_Apps_Jobs_Apply_Clicks' ) ) {
 		 *
 		 * - Counted: counting works, from now if it was not known to before.
 		 * - `404 JOB_NOT_FOUND`: the job is not live. Nothing changes.
-		 * - Refused (the key lost its access, or the gateway has no such route
-		 *   yet): no member count is shown until a click is counted again. The
-		 *   first refusal waits five minutes. A second in a row also forgets
-		 *   when counting began, because clicks have been missed, and waits an
-		 *   hour, so a site on an older gateway makes about 24 calls a day.
+		 * - Refused ({@see REFUSALS}): no member count is shown until a click is
+		 *   counted again. The first refusal waits five minutes and each later
+		 *   one an hour, so a site on an older gateway makes about 24 calls a
+		 *   day. When counting works again it carries on from where it began,
+		 *   unless the refusals lasted {@see LOST_AFTER}.
 		 * - Anything else is a passing fault, waited out for a minute.
 		 *
 		 * @param array|WP_Error $response Gateway answer.
-		 * @param int            $now      Unix time.
+		 * @param int            $now      Unix time at which the click arrived.
 		 * @return bool Whether the click was counted.
 		 */
 		private static function settle( $response, int $now ): bool {
-			$state = self::state();
-
 			if ( ! is_wp_error( $response ) ) {
 				if ( 'recorded' !== ( $response['data']['status'] ?? '' ) ) {
 					set_transient( self::PAUSE, 1, MINUTE_IN_SECONDS );
 					return false;
 				}
 
-				if ( $state['since'] < 1 || $state['refused'] > 0 ) {
-					$state['since']   = $state['since'] > 0 ? $state['since'] : $now;
-					$state['refused'] = 0;
-					update_option( self::OPTION, $state, false );
-				}
+				self::counted( $now );
 
 				return true;
 			}
@@ -161,18 +197,60 @@ if ( ! class_exists( 'Agend_Apps_Jobs_Apply_Clicks' ) ) {
 				return false;
 			}
 
-			if ( ! in_array( $status, array( 401, 403, 404, 405 ), true ) ) {
+			if ( in_array( $status, self::REFUSALS, true ) ) {
+				self::refused( $now );
+			} else {
 				set_transient( self::PAUSE, 1, MINUTE_IN_SECONDS );
-				return false;
 			}
 
-			$repeated         = $state['refused'] > 0;
-			$state['refused'] = $repeated ? 2 : 1;
-			$state['since']   = $repeated ? 0 : $state['since'];
-			update_option( self::OPTION, $state, false );
-			set_transient( self::PAUSE, 1, $repeated ? HOUR_IN_SECONDS : 5 * MINUTE_IN_SECONDS );
-
 			return false;
+		}
+
+		/**
+		 * Notes that Agend counted a click.
+		 *
+		 * @param int $now Unix time at which the click arrived.
+		 */
+		private static function counted( int $now ): void {
+			$state = self::state();
+
+			if ( $state['since'] > 0 && $state['refused_from'] < 1 ) {
+				return;
+			}
+
+			if ( $state['since'] < 1 || $state['refused_at'] - $state['refused_from'] >= self::LOST_AFTER ) {
+				$state['since'] = $now;
+			}
+
+			$state['refused_from'] = 0;
+			$state['refused_at']   = 0;
+			$state['retry_at']     = 0;
+			update_option( self::OPTION, $state, false );
+			delete_transient( self::PAUSE );
+		}
+
+		/**
+		 * Notes that Agend refused a click, and stops asking for a while.
+		 *
+		 * A click that arrived before the pause ended was already on its way when
+		 * the refusal that began the pause came back, so it adds nothing.
+		 *
+		 * @param int $now Unix time at which the click arrived.
+		 */
+		private static function refused( int $now ): void {
+			$state = self::state();
+
+			if ( $now < $state['retry_at'] ) {
+				return;
+			}
+
+			$first                 = $state['refused_from'] < 1;
+			$pause                 = $first ? 5 * MINUTE_IN_SECONDS : HOUR_IN_SECONDS;
+			$state['refused_from'] = $first ? $now : $state['refused_from'];
+			$state['refused_at']   = $now;
+			$state['retry_at']     = $now + $pause;
+			update_option( self::OPTION, $state, false );
+			set_transient( self::PAUSE, 1, $pause );
 		}
 
 		/**
@@ -237,30 +315,48 @@ if ( ! class_exists( 'Agend_Apps_Jobs_Apply_Clicks' ) ) {
 		/**
 		 * Whether a browser says the click came from a page on another site.
 		 *
-		 * `Sec-Fetch-Site` is set by the browser and out of a page's reach; an
-		 * older browser is judged on `Origin`. Neither header is proof, since a
-		 * script can send what it likes: this only stops another website from
-		 * spending its own visitors' clicks here.
+		 * `Sec-Fetch-Site: same-origin` settles it. `same-site` does not, since
+		 * another subdomain sends it too, so anything else must carry an `Origin`
+		 * that is this site's own address. A browser that sends neither header is
+		 * let through to the limits. None of this is proof, since a script can
+		 * send what it likes: it only stops another website from spending its own
+		 * visitors' clicks here.
 		 *
 		 * @param WP_REST_Request $request Current request.
 		 * @return bool
 		 */
 		private static function is_cross_site( WP_REST_Request $request ): bool {
-			$fetch_site = strtolower( (string) $request->get_header( 'sec-fetch-site' ) );
+			$fetch_site = strtolower( trim( (string) $request->get_header( 'sec-fetch-site' ) ) );
+			$origin     = trim( (string) $request->get_header( 'origin' ) );
 
-			if ( '' !== $fetch_site ) {
-				return ! in_array( $fetch_site, array( 'same-origin', 'same-site' ), true );
-			}
-
-			$origin = wp_parse_url( (string) $request->get_header( 'origin' ), PHP_URL_HOST );
-
-			if ( ! is_string( $origin ) || '' === $origin ) {
+			if ( 'same-origin' === $fetch_site || ( '' === $fetch_site && '' === $origin ) ) {
 				return false;
 			}
 
-			$hosts = array( wp_parse_url( home_url(), PHP_URL_HOST ), wp_parse_url( site_url(), PHP_URL_HOST ) );
+			$origin = self::origin( $origin );
 
-			return ! in_array( strtolower( $origin ), array_map( 'strtolower', array_filter( $hosts, 'is_string' ) ), true );
+			return '' === $origin || ! in_array( $origin, array( self::origin( home_url() ), self::origin( site_url() ) ), true );
+		}
+
+		/**
+		 * The scheme, host and port of an address, as a browser writes an origin.
+		 *
+		 * @param string $url Address.
+		 * @return string '' when it has no scheme or host.
+		 */
+		private static function origin( string $url ): string {
+			$parts  = wp_parse_url( $url );
+			$scheme = is_array( $parts ) ? strtolower( (string) ( $parts['scheme'] ?? '' ) ) : '';
+			$host   = is_array( $parts ) ? strtolower( (string) ( $parts['host'] ?? '' ) ) : '';
+
+			if ( '' === $scheme || '' === $host ) {
+				return '';
+			}
+
+			$port    = (int) ( $parts['port'] ?? 0 );
+			$default = 'https' === $scheme ? 443 : 80;
+
+			return $scheme . '://' . $host . ( $port > 0 && $port !== $default ? ':' . $port : '' );
 		}
 	}
 }

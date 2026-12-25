@@ -169,7 +169,8 @@ function agend_apps_jobs_get_terms( string $kind ) {
  * Counts one click on Apply for a live job.
  *
  * Scope: `jobs.listings.browse`, which any key that shows the board holds.
- * Sends the job id and nothing about the visitor. The call has its own rate
+ * Sends the job id and nothing about the visitor, and its row in the API log
+ * leaves out the visitor's network. The call has its own rate
  * limit on the gateway, so it neither obeys nor feeds the site-wide one, and it
  * never asks again which scopes the key holds: a visitor's click must not cost
  * a second call. Call it through {@see Agend_Apps_Jobs_Apply_Clicks::record()},
@@ -186,6 +187,7 @@ function agend_apps_jobs_record_apply_click( string $job_id ) {
 			'unattended'          => true,
 			'isolated_rate_limit' => true,
 			'scope_recheck'       => false,
+			'omit_ip_prefix'      => true,
 			'timeout'             => 5,
 		)
 	);

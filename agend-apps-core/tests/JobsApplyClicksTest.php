@@ -11,6 +11,7 @@ use Agend_Apps_Endpoint_Scopes;
 use Agend_Apps_Jobs_Apply_Clicks;
 use Agend_Apps_Jobs_REST_Controller;
 use Agend_Apps_Jobs_Submissions;
+use Agend_Apps_Logger;
 use Agend_Test_WP;
 use Agend\Tests\TestCase;
 use PHPUnit\Framework\Attributes\CoversClass;
@@ -18,6 +19,9 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Test;
 use WP_REST_Request;
 
+require_once AGEND_TESTS_ROOT . '/agend-apps-core/includes/logging/class-agend-apps-log-redactor.php';
+require_once AGEND_TESTS_ROOT . '/agend-apps-core/includes/logging/class-agend-apps-log-store.php';
+require_once AGEND_TESTS_ROOT . '/agend-apps-core/includes/logging/class-agend-apps-logger.php';
 require_once AGEND_TESTS_ROOT . '/agend-apps-core/includes/class-agend-apps-api.php';
 require_once AGEND_TESTS_ROOT . '/agend-apps-core/includes/class-agend-apps-key-scopes.php';
 require_once AGEND_TESTS_ROOT . '/agend-apps-core/includes/class-agend-apps-endpoint-scopes.php';
@@ -26,6 +30,7 @@ require_once AGEND_TESTS_ROOT . '/agend-apps-core/includes/api/jobs.php';
 require_once AGEND_TESTS_ROOT . '/agend-apps-core/includes/jobs-submissions.php';
 require_once AGEND_TESTS_ROOT . '/agend-apps-core/includes/rest/class-agend-apps-rest-controller.php';
 require_once AGEND_TESTS_ROOT . '/agend-apps-core/includes/rest/jobs-routes.php';
+require_once __DIR__ . '/fixtures/memory-log-store.php';
 
 /**
  * An Apply click on the site's board adds one to the job's count in Agend,
@@ -53,7 +58,9 @@ final class JobsApplyClicksTest extends TestCase {
 	}
 
 	protected function tearDown(): void {
-		unset( $_SERVER['REMOTE_ADDR'] );
+		unset( $_SERVER['REMOTE_ADDR'], $GLOBALS['agend_test_home_url'] );
+		$GLOBALS['agend_test_users'] = array();
+		Agend_Apps_Logger::set_instance( null );
 		parent::tearDown();
 	}
 
@@ -202,7 +209,17 @@ final class JobsApplyClicksTest extends TestCase {
 			'a crawler'                 => array( array( 'user-agent' => 'Mozilla/5.0 (compatible; Googlebot/2.1)' ) ),
 			'a script'                  => array( array( 'user-agent' => 'curl/8.7.1' ) ),
 			'a page on another site'    => array( array( 'sec-fetch-site' => 'cross-site' ) ),
+			'another subdomain'         => array(
+				array(
+					'sec-fetch-site' => 'same-site',
+					'origin'         => 'https://neighbour.example.test',
+				),
+			),
+			'a subdomain hiding itself' => array( array( 'sec-fetch-site' => 'same-site' ) ),
 			'another origin, old style' => array( array( 'origin' => 'https://elsewhere.test' ) ),
+			'a hidden origin'           => array( array( 'origin' => 'null' ) ),
+			'this host on another port' => array( array( 'origin' => 'https://example.test:8443' ) ),
+			'this host without TLS'     => array( array( 'origin' => 'http://example.test' ) ),
 		);
 	}
 
@@ -228,6 +245,71 @@ final class JobsApplyClicksTest extends TestCase {
 		);
 	}
 
+	/** @return array<string, array{string, array<string, string>}> */
+	public static function this_sites_own_pages(): array {
+		return array(
+			'a current browser'              => array(
+				'https://example.test',
+				array(
+					'sec-fetch-site' => 'same-origin',
+					'origin'         => 'https://example.test',
+				),
+			),
+			'no referrer sent'               => array(
+				'https://example.test',
+				array(
+					'sec-fetch-site' => 'same-origin',
+					'origin'         => 'null',
+				),
+			),
+			'an older browser'               => array( 'https://example.test', array( 'origin' => 'https://example.test' ) ),
+			'neither header'                 => array( 'https://example.test', array() ),
+			'after a redirect to www'        => array( 'https://www.example.test', array( 'origin' => 'https://www.example.test' ) ),
+			'www, scripts on the bare host'  => array(
+				'https://www.example.test',
+				array(
+					'sec-fetch-site' => 'same-site',
+					'origin'         => 'https://www.example.test',
+				),
+			),
+			'a site in a subdirectory'       => array( 'https://example.test/careers', array( 'origin' => 'https://example.test' ) ),
+			'a site on its own port'         => array( 'http://localhost:8080', array( 'origin' => 'http://localhost:8080' ) ),
+			'the usual port written out'     => array( 'https://shop.example.test:443', array( 'origin' => 'https://shop.example.test' ) ),
+		);
+	}
+
+	#[Test]
+	#[DataProvider( 'this_sites_own_pages' )]
+	public function should_count_a_click_when_the_page_is_on_this_site( string $home, array $headers ): void {
+		$GLOBALS['agend_test_home_url'] = $home;
+		$this->counted();
+
+		self::assertTrue( $this->click( $headers ) );
+	}
+
+	#[Test]
+	public function should_leave_the_visitor_out_of_the_api_log_when_a_click_is_sent(): void {
+		$user                        = new \WP_User( 7 );
+		$user->user_email            = 'sam@example.com';
+		$GLOBALS['agend_test_users'] = array( $user );
+		wp_set_current_user( 7 );
+		Agend_Apps_Logger::set_instance( new Agend_Apps_Logger( new MemoryLogStore() ) );
+		$this->counted();
+		Agend_Test_WP::queue_response( 200, array( 'data' => array() ) );
+
+		( new Agend_Apps_Jobs_REST_Controller() )->record_apply_click( $this->request() );
+		agend_apps_api()->request( 'GET', '/events' );
+		$rows = agend_apps_logger()->pending();
+
+		self::assertCount( 2, $rows );
+		self::assertStringContainsString( 'apply-clicks', $rows[0]['path_template'] );
+		self::assertSame( '', $rows[0]['ip_prefix'] );
+		self::assertSame( 0, $rows[0]['user_id'] );
+		self::assertSame( '', $rows[0]['user_hash'] );
+		self::assertStringNotContainsString( '198.51.100', (string) wp_json_encode( $rows[0] ) );
+		self::assertSame( '198.51.100.0/24', $rows[1]['ip_prefix'], 'other calls are logged as before' );
+	}
+
 	// ------------------------------------------------------ Agend's answer --
 
 	#[Test]
@@ -251,7 +333,7 @@ final class JobsApplyClicksTest extends TestCase {
 		self::assertSame( 1, $this->calls(), 'nothing is sent during the pause' );
 
 		$this->unpause();
-		$this->click( array(), self::OTHER_JOB );
+		$this->click( array(), self::OTHER_JOB, self::NOW + 300 );
 		self::assertSame( 2, $this->calls() );
 		self::assertSame( 3600, Agend_Test_WP::$transient_ttls[ Agend_Apps_Jobs_Apply_Clicks::PAUSE ] );
 		self::assertSame( 0, $this->since() );
@@ -310,7 +392,6 @@ final class JobsApplyClicksTest extends TestCase {
 
 		self::assertSame( 12, $item['apply_clicks'] );
 		self::assertArrayNotHasKey( 'apply_click_count', $item );
-		self::assertSame( 0, Agend_Apps_Jobs_Submissions::public_item( $this->submission( array( 'apply_click_count' => 0 ) ) )['apply_clicks'], 'a true zero is shown' );
 	}
 
 	#[Test]
@@ -336,6 +417,7 @@ final class JobsApplyClicksTest extends TestCase {
 				),
 			),
 			'a gateway that sends no count'    => array( array( 'apply_click_count' => null ) ),
+			'no clicks, which may be a fault'  => array( array( 'apply_click_count' => 0 ) ),
 			'a count that is not a number'     => array( array( 'apply_click_count' => '12' ) ),
 		);
 	}
@@ -349,47 +431,126 @@ final class JobsApplyClicksTest extends TestCase {
 		self::assertArrayNotHasKey( 'apply_clicks', Agend_Apps_Jobs_Submissions::public_item( $this->submission( $extra ) ) );
 	}
 
-	#[Test]
-	public function should_hide_the_counts_while_agend_refuses_and_start_again_after_a_second_refusal(): void {
-		$this->counted();
-		$this->click();
-		$this->refused( 403, 'INSUFFICIENT_SCOPES' );
-		$this->click( array(), self::OTHER_JOB );
-		self::assertNull( Agend_Apps_Jobs_Apply_Clicks::count_for_member( $this->submission(), 'published' ) );
+	/** @return array<string, array{int, string}> */
+	public static function refusals(): array {
+		return array(
+			'a key fault, or a gateway database fault' => array( 401, 'INVALID_KEY' ),
+			'a lapsed subscription'                    => array( 402, 'SUBSCRIPTION_REQUIRED' ),
+			'a missing scope'                          => array( 403, 'INSUFFICIENT_SCOPES' ),
+			'no such route'                            => array( 404, 'NOT_FOUND' ),
+		);
+	}
+
+	/** Refuses one click at a time, the pause over each time, at these moments after NOW. */
+	private function refuse_at( array $offsets, int $status = 401, string $code = 'INVALID_KEY' ): void {
+		foreach ( $offsets as $offset ) {
+			$this->unpause();
+			$this->refused( $status, $code );
+			$this->click( array( 'user-agent' => 'Refused ' . $offset ), self::OTHER_JOB, self::NOW + $offset );
+		}
 
 		$this->unpause();
-		$this->refused( 403, 'INSUFFICIENT_SCOPES' );
-		$this->click( array(), self::JOB, self::NOW + 3600 );
-		$this->unpause();
-		$this->counted();
-		$this->click( array(), self::OTHER_JOB, self::NOW + 7200 );
+	}
 
-		self::assertSame( self::NOW + 7200, $this->since() );
-		self::assertNull( Agend_Apps_Jobs_Apply_Clicks::count_for_member( $this->submission(), 'published' ), 'clicks were missed on this job' );
+	private function figure(): ?int {
+		return Agend_Apps_Jobs_Apply_Clicks::count_for_member( $this->submission(), 'published' );
 	}
 
 	#[Test]
-	public function should_show_the_counts_again_when_one_refusal_is_followed_by_a_counted_click(): void {
+	#[DataProvider( 'refusals' )]
+	public function should_hide_the_figures_while_refused_and_bring_them_back_when_it_was_short( int $status, string $code ): void {
 		$this->counted();
 		$this->click();
-		$this->refused( 401, 'UNAUTHORIZED' );
-		$this->click( array(), self::OTHER_JOB );
-		$this->unpause();
+		$this->refuse_at( array( 60, 360, 3960, DAY_IN_SECONDS ), $status, $code );
+
+		self::assertNull( $this->figure() );
+		self::assertSame( 3600, Agend_Test_WP::$transient_ttls[ Agend_Apps_Jobs_Apply_Clicks::PAUSE ] );
+
 		$this->counted();
-		$this->click( array(), self::JOB, self::NOW + 3600 );
+		$this->click( array(), self::JOB, self::NOW + DAY_IN_SECONDS + 3600 );
 
 		self::assertSame( self::NOW, $this->since() );
-		self::assertSame( 12, Agend_Apps_Jobs_Apply_Clicks::count_for_member( $this->submission(), 'published' ) );
+		self::assertSame( 12, $this->figure() );
 	}
 
 	#[Test]
-	public function should_start_again_when_the_site_moves_to_another_environment(): void {
+	public function should_start_again_when_refusals_lasted_a_day_with_nothing_counted_between(): void {
 		$this->counted();
 		$this->click();
-		$option        = get_option( Agend_Apps_Jobs_Apply_Clicks::OPTION );
-		$option['api'] = 'https://another-gateway.test/v1';
-		update_option( Agend_Apps_Jobs_Apply_Clicks::OPTION, $option );
+		$this->refuse_at( array( 60, 60 + DAY_IN_SECONDS ) );
+		$this->counted();
+		$this->click( array(), self::JOB, self::NOW + 2 * DAY_IN_SECONDS );
 
+		self::assertSame( self::NOW + 2 * DAY_IN_SECONDS, $this->since() );
+		self::assertNull( $this->figure(), 'clicks were missed on this job' );
+	}
+
+	#[Test]
+	public function should_keep_the_start_when_a_quiet_site_is_refused_once_and_next_clicked_days_later(): void {
+		$this->counted();
+		$this->click();
+		$this->refuse_at( array( 60 ) );
+		$this->counted();
+		$this->click( array(), self::JOB, self::NOW + 5 * DAY_IN_SECONDS );
+
+		self::assertSame( self::NOW, $this->since() );
+	}
+
+	#[Test]
+	public function should_count_refusals_apart_when_a_click_was_counted_between_them(): void {
+		$this->counted( 1 );
+		$this->click();
+		$this->refuse_at( array( 60 ) );
+		$this->counted();
+		$this->click( array(), self::JOB, self::NOW + 3600 );
+		$this->refuse_at( array( 60 + DAY_IN_SECONDS ) );
+		$this->counted();
+		$this->click( array(), self::JOB, self::NOW + 2 * DAY_IN_SECONDS );
+
+		self::assertSame( self::NOW, $this->since() );
+	}
+
+	#[Test]
+	public function should_treat_refusals_of_clicks_in_flight_together_as_one(): void {
+		$this->counted();
+		$this->click();
+		$this->refuse_at( array( 60, 61 ) );
+
+		self::assertSame( 300, Agend_Test_WP::$transient_ttls[ Agend_Apps_Jobs_Apply_Clicks::PAUSE ] );
+		self::assertSame( self::NOW + 60, Agend_Apps_Jobs_Apply_Clicks::state()['refused_at'] );
+	}
+
+	#[Test]
+	public function should_start_again_when_a_copy_of_the_site_is_used_at_another_address(): void {
+		$this->counted();
+		$this->click();
+		self::assertSame( self::NOW, $this->since() );
+
+		$GLOBALS['agend_test_home_url'] = 'https://staging.example.test';
+		self::assertSame( 0, $this->since() );
+	}
+
+	#[Test]
+	public function should_keep_the_start_when_only_the_scheme_or_a_trailing_slash_changes(): void {
+		$this->counted();
+		$this->click();
+		$GLOBALS['agend_test_home_url'] = 'http://example.test/';
+
+		self::assertSame( self::NOW, $this->since() );
+	}
+
+	#[Test]
+	public function should_tie_the_start_to_the_key_without_storing_the_key(): void {
+		$this->counted();
+		$this->click();
+		$option = get_option( Agend_Apps_Jobs_Apply_Clicks::OPTION );
+		$mine   = static fn ( string $key ): string => hash_hmac( 'sha256', 'example.test|https://api.example.test/v1|' . $key, wp_salt() );
+
+		self::assertSame( $mine( 'test-api-key' ), $option['for'] );
+		self::assertStringNotContainsString( 'test-api-key', (string) wp_json_encode( $option ) );
+
+		$option['for'] = $mine( 'another-key' );
+		update_option( Agend_Apps_Jobs_Apply_Clicks::OPTION, $option );
 		self::assertSame( 0, $this->since() );
 	}
 }
