@@ -18,6 +18,8 @@ const endpoint = `https://example.test/wp-json/agend-apps/v1/jobs/${ID}/apply-cl
 function board(t, { beacon = () => true, fetch = async () => ({}), restUrl = 'https://example.test/wp-json/agend-apps/v1/' } = {}) {
   const dom = new JSDOM('<!doctype html><body></body>', { url: 'https://example.test/careers/' });
   t.after(() => dom.window.close());
+  const errors = [];
+  dom.window.addEventListener('error', (event) => { event.preventDefault(); errors.push(event.message); });
   const beacons = [];
   const fetches = [];
   const window = { agendApps: { restUrl, nonce: 'n' }, addEventListener() {}, location: dom.window.location };
@@ -28,7 +30,7 @@ function board(t, { beacon = () => true, fetch = async () => ({}), restUrl = 'ht
     dom.window.document.body.appendChild(link);
     return link.dispatchEvent(new dom.window.MouseEvent(type, { bubbles: true, cancelable: true, ...init }));
   };
-  return { api: window.agendJobsBoard, beacons, fetches, click };
+  return { api: window.agendJobsBoard, beacons, fetches, errors, click };
 }
 
 const links = (node) => [...node.querySelectorAll('a')];
@@ -100,8 +102,9 @@ test('should let the visitor through when every way of counting fails', async (t
     { beacon: null, fetch: () => Promise.reject(new Error('offline')) },
   ];
   for (const failure of failures) {
-    const { api, click } = board(t, failure);
+    const { api, errors, click } = board(t, failure);
     assert.equal(click(links(api.applyAction(job, cfg))[0]), true);
+    assert.deepEqual(errors, [], 'nothing reaches the page as an error');
   }
   await new Promise((resolve) => setTimeout(resolve, 0));
 });
