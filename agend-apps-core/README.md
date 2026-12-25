@@ -6,6 +6,19 @@ per-endpoint REST wrappers.
 
 ## Changelog
 
+### 1.114.0
+
+- Clicks on Apply in the Agend Jobs Catalogue now count towards the job's Apply
+  clicks in Agend, beside those made on the board Agend hosts. Links and email
+  applications both count, a visitor counts once a job an hour, and nothing
+  about the visitor is sent. The visitor is never held up: if counting fails,
+  the application page or email still opens.
+- Agend Member Jobs shows "Apply clicks: 12" under the dates of a member's own
+  job once it has been live. It appears only on jobs submitted after this site's
+  first counted click, so an older job never shows a number that is too low.
+- Needs an Agend API with `POST /v1/jobs/{slugOrId}/apply-clicks`. Until then
+  nothing is counted or shown.
+
 ### 1.113.0
 
 - The Agend Directory Search now shows the "Place search © OpenStreetMap
@@ -1569,6 +1582,14 @@ credits" above).
   employment type and work arrangement, a status pill, the submitted date and
   what has happened since. The table carries the Agend theme's
   `at-table-reset` class so the theme's table margins stay out of its panel.
+- **Apply clicks** (`includes/jobs-apply-clicks.php`): the row shows "Apply
+  clicks: 12" when the item carries `apply_clicks`. The site adds that only to a
+  job that has been live and was submitted after counting began here, which is
+  the moment Agend first confirmed a click from this site, not the moment the
+  plugin was updated. While Agend refuses the clicks no number is shown, and
+  after two refusals in a row counting starts afresh. Agend's own
+  `apply_click_count` is never passed to the browser. See "Counting Apply
+  clicks" below.
 - **Withdraw** a pending job and Agend frees its credit; **close** a live one
   and it does not, because the listing ran. The site forgets its cached credit
   count after a post, a settled check and a withdrawal. Agend's count can lag
@@ -1600,6 +1621,31 @@ credits" above).
 - **Gateway setup**: see "Member job credits" above. Without
   `jobs.submissions.browse` and `jobs.submissions.create` the surface draws
   nothing for a visitor.
+
+## Counting Apply clicks
+
+The jobs board (`assets/js/jobs-catalogue.js`) sends a beacon to
+`POST /agend-apps/v1/jobs/{id}/apply-click` when a visitor opens the application
+link or email, by mouse, keyboard or middle click. The route is public with no
+nonce, because the page may come from a cache, and always answers an empty 204.
+`Agend_Apps_Jobs_Apply_Clicks` then calls `POST /v1/jobs/{id}/apply-clicks`
+under `jobs.listings.browse`, which a key that shows the board already holds.
+
+- **Dropped before any call**: a page on another site (`Sec-Fetch-Site`, else
+  `Origin`), a declared bot or empty user agent, and anything over a limit.
+- **Limits**: one click a visitor (address and browser) a job an hour, 10 an
+  address a job an hour, 60 an address an hour, and 30 a minute and 600 an hour
+  for the site. Change them with the `agend_apps_jobs_apply_click_limits`
+  filter. They are the shared public throttle's salted hashes and counts.
+- **Behind a proxy** that does not restore the visitor's address, every visitor
+  shares one address and clicks are undercounted. Return the real one from the
+  `agend_apps_visitor_ip` filter.
+- **When Agend does not count**: a job that is not live changes nothing. An
+  outage or rate limit stops calls for a minute. A refusal, including an API
+  without the route, stops them for five minutes, then an hour at a time.
+- **To start counting on a site**, click Apply once on any live job.
+- **Not counted**: "Open in new tab" from the browser's own menu, which a page
+  cannot see.
 
 ## Member access state
 
