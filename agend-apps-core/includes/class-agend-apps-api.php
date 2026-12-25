@@ -103,6 +103,9 @@ class Agend_Apps_API {
 	 *                                must never be refused by stale local state, such as the
 	 *                                Upbeat record refresh.
 	 *     @type bool   $private_payload Suppress transport bodies and free-text errors in the API log.
+	 *     @type bool   $omit_ip_prefix When true, the call's row in the API log is stored without
+	 *                                the visitor's network prefix: for a call about a visitor
+	 *                                who is told nothing is kept about them.
 	 *     @type bool   $scope_recheck Default true. When false, a stale stored verdict that the
 	 *                                key lacks the endpoint's scope or app is acted on without the
 	 *                                synchronous `/health` recheck, so a caller with a tight time
@@ -893,6 +896,7 @@ class Agend_Apps_API {
 				'response_headers' => $headers,
 				'error_code'       => $private && '' !== $error_code ? 'agend_api_private_payload_error' : $error_code,
 				'error_message'    => $private ? '' : $error_message,
+				'omit_ip_prefix'   => ! empty( $args['omit_ip_prefix'] ),
 			)
 		);
 	}

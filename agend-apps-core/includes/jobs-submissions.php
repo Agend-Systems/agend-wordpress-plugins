@@ -22,6 +22,8 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
+require_once __DIR__ . '/jobs-apply-clicks.php';
+
 if ( ! class_exists( 'Agend_Apps_Jobs_Submissions' ) ) :
 
 	/**
@@ -712,7 +714,9 @@ if ( ! class_exists( 'Agend_Apps_Jobs_Submissions' ) ) :
 
 		/**
 		 * An item as the browser gets it: without {@see PRIVATE_KEYS}, and with
-		 * the status the member sees.
+		 * the status the member sees. Agend's `apply_click_count` is replaced by
+		 * `apply_clicks`, present only when the number can be trusted
+		 * ({@see Agend_Apps_Jobs_Apply_Clicks::count_for_member()}).
 		 *
 		 * @param array $item Gateway submission item.
 		 * @return array
@@ -720,6 +724,13 @@ if ( ! class_exists( 'Agend_Apps_Jobs_Submissions' ) ) :
 		public static function public_item( array $item ): array {
 			$public           = array_diff_key( $item, array_flip( self::PRIVATE_KEYS ) );
 			$public['status'] = self::display_status( $item );
+			$clicks           = Agend_Apps_Jobs_Apply_Clicks::count_for_member( $item, $public['status'] );
+
+			unset( $public['apply_click_count'], $public['apply_clicks'] );
+
+			if ( null !== $clicks ) {
+				$public['apply_clicks'] = $clicks;
+			}
 
 			return $public;
 		}
