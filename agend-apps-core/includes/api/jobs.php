@@ -166,6 +166,34 @@ function agend_apps_jobs_get_terms( string $kind ) {
 }
 
 /**
+ * Counts one click on Apply for a live job.
+ *
+ * Scope: `jobs.listings.browse`, which any key that shows the board holds.
+ * Sends the job id and nothing about the visitor, and its row in the API log
+ * leaves out the visitor's network. The call has its own rate
+ * limit on the gateway, so it neither obeys nor feeds the site-wide one, and it
+ * never asks again which scopes the key holds: a visitor's click must not cost
+ * a second call. Call it through {@see Agend_Apps_Jobs_Apply_Clicks::record()},
+ * which drops repeat clicks first.
+ *
+ * @param string $job_id Job id.
+ * @return array|WP_Error Decoded response (`data.status` is `recorded`), or WP_Error on failure. A job that is not live, or not this organisation's, is a `404 JOB_NOT_FOUND`.
+ */
+function agend_apps_jobs_record_apply_click( string $job_id ) {
+	return agend_apps_api()->request(
+		'POST',
+		'/jobs/' . rawurlencode( $job_id ) . '/apply-clicks',
+		array(
+			'unattended'          => true,
+			'isolated_rate_limit' => true,
+			'scope_recheck'       => false,
+			'omit_ip_prefix'      => true,
+			'timeout'             => 5,
+		)
+	);
+}
+
+/**
  * Request args shared by the member job submission routes.
  *
  * These routes take the site API key alone and name the member by their

@@ -41,6 +41,8 @@ function agend_apps_register_jobs_routes(): void {
  * - `GET  /agend-apps/v1/jobs/categories`           : the board's active categories.
  * - `GET  /agend-apps/v1/jobs/tags`                 : the board's active tags.
  * - `GET  /agend-apps/v1/jobs/{slug_or_id}`         — single job by slug or ID.
+ * - `POST /agend-apps/v1/jobs/{id}/apply-click`     : one click on Apply. Always
+ *   answers 204, so it tells the caller nothing about the job or the limits.
  */
 class Agend_Apps_Jobs_REST_Controller extends Agend_Apps_REST_Controller {
 
@@ -203,6 +205,38 @@ class Agend_Apps_Jobs_REST_Controller extends Agend_Apps_REST_Controller {
 				),
 			)
 		);
+
+		register_rest_route(
+			$this->namespace,
+			'/' . $this->rest_base . '/(?P<id>[0-9a-fA-F-]{36})/apply-click',
+			array(
+				array(
+					'methods'             => WP_REST_Server::CREATABLE,
+					'callback'            => array( $this, 'record_apply_click' ),
+					'permission_callback' => '__return_true',
+				),
+			)
+		);
+	}
+
+	/**
+	 * Counts one click on Apply.
+	 *
+	 * Public and without a nonce: the page may come from a cache, where a nonce
+	 * is stale. The request is handled as nobody in particular, so a signed-in
+	 * visitor is not named in the API log.
+	 *
+	 * @param WP_REST_Request $request Current request.
+	 * @return WP_REST_Response An empty 204, whatever happened.
+	 */
+	public function record_apply_click( WP_REST_Request $request ): WP_REST_Response {
+		wp_set_current_user( 0 );
+		Agend_Apps_Jobs_Apply_Clicks::record( (string) $request->get_param( 'id' ), $request, time() );
+
+		$response = new WP_REST_Response( null, 204 );
+		$response->header( 'Cache-Control', 'no-store' );
+
+		return $response;
 	}
 
 	/**

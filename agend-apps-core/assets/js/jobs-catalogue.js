@@ -803,6 +803,42 @@
     list.appendChild(el('dd', null, value));
   }
 
+  var countedJobs = {};
+
+  // Tells this site that Apply was clicked, once per job for as long as the
+  // page is open. It never holds the visitor up: the link is left alone, the
+  // message outlives the page, and any failure is swallowed.
+  function countApplyClick(job) {
+    try {
+      var id = String((job && job.id) || '');
+      if (!id || countedJobs[id]) {
+        return;
+      }
+      countedJobs[id] = true;
+      var url = String(restBase()).replace(/\/$/, '') + '/jobs/' + encodeURIComponent(id) + '/apply-click';
+      if (navigator.sendBeacon && navigator.sendBeacon(url)) {
+        return;
+      }
+      fetch(url, { method: 'POST', keepalive: true, credentials: 'omit' }).catch(function () {});
+    } catch (e) {
+      // Counting is optional; applying is not.
+    }
+  }
+
+  // `click` covers the mouse, the keyboard and Ctrl or Cmd click; a middle
+  // click arrives as `auxclick`, as does a right click, which opens nothing.
+  function countsApply(link, job) {
+    link.addEventListener('click', function () {
+      countApplyClick(job);
+    });
+    link.addEventListener('auxclick', function (e) {
+      if (e.button === 1) {
+        countApplyClick(job);
+      }
+    });
+    return link;
+  }
+
   function applyAction(job, cfg) {
     if (isClosed(job)) {
       return el('p', 'agend-jobs-detail__closed', 'Applications for this role have closed.');
@@ -813,7 +849,7 @@
       return null;
     }
     var wrap = el('div', 'agend-jobs-apply');
-    var button = el('a', 'agend-jobs-button', cfg.detail.applyLabel || 'Apply now');
+    var button = countsApply(el('a', 'agend-jobs-button', cfg.detail.applyLabel || 'Apply now'), job);
     if (url) {
       button.href = url;
       button.target = '_blank';
@@ -897,12 +933,14 @@
       button.href = 'mailto:' + email + '?subject=' + encodeURIComponent('Application: ' + (job.title || ''));
     }
     box.appendChild(button);
+    countsApply(button, job);
     if (email) {
       var alt = el('p', 'agend-jobs-box__alt', url ? 'or email ' : 'Apply by email to ');
       var mail = el('a', 'agend-jobs-box__alt-link', email);
       mail.href = 'mailto:' + email + '?subject=' + encodeURIComponent('Application: ' + (job.title || ''));
       alt.appendChild(mail);
       box.appendChild(alt);
+      countsApply(mail, job);
     }
     return box;
   }
@@ -1785,7 +1823,7 @@
   }
 
   // Exposed for the script's own tests; not an API.
-  window.agendJobsBoard = { placeQuery: placeQuery, isUnmeasured: isUnmeasured };
+  window.agendJobsBoard = { placeQuery: placeQuery, isUnmeasured: isUnmeasured, applyAction: applyAction, applyBox: applyBox };
 
   function radiusText(km) {
     return 'Within ' + km + ' km';

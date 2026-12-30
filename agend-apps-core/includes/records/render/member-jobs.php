@@ -225,6 +225,8 @@ function agend_apps_records_member_jobs_messages(): array {
 		'submittedOn'    => __( 'Submitted %s', 'agend-apps-core' ),
 		/* translators: %s: a date. */
 		'expiresOn'      => __( 'Listed until %s', 'agend-apps-core' ),
+		/* translators: %d: number of clicks on the Apply button. */
+		'applyClicks'    => __( 'Apply clicks: %d', 'agend-apps-core' ),
 		'inReview'       => __( 'With our team for review', 'agend-apps-core' ),
 		'creditReturned' => __( 'Credit returned', 'agend-apps-core' ),
 		'offBoard'       => __( 'Taken off the board', 'agend-apps-core' ),

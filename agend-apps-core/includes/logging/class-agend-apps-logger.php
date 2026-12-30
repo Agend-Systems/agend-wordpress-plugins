@@ -204,6 +204,7 @@ class Agend_Apps_Logger {
 	 *     @type string     $gateway_request_id Gateway correlation id; read from `X-Request-Id`, then
 	 *                                        `X-Vercel-Id` (searchable in the Vercel logs), when omitted.
 	 *     @type string     $event_type       Inbound webhook event type.
+	 *     @type bool       $omit_ip_prefix   When true, `ip_prefix` is stored empty.
 	 * }
 	 */
 	public function record( array $entry ): void {
@@ -375,7 +376,7 @@ class Agend_Apps_Logger {
 			'user_hash'          => $user_hash,
 			'context'            => self::context(),
 			'page_path'          => self::clip( $this->page_path(), 500 ),
-			'ip_prefix'          => self::ip_prefix( self::remote_ip() ),
+			'ip_prefix'          => empty( $entry['omit_ip_prefix'] ) ? self::ip_prefix( self::remote_ip() ) : '',
 			'error_code'         => self::clip( (string) ( $entry['error_code'] ?? '' ), 64 ),
 			'error_message'      => self::clip( $redactor->redact_text( (string) ( $entry['error_message'] ?? '' ) ), self::TEXT_COLUMN_LIMIT ),
 			'request_body'       => $request_body,

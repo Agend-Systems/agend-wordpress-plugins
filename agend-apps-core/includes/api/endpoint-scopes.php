@@ -1129,6 +1129,10 @@ return array(
 		'app'    => 'jobs',
 		'scopes' => array( array( 'jobs.submissions.manage' ) ),
 	),
+	'POST /jobs/{slugOrId}/apply-clicks' => array(
+		'app'    => 'jobs',
+		'scopes' => array( array( 'jobs.listings.browse' ) ),
+	),
 	'POST /lms/certificates/{id}/generate' => array(
 		'app'    => 'lms',
 		'scopes' => array( array( 'lms.certificates.generate' ) ),
