@@ -17,6 +17,7 @@ final class Agend_WooCommerce_Bridge_Reconcile {
 	const REPORT_TIME  = 'agend_wc_bridge_reconcile_report_time';
 	const OUTCOME      = 'agend_wc_bridge_reconcile_outcome';
 	const MAX_ATTEMPTS = 3;
+	const BATCH_LIMIT  = 100;
 	const LEASE_TTL    = 120;
 
 	/** Registers daily delivery and repairs a missing schedule on admin requests. */
@@ -72,14 +73,19 @@ final class Agend_WooCommerce_Bridge_Reconcile {
 				);
 			};
 			$batch     = array();
+			$size      = 0;
 			$number    = 1;
 			$total     = 0;
 			foreach ( Agend_WooCommerce_Bridge_Collector::snapshot( $heartbeat, $skip ) as $item ) {
-				if ( 100 === count( $batch ) ) {
+				// Seats count too: Agend applies a batch in one time-limited statement, and a team can carry hundreds.
+				$weight = 1 + count( $item['members'] ?? array() );
+				if ( $batch && $size + $weight > self::BATCH_LIMIT ) {
 					self::send( $id, $number++, false, null, $batch, $worker );
 					$batch = array();
+					$size  = 0;
 				}
 				$batch[] = $item;
+				$size   += $weight;
 				++$total;
 			}
 			$response = self::send( $id, $number, true, $total, $batch, $worker );

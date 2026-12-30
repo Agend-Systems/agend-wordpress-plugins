@@ -15,7 +15,7 @@ When Memberships or Subscriptions is inactive, capture and delivery do nothing; 
 ## Captures and bounded delivery
 
 - Membership hooks: `wc_memberships_user_membership_status_changed`, `wc_memberships_user_membership_saved`, `wc_memberships_user_membership_deleted`, `wc_memberships_user_membership_transferred`.
-- Subscription hooks: `woocommerce_subscription_status_updated`, `woocommerce_subscription_deleted`, `woocommerce_subscription_trashed`. Subscription changes create a durable fan-out descriptor before resolving holdings. Queries return at most 100 IDs per page, exclude seats through both supported team metadata keys, and query team holdings separately, including teams without allocated seats. Progress is persisted after each page, after its holding captures are written.
+- Subscription hooks: `woocommerce_subscription_status_updated`, `woocommerce_subscription_date_updated` and `woocommerce_subscription_date_deleted` (next payment and end dates only), `woocommerce_subscription_deleted`, `woocommerce_subscription_trashed`. Subscription changes create a durable fan-out descriptor before resolving holdings. Queries return at most 100 IDs per page, exclude seats through both supported team metadata keys, and query team holdings separately, including teams without allocated seats. Progress is persisted after each page, after its holding captures are written.
 - Teams' add hook uses `(member, team, user_membership)` to capture the team holding. A seat tombstone is sent only when this site has attempted delivery of that external ID as an individual. The attempt marker is written before HTTP, so a lost response cannot leave an old individual holding active. A legacy successful fingerprint also qualifies. Seats never attempted as individuals produce no individual payload. The removal hook has no roster side effect. No unused seat-dirty options are written; daily reconcile handles the complete seat list.
 - WordPress trash and pre-delete hooks capture tombstones only for the membership or team being removed. Removing a subscription captures its linked holdings with their current states, without synthesising holding deletion. Pre-delete subscription hooks snapshot linkage before legacy or HPOS deletion can erase it. `untrashed_post` re-captures restored memberships, teams and subscriptions.
 
@@ -31,8 +31,10 @@ The HMAC input is the timestamp, a literal dot and the exact JSON bytes sent. Ea
 
 Push bodies contain only `version: 1`, `kind: membership_change`, `site_url`, UTC `sent_at` and up to 100 `items`:
 
-- Individual: `type`, `external_id`, `wp_user_id`, `email`, `first_name`, `last_name`, `plan_id`, `membership_status`, `subscription_status`, `start_date`, `end_date`, `fingerprint`.
-- Team: `type`, `external_id` (`team-<id>`), `team_id`, `plan_id`, `subscription_status`, `start_date`, `end_date`, `fingerprint`.
+- Individual: `type`, `external_id`, `wp_user_id`, `email`, `first_name`, `last_name`, `plan_id`, `membership_status`, `subscription_status`, `start_date`, `end_date`, `installment_plan`, `subscription_next_payment_date`, `subscription_end_date`, `fingerprint`.
+- Team: `type`, `external_id` (`team-<id>`), `team_id`, `plan_id`, `subscription_status`, `start_date`, `end_date`, `subscription_next_payment_date`, `subscription_end_date`, `fingerprint`.
+
+WooCommerce leaves `end_date` empty on a membership or team tied to a subscription, so its paid-through date comes from the two subscription dates. They are null when there is no linked subscription or the date is not scheduled. `installment_plan` tells Agend that the next payment is an instalment rather than the end of the paid term. Agend rejects fields it does not know with a 422, so deploy Agend's support for these fields before installing 0.3.0.
 
 Statuses are raw, except the contract's `deleted` marker. A trashed or hard-deleted membership sends `membership_status: deleted`; a removed team sends `subscription_status: deleted`. When a previously attempted individual becomes a team seat, its old holding is sent as `deleted` alongside the team holding, ending its previous individual access. A seat with neither an individual attempt marker nor a legacy successful fingerprint is not sent as an individual, including as a tombstone. An individual tombstone clears its retired subscription association to null, avoiding an unknown `trash` subscription status. An active team seat is never sent as an individual membership, and an unavailable team never causes an active individual fallback. Membership and team `start_date`/`end_date` use ISO 8601 in the site's timezone, including its offset (`wp_date( 'c', ... )`), or null when unavailable. This preserves the local calendar day, including local midnight across daylight-saving offsets. `sent_at` remains UTC. Fingerprints are SHA-256 of the JSON item without `fingerprint`.
 
@@ -60,7 +62,7 @@ wp agend woocommerce-bridge reconcile
 wp agend woocommerce-bridge reconcile --format=json
 ```
 
-Reconcile sends `kind: membership_snapshot` through the same route, headers, signing and transport as a push. Each run generates a fresh UUID v4. Batches contain up to 100 items, are numbered from 1 and are sent in order. Only the final batch sets `final: true` and supplies `total_items`; earlier batches use null. An empty site sends one final batch with no items and a total of zero.
+Reconcile sends `kind: membership_snapshot` through the same route, headers, signing and transport as a push. Each run generates a fresh UUID v4. Batches contain up to 100 records, counting each team seat as well as each membership and team, to keep each batch well inside Agend's database time limit. A team with 100 or more seats is sent whole, in a batch of its own. `total_items` counts memberships and teams, not seats. Batches are numbered from 1 and sent in order. Only the final batch sets `final: true` and supplies `total_items`; earlier batches use null. An empty site sends one final batch with no items and a total of zero.
 
 The collector pages membership and team posts in groups of 100 IDs, querying IDs greater than the last one seen so deletions cannot shift later records out of a page. Runtime object caches are flushed after each page. Every non-team membership is included without status filtering, using the same fields, site-local dates and fingerprint calculation as pushes. Team-linked memberships are never sent as individual holdings. Every team includes `members`, its complete current seat list, with duplicate users removed. Both `_team_id` and `_wc_memberships_for_teams_team_id` links are supported. A linked membership allocates a seat unless it is trashed; an owner appears only when they hold a seat. Teams without seats send an empty list. Each member includes the seat membership's raw `membership_status`, including paused or cancelled states. Snapshot team fingerprints include `members`. A missing user is skipped, with the membership post ID and `user_missing` reason retained in the run outcome and CLI summary. An unreadable membership or team still fails the run with its post ID, including when Teams is unavailable.
 
@@ -87,9 +89,16 @@ find agend-woocommerce-bridge -name '*.php' -print0 | xargs -0 -n1 php -l
 
 The plugin PHPCS rules use WordPress standards with the repository's short class filenames and PHPUnit naming/fixture conventions. PHP_CodeSniffer and WordPress Coding Standards are local development tools, not root Composer dependencies. Tests cover signatures, batching, interruption recovery, tombstones, seat conversion, permanent errors, atomic leases, bounded fan-out, scope expiry and uninstall, alongside the original fingerprint/settings/dependency cases. Real WooCommerce hook ordering and network timing still require an isolated WordPress integration test.
 
-Version `0.2.0` is discovered automatically by the release scripts. Tests are excluded from the release archive; no JavaScript build is needed.
+Version `0.3.0` is discovered automatically by the release scripts. Tests are excluded from the release archive; no JavaScript build is needed.
 
 ## Changelog
+
+### 0.3.0
+
+- Send the linked subscription's next payment and end dates, so a renewal of a membership or team without its own end date moves its paid-through date in Agend.
+- Capture `woocommerce_subscription_date_updated` and `woocommerce_subscription_date_deleted`, so a renewal or edit that only moves the schedule is sent without waiting for the daily reconcile.
+- Count team seats towards the reconcile batch limit, so several large teams no longer share one batch and risk exceeding Agend's database time limit.
+- Requires Agend to accept the new fields first.
 
 ### 0.2.0
 
